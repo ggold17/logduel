@@ -1,0 +1,3 @@
+*.bat -text
+README.txt -text
+*.ps1 -text

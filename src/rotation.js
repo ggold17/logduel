@@ -1,0 +1,163 @@
+/* rotation.js: judges each cast. Finds empty time, weaker choices, slow presses, early refreshes and delayed auto shots. No page code. */
+const Rotation = (() => {
+  const C = typeof Core !== 'undefined' ? Core : require('./core.js');
+  const CHANNEL = new Set(['Arcane Missiles', 'Mind Flay', 'Volley', 'Blizzard', 'Hurricane', 'Drain Life', 'Drain Soul', 'Drain Mana', 'Rain of Fire', 'Hellfire', 'Evocation', 'Tranquility', 'Health Funnel', 'Starshards']);
+  const ON_SWING = new Set(['Raptor Strike', 'Heroic Strike', 'Cleave', 'Maul']);           // these replace a white hit
+  // These need something to happen first, and the log doesn't say when they lit up, so they're never called "ready".
+  const REACTIVE = new Set(['Mongoose Bite', 'Counterattack', 'Overpower', 'Revenge', 'Riposte', 'Execute', 'Hammer of Wrath', 'Kill Shot', 'Victory Rush', 'Conflagrate', 'Swiftmend']);
+  const AWAY = 10000;                                    // longer than this and you were probably forced to stop
+  const q = (s, p) => s[Math.floor((s.length - 1) * p)], sorted = a => [...a].sort((x, y) => x - y), sum = a => a.reduce((x, y) => x + y, 0);
+  const resource = p => p.cls === 'Rogue' || p.cls === 'Warrior' || (p.cls === 'Druid' && /feral|guardian/i.test(p.spec));
+  const gcdOf = p => p.cls === 'Rogue' || (p.cls === 'Druid' && /feral/i.test(p.spec) && p.buffs['Cat Form']) ? 1000 : 1500;
+
+  // Your own casts, with how long each one kept you busy.
+  function timeline(p) {
+    const gcd = gcdOf(p), own = p.casts.filter(c => !c.pet && !c.auto).sort((x, y) => x.begin - y.begin);
+    const on = own.filter(c => !C.isOffGcd(c.key)).map(c => ({ ...c }));
+    on.forEach((c, i) => {
+      c.end = Math.max(c.begin + gcd, c.t);
+      if (CHANNEL.has(c.key)) { const stop = Math.min(on[i + 1]?.begin ?? p.dur, c.t + 10000); for (const e of p.dmg) if (e.key === c.key && e.t > c.end && e.t <= stop) c.end = e.t; }
+      c.occ = c.end - c.begin;
+    });
+    return { gcd, own, on, off: own.filter(c => C.isOffGcd(c.key)) };
+  }
+
+  /* Logs don't say how long a cooldown is, so it's read from the casts: when many casts of an ability bunch up just above
+     the same shortest gap, that gap is its cooldown. Anything less clear is left alone.
+     The gap runs from the end of one cast to the start of the next, so a long cast bar isn't mistaken for a cooldown. seqs: lists of [name, start, end]. */
+  function cooldowns(seqs, gcd) {
+    const by = {};
+    for (const s of seqs) { const last = {}; for (const [k, b, t = b] of s) { if (last[k] != null) (by[k] ||= []).push(b - last[k]); last[k] = t; } }
+    const out = {};
+    for (const [k, g] of Object.entries(by)) {
+      const s = sorted(g), odd = Math.floor(s.length * .1); if (s.length < 4) continue;       // up to a tenth may be oddities, such as a reset
+      if (s[odd] < gcd * 1.6) { out[k] = 0; continue; }
+      for (let i = 0; i <= odd; i++) if (s[i] >= gcd * 1.6 && s.filter(x => x >= s[i] && x <= s[i] * 1.25).length >= 3) { out[k] = s[i]; break; }
+    }
+    return out;
+  }
+  // Two abilities share a cooldown if neither is ever seen soon after the other.
+  function sharing(seqs, cd) {
+    const keys = Object.keys(cd).filter(k => cd[k]), gap = {};
+    for (const s of seqs) for (let i = 0; i < s.length; i++) { const got = new Set(); for (let j = i + 1; j < s.length && s[j][1] - s[i][1] < 60000; j++) { const [k, t] = s[j]; if (!cd[k] || got.has(k)) continue; got.add(k); if (cd[s[i][0]]) (gap[s[i][0] + '\n' + k] ||= []).push(t - (s[i][2] ?? s[i][1])); } }
+    const far = (a, b) => { const g = gap[a + '\n' + b]; return g?.length >= 5 && Math.min(...g) >= Math.max(3000, .8 * cd[b]); }, out = {};
+    for (const a of keys) for (const b of keys) if (a !== b && far(a, b) && far(b, a)) (out[a] ||= []).push(b);
+    return out;
+  }
+
+  const waits = (times, cd) => times.slice(1).map((t, i) => t - times[i] - cd);
+
+  // What one cast of each ability is worth, and how much a delay costs.
+  function kit(P, Q, extra = []) {
+    const T = [timeline(P), timeline(Q)], sides = [P, Q], gcd = T[0].gcd;
+    const bars = new Set(T.flatMap(t => t.own).filter(c => c.t - c.begin > 300).map(c => c.key));
+    const seqs = [...T.map(t => t.own.map(c => [c.key, c.begin, c.t])), ...extra.map(s => s.filter(c => !bars.has(c[0])))];
+    const cd = cooldowns(seqs, gcd), dot = {};
+    for (const p of sides) for (const [k, d] of Object.entries(p.debuffs)) {
+      const n = p.dmg.filter(e => e.key === k), len = sorted(d.own.filter(b => b[1] < p.dur - 50).map(b => b[1] - b[0]));
+      if (len.length >= 3 && n.length && n.filter(e => e.tick).length / n.length > .6) dot[k] = Math.min(dot[k] || 1e9, q(len, .25));
+    }
+    const share = sharing(seqs, cd);
+    const values = i => {
+      const p = sides[i], out = {}, white = p.dmg.filter(e => e.key === 'Melee' && !e.pet), wh = white.length ? sum(white.map(e => e.amt)) / white.length : 0;
+      for (const k of new Set(T[i].own.map(c => c.key))) {
+        const n = T[i].own.filter(c => c.key === k), d = sum(p.dmg.filter(e => e.key === k && !e.pet).map(e => e.amt));
+        const on = T[i].on.filter(c => c.key === k);
+        out[k] = { n: n.length, v: Math.max(0, d / n.length - (ON_SWING.has(k) ? wh : 0)), occ: on.length ? C.median(on.map(c => c.occ)) : 0 };
+      }
+      return out;
+    };
+    const val = [values(0), values(1)];
+    // An ability both of you usually sit on for a while needs something to happen first (a proc, a dodge, a low-health target).
+    const wait = {};
+    for (const k of Object.keys(cd)) if (cd[k]) { const m = [0, 1].map(i => { const t = T[i].own.filter(c => c.key === k).map(c => c.t); return t.length >= 3 ? { w: C.median(waits(t, cd[k])), first: t[0] / sides[i].dur } : null; }).filter(Boolean); if (m.length) wait[k] = { w: Math.min(...m.map(x => x.w)), first: Math.min(...m.map(x => x.first)) }; }
+    const facts = i => {
+      const mine = val[i], out = {};
+      for (const [k, x] of Object.entries(mine)) {
+        const y = val[1 - i][k], v = x.n < 3 && y?.n >= 3 && P.cls === Q.cls ? y.v : x.v, every = Math.max(cd[k] || 0, dot[k] || 0);
+        const situational = REACTIVE.has(k) || !!wait[k] && (wait[k].w > Math.max(3500, .5 * cd[k]) || wait[k].first > .35);
+        out[k] = { ...x, v, every, cd: cd[k] || 0, dot: dot[k] || 0, known: cd[k] != null || !!dot[k], situational, share: share[k] || [], offGcd: !x.occ };
+      }
+      const fill = Math.max(0, ...Object.values(out).filter(x => x.known && !x.every && x.n >= 3 && x.occ).map(x => x.v / x.occ));
+      for (const x of Object.values(out)) x.k = x.every && !x.situational ? Math.max(0, x.v - fill * x.occ) / x.every : 0;      // damage lost for each ms it waits
+      return { out, fill };
+    };
+    const F = [facts(0), facts(1)];
+    return { T, facts: F.map(f => f.out), fill: F.map(f => f.fill), cd, dot, share };
+  }
+
+  function review(p, t, facts, fill) {
+    const { on, off, own, gcd } = t, out = [], cast = {}, energy = resource(p);
+    for (const c of own) (cast[c.key] ||= []).push(c);
+    const lastBefore = (k, s) => { let r = null; for (const c of cast[k] || []) if (c.t <= s) r = c.t; else break; return r; };
+    const readyAt = (k, s) => { let r = 0; for (const x of [k, ...facts[k].share]) { const l = lastBefore(x, s); if (l != null) r = Math.max(r, l + (x === k ? facts[k].every : facts[x].cd) + 150); } return r; };
+    const isUp = (k, s) => readyAt(k, s) <= s;
+    const cds = Object.keys(facts).filter(k => facts[k].k > 0), onCds = cds.filter(k => !facts[k].offGcd);
+    const manaAt = s => { let m = null; for (const c of own) if (c.t <= s) m = c.mana ?? m; else break; return m; };
+    // What a millisecond of doing nothing costs: a filler you could have cast, plus every ready ability it holds up.
+    const price = s => energy ? 0 : fill + sum(onCds.filter(k => isUp(k, s)).map(k => facts[k].k));
+    const dead = p.deaths[0] ?? Infinity;
+
+    // 1. Empty time: nothing cast and the global cooldown is free.
+    let at = 0, away = 0, empty = 0;
+    for (const c of [...on, { begin: p.dur, end: p.dur, last: true }]) {
+      const gap = Math.min(c.begin, dead) - at;
+      if (gap > 0) {
+        if (gap >= AWAY || (c.last && gap > 4000)) away += gap;
+        else { empty += gap;
+          if (gap < 1000) { if (gap > 100) out.push({ kind: 'small', t: at, len: gap, cost: gap * price(at) }); }
+          else { const up = onCds.filter(k => isUp(k, at + 300)).sort((x, y) => facts[y].v - facts[x].v).slice(0, 3), stop = (p.stopped || []).find(x => x.begin >= at - 50 && x.begin < c.begin), m = manaAt(at);
+            out.push({ kind: 'gap', t: at, len: gap, cost: gap * price(at + 300), up, stopped: stop?.key || null, lowMana: m != null && m < .1, missed: Math.max(1, Math.round(gap / gcd)) }); } }
+      }
+      at = Math.max(at, c.end); if (at >= dead) break;
+    }
+
+    // 2. A weaker choice. Casting Y first makes X wait for Y, and the other way round, so the dearer wait should go first.
+    let quiet = 0;
+    for (const c of on) {
+      const y = facts[c.key]; if (c.begin >= dead) break; if (!y.v) { quiet++; continue; } if (!y.known || y.situational || energy) continue;
+      const m = manaAt(c.begin); if (m != null && m < .1) continue;
+      let best = null;
+      for (const k of onCds) { if (k === c.key || !isUp(k, c.begin)) continue; const x = facts[k], cost = c.occ * x.k - x.occ * y.k; if (cost > Math.max(1, .05 * x.v) && (!best || cost > best.cost)) best = { x: k, cost }; }
+      if (best) out.push({ kind: 'choice', t: c.begin, key: c.key, ...best });
+    }
+
+    // 3. Attacks that don't use the global cooldown, pressed late.
+    for (const k of cds) if (facts[k].offGcd) for (const c of cast[k]) {
+      if (c.t >= dead) break; const r = readyAt(k, c.t - 1), w = c.t - r; if (w >= 1500 && w < AWAY) out.push({ kind: 'late', t: c.t, key: k, len: w, cost: w * facts[k].k });
+    }
+
+    // 4. Damage over time put back on while plenty of it was left.
+    for (const k in facts) if (facts[k].dot && facts[k].dot >= facts[k].cd) { const l = cast[k]; for (let i = 1; i < l.length; i++) { const e = l[i].t - l[i - 1].t; if (l[i].target === l[i - 1].target && e < facts[k].dot * .7) out.push({ kind: 'early', t: l[i].t, key: k, len: facts[k].dot - e, cost: (1 - e / facts[k].dot) * facts[k].v }); } }
+
+    // 5. Auto attacks held up, and the cast that did it.
+    for (const k of p.cls === 'Hunter' ? ['Auto Shot'] : ['Melee']) {
+      const hits = p.dmg.filter(e => e.key === k && !e.pet); let s = p.casts.filter(c => c.key === k && !c.pet).map(c => c.t); if (s.length < 5) s = hits.map(e => e.t);
+      if (s.length < 5 || !hits.length || (k === 'Melee' && !energy && p.cls !== 'Paladin' && p.cls !== 'Shaman')) continue;
+      const g = s.slice(1).map((x, i) => x - s[i]), m = C.median(g), avg = sum(hits.map(e => e.amt)) / hits.length;
+      g.forEach((x, i) => { const d = x - m; if (d < m * .35 || d > m * 2) return; const due = s[i] + m, by = on.find(c => c.t - c.begin > 400 && c.begin < due && c.t > due) || null; out.push({ kind: 'auto', t: due, key: k, by: by?.key || null, len: d, cost: d / m * avg }); });
+    }
+
+    // How well each cooldown was used.
+    const use = Object.keys(facts).filter(k => facts[k].cd && !facts[k].dot).map(k => {
+      const x = facts[k], end = Math.min(p.dur, dead), l = cast[k].filter(c => c.t <= end); let idle = 0, prev = 0; for (const c of l) { idle += Math.max(0, c.t - prev); prev = c.t + x.cd; } idle += Math.max(0, end - prev);
+      return { key: k, n: l.length, most: Math.max(l.length, Math.floor(end / x.cd) + 1), cd: x.cd, idle, situational: x.situational, v: x.v };
+    });
+    return { list: out.sort((x, y) => y.cost - x.cost), use, away, empty, quiet, energy, gcd, casts: on.length };
+  }
+
+  // Mistakes inside one part of the fight, added up by kind.
+  function totals(r, a, b) {
+    const list = r.list.filter(x => x.t >= a && x.t <= b), by = { gap: 0, small: 0, choice: 0, late: 0, early: 0, auto: 0 }; for (const x of list) by[x.kind] += x.cost;
+    return { list, by, cost: sum(Object.values(by)), missed: sum(list.filter(x => x.kind === 'gap' && !x.lowMana).map(x => x.missed)), n: k => list.filter(x => x.kind === k).length };
+  }
+  // The same mistake made many times is one habit.
+  function habits(list) {
+    const m = new Map();
+    for (const x of list) { const id = x.kind === 'gap' ? (x.lowMana ? 'mana' : 'gap') : x.kind === 'small' ? 'small' : [x.kind, x.key, x.x, x.by].join('|'), h = m.get(id) || { ...x, id, cost: 0, n: 0, at: [], total: 0, missedAll: 0 }; h.cost += x.cost; h.n++; h.at.push(x.t); h.total += x.len || 0; h.missedAll += x.missed || 0; m.set(id, h); }
+    return [...m.values()].map(h => ({ ...h, at: sorted(h.at) })).sort((x, y) => y.cost - x.cost);
+  }
+  function both(P, Q, extra) { const k = kit(P, Q, extra); return { a: review(P, k.T[0], k.facts[0], k.fill[0]), b: review(Q, k.T[1], k.facts[1], k.fill[1]), facts: k.facts, cd: k.cd, dot: k.dot, share: k.share }; }
+  return { both, totals, habits, cooldowns, sharing, timeline };
+})();
+if (typeof module !== 'undefined') module.exports = Rotation;

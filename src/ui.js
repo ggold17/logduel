@@ -1,0 +1,502 @@
+/* ui.js: the page itself. */
+{
+const $ = id => document.getElementById(id), { f0, f1, pct, clock } = Core;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const S = { reps: [null, null], roster: [[], []], raw: null, P: null, Q: null, tab: 'rotation', win: 'full', view: 'time', zoom: 24, only: '', shade: '', rows: 40, busy: 0 };
+const signed = (n, d = 0) => +Math.abs(n).toFixed(d) === 0 ? '0' : (n > 0 ? '+' : n < 0 ? '\u2212' : '') + (d ? Math.abs(n).toFixed(d) : f0(Math.abs(n)));
+const sgn = n => Math.abs(n) < .5 ? '' : n < 0 ? 'neg' : 'pos';
+const say = t => { $('msg').hidden = !t; $('msg').querySelector('p').textContent = t || ''; };
+const abbr = k => { const w = k.replace(/^Pet: /, '').split(/[\s-]+/).filter(x => !/^(of|the)$/i.test(x)); return w[0].slice(0, w[1] ? 2 : 3) + (w[1] ? w[w.length - 1][0] : ''); };
+const icon = k => { const i = S.P?.icons[k] || S.Q?.icons[k] || S.icons?.[k]; return `<span class="ic" aria-hidden="true">${esc(abbr(k))}${i && !Api.embedded ? `<img loading="lazy" alt="" src="https://wow.zamimg.com/images/wow/icons/medium/${encodeURIComponent(i.replace(/\.(jpg|png)$/i, '').toLowerCase())}.jpg">` : ''}</span>`; };
+const two = (a, b) => `<div class="two"><span class="y">${a}</span><span class="t">${b}</span></div>`;
+document.addEventListener('error', e => { if (e.target.tagName === 'IMG') e.target.remove(); }, true);
+
+/* ---------- setup ---------- */
+function drawAuth() {
+  const a = $('auth'), t = Api.token(); $('b-out').hidden = !t; a.hidden = !!t; if (t) return;
+  if (Api.embedded) { a.innerHTML = '<p>This preview can\'t reach Warcraft Logs, so it only shows the sample and saved comparison files. On your PC, open Start LogDuel to load real logs.</p>'; return; }
+  a.innerHTML = `<h2 style="margin:0">Connect Warcraft Logs</h2><p>You only need to do this once on each PC.</p><ol>
+    <li>Open <a href="${Api.HOST}/api/clients/" target="_blank" rel="noopener">your Warcraft Logs API clients</a>, sign in and choose Create Client.</li>
+    <li>Name it LogDuel. Set the redirect URL to <code>${esc(Api.redirect())}</code> and tick Public Client.</li>
+    <li>Paste the client ID here. There's no secret to copy.</li></ol>
+    <div class="go"><label style="flex:1 1 280px">Client ID<input type="text" id="cid" autocomplete="off" value="${esc(Api.store.get('client') || '')}"></label><button class="btn" id="b-in" style="align-self:end">Sign in</button></div>`;
+  $('b-in').onclick = () => { const v = $('cid').value.trim(); if (!v) return say('Paste your client ID first.'); Api.store.set('client', v); Api.signIn(v).catch(e => say(e.message)); };
+}
+const fill = (el, opts, val) => { el.innerHTML = opts.map(o => `<option value="${esc(o[0])}">${esc(o[1])}</option>`).join(''); el.disabled = !opts.length; if (val != null && opts.some(o => o[0] == val)) el.value = val; };
+const links = [null, null], ticket = [0, 0];
+S.pick = {};                                               // what you chose for yourself, kept while the other log changes
+async function loadLog(i, preset) {
+  const text = $('u-' + i).value.trim(), me = ++ticket[i]; S.reps[i] = null; if (!i) { S.pick = {}; $('b-new').disabled = true; } drawBosses(); if (!text) return;
+  const l = preset || Core.parseUrl(text) || (/^SAMPLE/.test(text) ? { code: text } : null);
+  if (!l) return say('That doesn\'t look like a report link. It should contain /reports/ and a code.');
+  if (l.host && l.host !== 'forever') return say('That link is from another Warcraft Logs site. LogDuel reads forever.warcraftlogs.com.');
+  Api.store.set('url' + i, text); links[i] = l; say('Loading the ' + (i ? 'other' : 'first') + ' log…');
+  try { const r = await Api.report(l.code); if (me !== ticket[i]) return; S.reps[i] = r; if (!i) $('b-new').disabled = false; say(''); await drawBosses();
+    if (+l.fight && !r.fights.some(f => f.id === l.fight) && $('msg').hidden) say(`Fight ${l.fight} in that link isn't a boss pull, so LogDuel picked one that is. Check the boss and attempt below.`); }
+  catch (e) { if (me === ticket[i]) { say(e.message); if (e.signIn) drawAuth(); } }
+}
+// For a log that's still being recorded: read it again, keep what was chosen, and pick the newest finished pull of this boss.
+async function newPulls() {
+  const old = S.reps[0], code = links[0].code, me = ticket[0], theirs = links[1], b = $('b-new'); b.disabled = true; say('Checking for new pulls…');
+  try {
+    const r = await Api.refresh(code, old); if (me !== ticket[0]) return;
+    const had = new Set(old.fights.filter(f => !f.inProgress).map(f => f.id)), added = r.fights.filter(f => f.encounterID && !f.inProgress && !had.has(f.id)), here = added.filter(f => f.encounterID === S.pick.boss).pop();
+    S.reps[0] = r; if (S.reps[1] && theirs?.code === code) S.reps[1] = r;
+    if (here) S.pick.att = here.id;
+    if (S.reps[1]) links[1] = { ...theirs, fight: +$('a-1').value || theirs.fight, source: +$('p-1').value || theirs.source };
+    const mine = links[1]; say('');
+    try { await drawBosses(); } finally { if (links[1] === mine) links[1] = theirs; }
+    if (me === ticket[0] && $('msg').hidden) say(added.length ? `${added.length} more pull${added.length > 1 ? 's have' : ' has'} finished.` + (here ? ' The latest one is selected.' : ` The latest was on ${added[added.length - 1].name}.`) : 'No new pulls yet. A pull shows up once Warcraft Logs has it.');
+  } catch (e) { if (me === ticket[0]) { say(e.message); if (e.signIn) drawAuth(); } }
+  if (me === ticket[0]) b.disabled = false;
+}
+$('b-new').onclick = newPulls;
+$('diag').hidden = Api.embedded;
+$('b-check').onclick = async () => { const b = $('b-check'), l = $('diag-list'); b.disabled = true; l.innerHTML = '<li><b>Checking…</b></li>'; await Api.check(o => { l.innerHTML = o.map(x => `<li><b>${esc(x.name)}</b><em class="${x.good ? 'pos' : ''}">${x.good ? 'OK' : 'Problem'}</em><span>${esc(x.note)}</span></li>`).join(''); }); b.disabled = false; };
+function drawBosses() {
+  const [a, b] = S.reps; $('b-go').disabled = $('b-top').disabled = $('b-find').disabled = true;
+  if (a && !b) {                                          // your log alone is enough for a baseline
+    fill($('a-1'), []); fill($('p-1'), []); S.roster[1] = [];
+    const f = links[0].fight, list = [...new Map(a.fights.filter(x => x.encounterID).map(x => [x.encounterID, x.name]))];
+    fill($('boss'), list, S.pick.boss ?? (f && f !== 'last' ? a.fights.find(x => x.id === f)?.encounterID : null));
+    return list.length ? drawAttempts() : say('There are no boss fights in that log.');
+  }
+  if (!a || !b) { fill($('boss'), []); for (const i of [0, 1]) { fill($('a-' + i), []); fill($('p-' + i), []); } return; }
+  const both = Core.sharedEncounters(a, b);
+  if (!both.length) { fill($('boss'), []); return say('These two logs don\'t have a boss in common.'); }
+  const f = links[0].fight, want = f && f !== 'last' ? a.fights.find(x => x.id === f)?.encounterID : null;
+  fill($('boss'), both.map(x => [x.id, x.name]), both.some(x => x.id === S.pick.boss) ? S.pick.boss : want); return drawAttempts();
+}
+function drawAttempts() {
+  const enc = +$('boss').value;
+  const have = [0, 1].filter(i => S.reps[i]);
+  for (const i of have) {
+    const r = S.reps[i], list = r.fights.filter(f => f.encounterID === enc), l = links[i];
+    const pick = !i && list.some(f => f.id === S.pick.att) ? S.pick.att : l.fight === 'last' ? list[list.length - 1]?.id : list.some(f => f.id === l.fight) ? l.fight : Core.bestAttempt(r, enc)?.id;
+    fill($('a-' + i), list.map((f, n) => [f.id, `Pull ${n + 1}: ${f.inProgress ? 'in progress' : f.kill ? 'kill' : 'wipe' + (f.fightPercentage != null ? ' at ' + Math.round(f.fightPercentage) + '%' : '')}, ${clock(f.endTime - f.startTime)}`]), pick);
+  }
+  return Promise.all(have.map(drawPlayers));
+}
+const fightOf = i => S.reps[i].fights.find(f => f.id === +$('a-' + i).value);
+const turn = [0, 0];
+async function drawPlayers(i) {
+  const me = ++turn[i], old = $('p-' + i).value; $('b-go').disabled = true; if (!i) $('b-top').disabled = $('b-find').disabled = true; fill($('p-' + i), []);
+  try {
+    const list = await Api.roster(links[i].code, fightOf(i), S.reps[i]); if (me !== turn[i]) return;
+    S.roster[i] = list; showPlayers(i, old);
+    if (!i && S.roster[1].length) showPlayers(1, $('p-1').value);
+  } catch (e) { if (me === turn[i]) say(e.message); }
+  $('b-go').disabled = !($('p-0').value && $('p-1').value); $('b-top').disabled = $('b-find').disabled = !$('p-0').value;
+}
+function showPlayers(i, old) {
+  const list = S.roster[i], name = Api.store.get('me'); let pick = (!i && list.find(p => p.id === S.pick.pl)) || list.find(p => p.id === links[i].source) || list.find(p => p.id == old);
+  const you = S.roster[0].find(p => p.id == $('p-0').value);
+  if (!i) pick ||= list.find(p => p.name === name) || list.find(p => p.cls === 'Hunter');
+  else if (you) { const ok = p => p.cls === you.cls && !(S.reps[0].code === S.reps[1].code && p.id === you.id); if (!pick || (!links[1].source && pick.cls !== you.cls)) pick = list.find(p => ok(p) && p.spec === you.spec) || list.find(ok) || pick; }
+  fill($('p-' + i), list.map(p => [p.id, `${p.name}, ${p.spec} ${p.cls}, ${f0(p.dps)} DPS`]), (pick || list[0])?.id);
+  if (!i) note();
+}
+const note = () => { S.pick = { boss: +$('boss').value, att: +$('a-0').value, pl: +$('p-0').value }; };
+async function compare() {
+  $('b-go').disabled = true; say('Reading every cast, hit and buff from both fights…');
+  try {
+    const raw = await Promise.all([0, 1].map(i => Api.player(links[i].code, S.reps[i], fightOf(i), S.roster[i].find(p => p.id == $('p-' + i).value))));
+    if (!/^SAMPLE/.test(links[0].code)) Api.store.set('me', S.roster[0].find(p => p.id == $('p-0').value).name);
+    say(''); show(raw);
+  } catch (e) { say(e.message); if (e.signIn) drawAuth(); }
+  $('b-go').disabled = false;
+}
+// Real logs may hold something LogDuel has never seen, so what was downloaded can always be saved and sent in.
+const odd = e => `LogDuel downloaded these logs but couldn't make sense of part of them (${e.message}). Choose Save comparison and send the file to Claude so it can be fixed.`;
+function show(raw) {
+  S.raw = raw; $('b-save').hidden = Api.embedded;
+  try { S.P = Core.normalize(raw[0]); S.Q = Core.normalize(raw[1]); } catch (e) { console.error(e); S.P = S.Q = null; throw new Error(odd(e)); }
+  S.win = 'full'; S.only = ''; S.rows = 40; S.sort = 'cost'; S.mark = null; keep = 0; S.more = false; S.rot = null;
+  const b = Core.measure(S.Q, 0, S.Q.dur); S.shade = Object.entries(b.buffs).filter(([, v]) => v.share).sort((x, y) => y[1].share / y[1].up - x[1].share / x[1].up)[0]?.[0] || '';
+  const ph = S.P.phases.filter(p => S.Q.phases.some(q => q.id === p.id)), names = [...new Map(ph.map(p => [p.id, p])).values()];
+  fill($('win'), [['full', 'Whole fight'], ['same', 'Shared length'], ['30', 'First 30 seconds'], ['60', 'First minute'], ...(names.length > 1 ? names.map(p => ['p' + p.id, p.name]) : [])], 'full');
+  screen('out');
+  try { route(); draw(); } catch (e) { console.error(e); screen('setup'); $('b-save').hidden = Api.embedded; throw new Error(odd(e)); }
+  scrollTo(0, 0);
+}
+
+/* ---------- results ---------- */
+const TABS = [['rotation', 'Rotation'], ['summary', 'What to change'], ['damage', 'Damage and crit'], ['casts', 'Casts and timing'], ['buffs', 'Buffs and debuffs'], ['gear', 'Gear and stats']];
+function windows() {
+  const { P, Q, win } = S;
+  if (win[0] === 'p') { const get = p => { const x = p.phases.find(z => 'p' + z.id === win); return [x.a, x.b]; }; return [get(P), get(Q)]; }
+  const e = win === 'same' ? Math.min(P.dur, Q.dur) : win === 'full' ? 1e12 : +win * 1000;
+  return [[0, Math.min(e, P.dur)], [0, Math.min(e, Q.dur)]];
+}
+function draw() {
+  const { P, Q } = S, [w, v] = windows();
+  S.a = Core.measure(P, ...w); S.b = Core.measure(Q, ...v); S.ex = Core.explain(S.a, S.b); S.ad = Core.advise(P, Q, S.a, S.b, S.ex);
+  const g = S.a.dps - S.b.dps;
+  $('head').textContent = Math.abs(g) < 1 ? `You and ${Q.name} did the same damage` : g < 0 ? `${Q.name} did ${f0(-g)} more DPS than you` : `You did ${f0(g)} more DPS than ${Q.name}`;
+  const line = p => `${esc(p.name)}, ${esc(p.spec)} ${esc(p.cls)}, ${p.kill ? 'kill' : 'wipe'} in ${clock(p.dur)}`;
+  $('who').innerHTML = `<strong>${esc(P.boss)}</strong><span class="y">${line(P)}</span><span class="t">${line(Q)}</span>${/^SAMPLE/.test(P.code) ? '<span class="soft">Sample data with invented players</span>' : ''}`;
+  $('tabs').innerHTML = TABS.map(([k, n]) => `<button role="tab" aria-selected="${k === S.tab}" data-tab="${k}">${n}</button>`).join('');
+  hide(); try { $('view').innerHTML = VIEWS[S.tab](); } catch (e) { console.error(e); $('view').innerHTML = `<p>${esc(odd(e))} The other tabs may still work.</p>`; return; } if (S.tab === 'summary') chart(); if (S.tab === 'casts' && S.view === 'time') linkScroll();
+}
+/* ---------- rotation ---------- */
+const sec = ms => f1(ms / 1000) + ' s', times = n => n === 1 ? 'once' : n === 2 ? 'twice' : n + ' times', plus = (n, w) => `${f0(n)} ${w}${n === 1 ? '' : 's'}`;
+const names = l => l.length < 2 ? l.join('') : l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1];
+function rotation() {
+  if (!S.rot) { const { P, Q } = S, base = B.all.get((/^SAMPLE/.test(P.code) ? 'sample|' : '') + [P.encounterID, P.cls, P.spec].join('|')); S.rot = Rotation.both(P, Q, P.cls === Q.cls && P.spec === Q.spec ? (base?.logs || []).map(l => l.seq) : []); }
+  return { r: S.rot, a: Rotation.totals(S.rot.a, S.a.a, S.a.b), b: Rotation.totals(S.rot.b, S.b.a, S.b.b) };
+}
+// One slip, in words. many: the same slip added up over the fight.
+function slip(x, many) {
+  if (x.kind === 'gap') return many ? x.lowMana ? ['Gaps while nearly out of mana', `${plus(x.n, 'gap')} adding up to ${sec(x.total)}, with under 10% mana. The fix is mana: potions, gear, buffs and cheaper spells, rather than pressing faster.`] : ['Gaps of a second or more', `${plus(x.n, 'gap')} adding up to ${sec(x.total)}. That's room for about ${plus(x.missedAll, 'more cast')}.`]
+    : [`Nothing cast for ${sec(x.len)}`, (x.stopped ? `You started ${x.stopped} and it never finished. ` : '') + (x.lowMana ? 'You were almost out of mana.' : x.up.length ? `${names(x.up)} ${x.up.length > 1 ? 'were' : 'was'} ready.` : 'None of your main cooldowns were ready.')];
+  if (x.kind === 'small') return ['Short pauses between casts', `${plus(x.n, 'pause')} under a second, ${sec(x.total / x.n)} on average and ${sec(x.total)} in total. Press the next spell before the current one ends.`];
+  if (x.kind === 'choice') return [`Cast ${x.key} while ${x.x} was ready`, many ? `You did this ${times(x.n)}. Cast ${x.x} first, then ${x.key}.` : `${x.x} first, then ${x.key}, would have done more.`];
+  if (x.kind === 'late') return [many ? `Press ${x.key} sooner` : `${x.key} came ${sec(x.len)} late`, many ? `It sat ready for ${sec(x.total)} over ${times(x.n) === 'once' ? 'one use' : x.n + ' uses'}. It doesn't take up a global cooldown.` : 'It doesn\'t take up a global cooldown, so it can go in between other casts.'];
+  if (x.kind === 'early') return [many ? `Let ${x.key} run longer` : `${x.key} put back on too early`, many ? `You renewed it early ${times(x.n)}.` : `It had about ${sec(x.len)} left.`];
+  return [x.by ? `${x.by} held up ${x.key}` : `${x.key} came late`, many ? `${x.n === 1 ? 'Once' : x.n + ' times'}, by ${sec(x.total)} in total.${x.by ? ` Start ${x.by} right after a shot.` : ' No cast bar was in the way, so it was probably movement or range.'}` : `By ${sec(x.len)}.${x.by ? '' : ' Probably movement or range.'}`];
+}
+const VIEWS = {
+  rotation() {
+    const { Q } = S, { r, a, b } = rotation(), A = S.a, same = S.P.cls === Q.cls, dps = (t, m) => t.cost / m.span * 1000, cost = n => n >= 1 ? '~' + f0(n) : '';
+    const stat = (n, x, y) => `<div><span class="soft">${n}</span><strong>${x}</strong><span class="t">${y}</span></div>`, idle = t => sec(t.list.filter(x => x.kind === 'gap' || x.kind === 'small').reduce((s, x) => s + x.len, 0));
+    const hab = Rotation.habits(a.list), theirs = new Map(Rotation.habits(b.list).map(h => [h.id, h])), one = a.list.filter(x => x.kind !== 'small').sort((x, y) => S.sort === 'time' ? x.t - y.t : y.cost - x.cost), shown = S.more ? one : one.slice(0, 12);
+    const use = [...new Set([...r.a.use, ...r.b.use].map(x => x.key))].map(k => [k, r.a.use.find(x => x.key === k), r.b.use.find(x => x.key === k)]).sort((x, y) => (y[1] ? y[1].v * (y[1].most - y[1].n) : 1e9) - (x[1] ? x[1].v * (x[1].most - x[1].n) : 1e9));
+    const cell = (u, f) => u ? f(u) : '–';
+    return `<div class="big">${stat('Damage left behind', r.a.energy ? '–' : `~${f0(dps(a, A))} DPS`, r.b.energy ? '–' : `~${f0(dps(b, S.b))} DPS`)}${stat('Casts you had time for', '~' + f0(a.missed), '~' + f0(b.missed))}${stat('Time with nothing cast', idle(a), idle(b))}${stat('Weaker spell first', r.a.energy ? '–' : a.n('choice'), r.b.energy ? '–' : b.n('choice'))}</div>
+    ${r.a.energy ? `<p>${esc(S.P.cls)} casts depend on ${S.P.cls === 'Warrior' ? 'rage' : 'energy'}, which LogDuel can't follow yet. It shows your gaps, but doesn't price them or judge which spell you chose, because you may have been waiting on purpose.</p>` : ''}
+    <h2>Habits to fix first</h2>${hab.length ? `<p class="soft">Each figure is roughly how much damage it cost you over ${S.win === 'full' ? 'the fight' : 'this part of the fight'}. The biggest is first.</p><ul class="todo">${hab.slice(0, 8).map(h => { const [t, d] = slip(h, true), o = theirs.get(h.id); return `<li><b>${esc(t)}</b>${cost(h.cost) ? `<em>${cost(h.cost)} damage</em>` : ''}<span>${esc(d)} ${same ? `<span class="t">${o ? `${h.kind === 'gap' || h.kind === 'small' ? sec(o.total) : times(o.n)}` : 'never'}</span>` : ''}</span></li>`; }).join('')}</ul>` : '<p>No clear mistakes in this part of the fight.</p>'}
+    ${one.length ? `<h2>Moment by moment</h2><div class="seg"><button data-sort="cost" aria-pressed="${S.sort !== 'time'}">Costliest first</button><button data-sort="time" aria-pressed="${S.sort === 'time'}">In fight order</button></div><ul class="todo moments">${shown.map(x => { const [t, d] = slip(x); return `<li><b><time>${clock(x.t - A.a)}</time> ${esc(t)}</b>${cost(x.cost) ? `<em>${cost(x.cost)}</em>` : ''}<span>${esc(d)}</span><button data-at="${Math.round(x.t - A.a)}" aria-label="Show ${clock(x.t - A.a)} on the timeline">Show me</button></li>`; }).join('')}</ul>${one.length > 12 ? `<button class="btn plain" data-more="1">${S.more ? 'Show fewer' : `Show all ${one.length}`}</button>` : ''}` : ''}
+    ${use.length ? `<h2>Cooldowns over the whole fight</h2><p class="soft">Room for is the most casts that would fit if you pressed it the moment it was ready every time. No one reaches that for everything.</p><p><span class="y">You</span> &nbsp; <span class="t">${esc(Q.name)}</span></p><div class="scroll"><table><thead><tr><th>Ability</th><th>Casts</th><th>Room for</th><th>Sat unused</th><th>Cooldown</th></tr></thead><tbody>${use.map(([k, x, y]) => `<tr><td><span class="ab">${icon(k)}<span>${esc(k)}${(x || y).situational ? '<br><small class="soft">Only sometimes usable</small>' : ''}</span></span></td><td>${two(cell(x, u => u.n), cell(y, u => u.n))}</td><td>${two(cell(x, u => u.most), cell(y, u => u.most))}</td><td>${two(cell(x, u => sec(u.idle)), cell(y, u => sec(u.idle)))}</td><td>~${sec((x || y).cd)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    <h2>How far to trust this</h2><p>These are estimates. Damage uses your own average for each spell in this fight, and cooldowns are read from how closely casts follow each other. LogDuel can't see movement, range, line of sight or boss mechanics, so some of these weren't your fault.</p>
+    <p class="soft">Not judged: abilities that need a proc or a dodge, spells with too few casts to work out a cooldown${r.a.quiet ? `, ${plus(r.a.quiet, 'cast')} that did no damage` : ''}${r.a.away ? `, and ${sec(r.a.away)} when you seemed to be away from the boss` : ''}.</p>`;
+  },
+  summary() {
+    const { a, b, ex, ad, P, Q } = S, m = Math.max(1, ...Object.values(ex.tot).map(Math.abs)), luck = Core.critLuck(a, b);
+    const F = [['use', 'Number of attacks'], ['size', 'Size of each hit'], ['crit', 'Crit'], ['land', 'Misses and dodges']];
+    const stat = (n, x, y) => `<div><span class="soft">${n}</span><strong>${x}</strong><span class="t">${y}</span></div>`;
+    return `<div class="big">${stat('Your DPS', f0(a.dps), f0(b.dps))}${stat('Casts a minute', f1(a.castsPerMin), f1(b.castsPerMin))}${stat('Crit rate, direct hits', pct(a.crit), pct(b.crit))}${stat('Time not casting', '~' + pct(a.idleShare), '~' + pct(b.idleShare))}</div>
+    ${ad.notes.map(n => `<p class="soft">${esc(n.text)}</p>`).join('')}
+    <div class="cols"><div><h2>What to change first</h2>${ad.todo.length ? `<p class="soft">The ones with a DPS figure come first, biggest first.</p><ul class="todo">${ad.todo.map(t => `<li><b>${esc(t.title)}</b>${t.impact ? `<em>${signed(t.impact)} DPS</em>` : ''}<span>${esc(t.text)}</span><button data-tab="${t.tab}" ${t.key ? `data-key="${esc(t.key)}"` : ''}>Show me</button></li>`).join('')}</ul>` : '<p>Nothing stands out in this part of the fight.</p>'}
+    ${ad.good.length ? `<h3>What you do better</h3><ul class="todo">${ad.good.map(t => `<li><b>${esc(t.text)}</b></li>`).join('')}</ul>` : ''}</div>
+    <div><h2>Where the gap comes from</h2><p class="soft">These four add up to your ${signed(ex.gap)} DPS difference.</p><div class="why">${F.map(([k, n]) => `<div><span>${n}</span><i><u class="${ex.tot[k] > 0 ? 'up' : ''}" style="width:${Math.abs(ex.tot[k]) / m * 50}%"></u></i><span class="${sgn(ex.tot[k])}">${signed(ex.tot[k])}</span></div>`).join('')}</div>
+    <p class="small soft">Attack count reflects your button presses, haste and uptime. Hit size reflects gear, buffs, talents and spell rank. ${luck ? 'The crit difference is small enough to be luck.' : 'The crit difference is bigger than luck usually gives.'}</p>
+    <h2>Damage over the fight</h2><p><span class="y">You</span> &nbsp; <span class="t">${esc(Q.name)}</span></p><div class="chart" id="chart"></div></div></div>`;
+  },
+  damage() {
+    const { a, b, ex, Q } = S, m = Math.max(1, ...ex.rows.map(r => Math.abs(r.gap))), tg = [...new Set([...Object.keys(a.targets), ...Object.keys(b.targets)])], no = '–';
+    const e = { landed: 0, attempts: 0, misses: 0, avg: 0, max: 0, crit: null };
+    return `<h2>Damage by ability</h2><p class="soft">Sorted by where you lose the most to ${esc(Q.name)}. Different ranks of a spell are counted together. The total crit rate leaves out damage-over-time ticks.</p><p><span class="y">You</span> &nbsp; <span class="t">${esc(Q.name)}</span></p>
+    <div class="scroll"><table><thead><tr><th>Ability</th><th>DPS</th><th>Gap</th><th>Hits a minute</th><th>Average hit</th><th>Crit</th><th>Missed</th><th>Biggest hit</th></tr></thead><tbody>${ex.rows.map(r => { const x = a.abilities[r.key] || e, y = b.abilities[r.key] || e, mi = z => z.attempts ? pct(z.misses / z.attempts) : no, n = z => z ? f0(z) : no, c = z => z.crit == null ? no : pct(z.crit);
+      return `<tr><td><span class="ab">${icon(r.key)}${esc(r.key)}</span></td><td>${two(f0(r.you), f0(r.them))}</td><td class="${sgn(r.gap)}">${signed(r.gap)}</td><td>${two(f1(x.attempts / a.min), f1(y.attempts / b.min))}</td><td>${two(n(x.avg), n(y.avg))}</td><td>${two(c(x), c(y))}</td><td>${two(mi(x), mi(y))}</td><td>${two(n(x.max), n(y.max))}</td></tr>`; }).join('')}
+    <tr><td><b>Total</b></td><td>${two(f0(a.dps), f0(b.dps))}</td><td class="${sgn(ex.gap)}">${signed(ex.gap)}</td><td></td><td></td><td>${two(pct(a.crit), pct(b.crit))}</td><td></td><td></td></tr></tbody></table></div>
+    <h2>Why each ability differs</h2><p class="soft">DPS you gain or lose from each cause.</p><div class="scroll"><table><thead><tr><th>Ability</th><th>Attacks</th><th>Hit size</th><th>Crit</th><th>Misses</th><th>Total</th></tr></thead><tbody>${ex.rows.map(r => `<tr><td><b>${esc(r.key)}</b></td>${['use', 'size', 'crit', 'land', 'gap'].map(k => `<td class="${sgn(r[k])}">${signed(r[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+    <h2>Damage by target</h2><table><thead><tr><th>Target</th><th><span class="y">You</span></th><th><span class="t">${esc(Q.name)}</span></th></tr></thead><tbody>${tg.sort((x, y) => (b.targets[y] || 0) - (b.targets[x] || 0)).map(t => `<tr><td>${esc(t)}</td><td>${pct((a.targets[t] || 0) / (a.total || 1))}</td><td>${pct((b.targets[t] || 0) / (b.total || 1))}</td></tr>`).join('')}</tbody></table>`;
+  },
+  casts() {
+    const { a, b, Q } = S, seg = [['time', 'Timeline'], ['order', 'Order, step by step'], ['ability', 'By ability']];
+    return `<div class="seg">${seg.map(([k, n]) => `<button data-view="${k}" aria-pressed="${S.view === k}">${n}</button>`).join('')}</div>${CASTS[S.view]()}
+    ${S.view === 'ability' ? '' : `<h2>Longest gaps between casts</h2><p class="soft">An estimate that assumes a 1.5 second global cooldown. Movement and boss mechanics can cause these too.</p><div class="pair">${[[a, 'y', 'You'], [b, 't', Q.name]].map(([m, c, n]) => `<div><b class="${c}">${esc(n)}</b><p>${m.holes.slice(0, 5).map(h => `${f1((h[1] - h[0]) / 1000)} s at ${clock(h[0])}`).join('<br>') || 'None over 1.5 seconds'}</p></div>`).join('')}</div>`}`;
+  },
+  buffs() {
+    const { a, b, Q } = S, E = { up: 0, count: 0, bands: [], share: null };
+    const strip = (x, y, k = 'bands') => `<div class="strip">${[[x, a], [y, b]].map(([z, m]) => `<i>${(z[k] || []).map(([s, e]) => `<b style="left:${(s - m.a) / m.span * 100}%;width:${Math.max(.3, (e - s) / m.span * 100)}%"></b>`).join('')}</i>`).join('')}</div>`;
+    const up = v => v.pullOnly ? 'At pull' : pct(v.up), rows = [...new Set([...Object.keys(a.buffs), ...Object.keys(b.buffs)])].map(n => [n, a.buffs[n] || E, b.buffs[n] || E]).filter(r => r[1].up || r[2].up || r[1].pull || r[2].pull).sort((x, y) => (y[2].up - y[1].up) - (x[2].up - x[1].up));
+    const head = l => `<div class="bf hd"><b>${l}</b><div class="strip">When it was up</div><span class="y" style="justify-self:end">You</span><span class="t" style="justify-self:end">Them</span><span class="bd">Damage during</span></div>`;
+    const ds = [...new Set([...Object.keys(a.debuffs), ...Object.keys(b.debuffs)])], Z = { own: 0, all: 0 };
+    const own = ds.filter(n => a.debuffs[n]?.own || b.debuffs[n]?.own), raid = ds.filter(n => !own.includes(n));
+    const deb = (n, k) => { const x = a.debuffs[n] || Z, y = b.debuffs[n] || Z; return `<div class="bf"><span class="ab" style="text-align:left">${icon(n)}${esc(n)}</span>${strip(x, y, k + 'Bands')}<span>${pct(x[k])}</span><span class="${y[k] - x[k] > .1 ? 'neg' : ''}">${pct(y[k])}</span><span class="bd"></span></div>`; };
+    return `<h2>Buffs</h2><p class="soft">Sorted by what ${esc(Q.name)} had and you didn't. Damage during is the share of all damage dealt while a short buff was up.</p>${head('Buff')}${rows.map(([n, x, y]) => `<div class="bf"><span class="ab" style="text-align:left">${icon(n)}${esc(n)}</span>${strip(x, y)}<span>${up(x)}</span><span class="${y.up - x.up > .1 ? 'neg' : ''}">${up(y)}</span><span class="bd">${x.share != null || y.share != null ? `${x.share != null ? pct(x.share) : '–'} / ${y.share != null ? pct(y.share) : '–'}` : ''}</span></div>`).join('') || '<p>No buffs were recorded.</p>'}
+    <h2>Your own debuffs on the boss</h2>${own.length ? head('Debuff').replace('Damage during', '') + own.map(n => deb(n, 'own')).join('') : '<p>Neither of you kept a debuff on the boss.</p>'}
+    ${raid.length ? `<h2>Debuffs from the rest of the raid</h2><p class="soft">These raise your damage but aren't yours to cast.</p>${raid.sort((x, y) => (b.debuffs[y]?.all || 0) - (a.debuffs[y]?.all || 0) - (b.debuffs[x]?.all || 0) + (a.debuffs[x]?.all || 0)).map(n => deb(n, 'all')).join('')}` : ''}`;
+  },
+  gear() {
+    const { P, Q, ad } = S, it = g => g ? `<div><a href="https://www.wowhead.com/forever/item=${+g.id}" target="_blank" rel="noopener">${esc(g.name)}</a>${g.ilvl > 1 ? ` <span class="soft">${g.ilvl}</span>` : ''}${g.enchant ? `<p>${esc(g.enchant)}</p>` : ''}${g.temp ? `<p>${esc(g.temp)}</p>` : ''}</div>` : '<div class="soft">Empty</div>';
+    const st = [...new Set([...Object.keys(P.stats), ...Object.keys(Q.stats)])], num = v => v == null ? '–' : typeof v === 'number' ? (v % 1 ? f1(v) : f0(v)) : esc(v);
+    const slots = Core.SLOTS.map((s, i) => [s, P.gear[i], Q.gear[i]]).filter(r => r[1] || r[2]), ta = p => p.talents.length === 3 && p.talents.every(t => t.id <= 61) ? p.talents.map(t => t.id).join(' / ') : p.talents.length ? p.talents.map(t => t.name).filter(Boolean).join(', ') : 'Not recorded';
+    const hd = `<div class="gr hd"><span></span><span class="y">You</span><span class="t">${esc(Q.name)}</span></div>`;
+    return `<h2>Gear</h2><p class="soft">${ad.ilvl[0] && ad.ilvl[1] ? `Average item level: you ${f1(ad.ilvl[0])}, them ${f1(ad.ilvl[1])}. ` : ''}Slots that match are greyed out.</p>${slots.length ? hd + slots.map(([s, x, y]) => `<div class="gr ${x && y && x.id === y.id && x.enchant === y.enchant && x.temp === y.temp ? 'same' : ''}"><span>${s}</span>${it(x)}${it(y)}</div>`).join('') : '<p>These logs don\'t include gear. Advanced Combat Logging has to be on when the log is recorded.</p>'}
+    <h2>Stats at the pull</h2>${st.length ? `<table><thead><tr><th>Stat</th><th><span class="y">You</span></th><th><span class="t">Them</span></th><th>Gap</th></tr></thead><tbody>${st.map(s => `<tr><td>${esc(s)}</td><td>${num(P.stats[s])}</td><td>${num(Q.stats[s])}</td><td class="${typeof P.stats[s] === 'number' && P.stats[s] < Q.stats[s] ? 'neg' : ''}">${typeof P.stats[s] === 'number' && typeof Q.stats[s] === 'number' ? signed(P.stats[s] - Q.stats[s], (P.stats[s] - Q.stats[s]) % 1 ? 1 : 0) : ''}</td></tr>`).join('')}</tbody></table>` : '<p>These logs don\'t include stats.</p>'}
+    <h2>Talents</h2><div class="pair"><div><b class="y">You</b><p>${esc(ta(P))}</p></div><div><b class="t">${esc(Q.name)}</b><p>${esc(ta(Q))}</p></div></div>`;
+  }
+};
+const keysCast = () => [...new Set([...S.a.own, ...S.b.own].map(c => c.key))].sort();
+const CASTS = {
+  time() {
+    const { a, b, Q, P, zoom: z } = S, end = Math.max(a.span, b.span), W = Math.max(320, end / 1000 * z + 50), step = z >= 40 ? 2 : z >= 20 ? 5 : 10;
+    const X = (t, m) => (t - m.a) / 1000 * z;
+    const lane = (m, p, cls, name) => {
+      const ends = [-99, -99, -99], buff = p.buffs[S.shade]?.bands || [];
+      const html = m.own.map(c => { const x = X(Math.max(m.a, c.begin), m); let r = ends.findIndex(e => x >= e); if (r < 0) r = 2; ends[r] = x + 31; const w = X(c.t, m) - x;
+        return `${w > 8 ? `<i class="bari ${S.only && S.only !== c.key ? 'dim' : ''}" style="left:${x}px;top:${26 + r * 33 + 13}px;width:${w}px"></i>` : ''}<button class="cast ${S.only && S.only !== c.key ? 'dim' : ''}" style="left:${x}px;top:${26 + r * 33}px" aria-label="${esc(c.key)} at ${clock(c.begin - m.a)}" data-pop="${esc(`${((c.begin - m.a) / 1000).toFixed(1)} s: ${c.key}${c.t - c.begin > 50 ? ` (${((c.t - c.begin) / 1000).toFixed(1)} s cast)` : ''}${c.target ? '\non ' + c.target : ''}${c.mana != null ? '\nMana ' + pct(c.mana) : ''}`)}">${icon(c.key)}</button>`; }).join('');
+      const au = Object.entries(m.autos).map(([k, v]) => v.when.map(t => `<i class="au ${k === 'Melee' ? 'm' : ''}" style="left:${X(t, m)}px;top:129px" data-pop="${((t - m.a) / 1000).toFixed(1)} s: ${esc(k)}"></i>`).join('')).join('');
+      return `<div class="lane ${cls}" style="height:144px">${buff.filter(x => x[1] > m.a && x[0] < m.b).map(([s, e]) => `<i class="sh" style="left:${X(Math.max(s, m.a), m)}px;width:${(Math.min(e, m.b) - Math.max(s, m.a)) / 1000 * z}px"></i>`).join('')}<span class="nm ${cls === 'them' ? 't' : 'y'}">${esc(name)}</span>${html}${au}</div>`;
+    };
+    const ticks = []; for (let s = 0; s <= end / 1000; s += step) ticks.push(`<span style="left:${s * z}px">${clock(s * 1000)}</span>`);
+    const bf = [...new Set([...Object.entries(a.buffs), ...Object.entries(b.buffs)].filter(([, v]) => v.up > .005 && v.up < .95).map(x => x[0]))].sort();
+    return `<h2>Cast timeline</h2><p class="soft">Both fights start at 0:00. Tap or hover on a cast for details. Round dots are ranged autos and diamonds are melee swings.</p>
+    <div class="tools"><label>Highlight<select id="t-only"><option value="">Every ability</option>${keysCast().map(k => `<option ${k === S.only ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></label><label>Shade time with<select id="t-shade"><option value="">No buff</option>${bf.map(k => `<option ${k === S.shade ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></label><button class="btn plain" id="z-out">Zoom out</button><button class="btn plain" id="z-in">Zoom in</button></div>
+    <div class="lanes" id="lanes" tabindex="0"><div style="width:${W}px"><div class="axis">${ticks.join('')}</div>${S.mark != null ? `<i class="mark" style="left:${S.mark / 1000 * z}px"></i>` : ''}${lane(a, P, '', 'You')}${lane(b, Q, 'them', Q.name)}</div></div>`;
+  },
+  order() {
+    const { a, b, Q } = S, rel = (m, c) => ({ key: c.key, t: c.begin - m.a }), rows = Core.align(a.own.map(c => rel(a, c)), b.own.map(c => rel(b, c)));
+    const same = rows.filter(([x, y]) => x && y && x.key === y.key).length, cell = (c, k, m) => c ? `<div class="${m ? '' : k}"><time>${(c.t / 1000).toFixed(1)}</time>${icon(c.key)}<span>${esc(c.key)}</span></div>` : '<div class="no"></div>';
+    return `<h2>Cast order</h2><p class="soft">The two orders are lined up so matching casts sit side by side. Coloured cells are where you differ. A dashed cell means the other player fitted in a cast you didn't, or the reverse.</p><p>${same} of ${rows.length} steps match.</p>
+    <div class="ord"><div class="hd"><span class="y">You</span><span class="t">${esc(Q.name)}</span><span class="d">Your delay</span></div>${rows.slice(0, S.rows).map(([x, y]) => { const m = x && y && x.key === y.key, d = m ? (x.t - y.t) / 1000 : 0; return `<div>${cell(x, 'ya', m)}${cell(y, 'ta', m)}<span class="d ${m && d > 2 ? 'neg' : ''}">${m ? signed(d, 1) + ' s' : ''}</span></div>`; }).join('')}</div>${rows.length > S.rows ? `<button class="btn plain" id="more">Show ${Math.min(60, rows.length - S.rows)} more steps</button>` : ''}`;
+  },
+  ability() {
+    const { a, b, Q } = S, E = { casts: [], cpm: 0 }, t = x => x.first == null ? '–' : clock(x.first), g = x => x.gap ? f1(x.gap / 1000) + ' s' : '–', nx = x => x.next ? `${esc(x.next.key)} ${pct(x.next.share)}` : '–';
+    const rows = keysCast().map(k => [k, a.abilities[k] || E, b.abilities[k] || E]).sort((x, y) => (y[2].cpm - y[1].cpm) - (x[2].cpm - x[1].cpm)), au = [...new Set([...Object.keys(a.autos), ...Object.keys(b.autos)])], z = { n: 0, perMin: 0, late: 0, longest: 0 };
+    return `<h2>Casts by ability</h2><p class="soft">Sorted by what ${esc(Q.name)} casts more often than you.</p><p><span class="y">You</span> &nbsp; <span class="t">${esc(Q.name)}</span></p><div class="scroll"><table><thead><tr><th>Ability</th><th>Casts</th><th>A minute</th><th>First use</th><th>Usual gap</th><th>Usually followed by</th></tr></thead><tbody>${rows.map(([k, x, y]) => `<tr><td><span class="ab">${icon(k)}${esc(k)}</span></td><td>${two(x.casts.length, y.casts.length)}</td><td>${two(f1(x.cpm), f1(y.cpm))}</td><td>${two(t(x), t(y))}</td><td>${two(g(x), g(y))}</td><td>${two(nx(x), nx(y))}</td></tr>`).join('')}</tbody></table></div>
+    ${au.length ? `<h2>Auto attacks</h2><p class="soft">A late attack came at least a third slower than that player's usual rhythm.</p><div class="scroll"><table><thead><tr><th>Attack</th><th>Count</th><th>A minute</th><th>Usual gap</th><th>Late</th><th>Longest gap</th></tr></thead><tbody>${au.map(k => { const x = a.autos[k] || z, y = b.autos[k] || z; return `<tr><td><b>${esc(k)}</b></td><td>${two(x.n, y.n)}</td><td>${two(f1(x.perMin), f1(y.perMin))}</td><td>${two(g(x), g(y))}</td><td>${two(x.late, y.late)}</td><td>${two(f1(x.longest / 1000) + ' s', f1(y.longest / 1000) + ' s')}</td></tr>`; }).join('')}</tbody></table></div>${a.swaps || b.swaps ? `<p>Weaving: you switched between shots and swings ${f1(a.swaps)} times a minute, and ${esc(Q.name)} ${f1(b.swaps)}.</p>` : ''}` : ''}`;
+  }
+};
+function chart() {
+  const el = $('chart'); if (!el) return; const { a, b, Q } = S, w = el.clientWidth, h = 240, end = Math.max(a.span, b.span), top = Math.max(a.total, b.total) || 1, L = 46, B = 24, x = t => L + t / end * (w - L - 8), y = v => h - B - v / top * (h - B - 14);
+  const path = m => { let d = `M${x(0)} ${y(0)}`, last = 0; for (const [t, v] of m.cumulative) { const X = x(t - m.a); if (X - last > 1.5) { d += `L${X.toFixed(1)} ${y(v).toFixed(1)}`; last = X; } } return d + `L${x(m.span)} ${y(m.total)}`; };
+  const short = v => v >= 1e6 ? (v / 1e6).toFixed(1) + 'm' : Math.round(v / 1e3) + 'k', raw = top / 3, mag = 10 ** Math.floor(Math.log10(raw)), st = [1, 2, 5, 10].map(k => k * mag).find(k => k >= raw), ys = []; for (let v = 0; v <= top; v += st) ys.push(v);
+  const xs = [], xst = end > 240000 ? 60000 : end > 60000 ? 30000 : 10000; for (let t = 0; t <= end; t += xst) xs.push(t);
+  el.innerHTML = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Total damage over time for both players">${ys.map(v => `<line x1="${L}" x2="${w - 8}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${short(v)}</text>`).join('')}${xs.map(t => `<text x="${x(t)}" y="${h - 5}" text-anchor="middle">${clock(t)}</text>`).join('')}<path d="${path(b)}" fill="none" stroke="var(--them)" stroke-width="2"/><path d="${path(a)}" fill="none" stroke="var(--you)" stroke-width="2"/><line id="cx" y1="8" y2="${h - B}" stroke="var(--soft)" visibility="hidden"/></svg>`;
+  const at = (m, t) => { let v = 0; for (const [s, c] of m.cumulative) { if (s - m.a > t) break; v = c; } return v; };
+  el.onpointermove = e => { const r = el.getBoundingClientRect(), t = Math.max(0, Math.min(end, (e.clientX - r.left - L) / (w - L - 8) * end)), c = $('cx'); c.setAttribute('x1', x(t)); c.setAttribute('x2', x(t)); c.setAttribute('visibility', 'visible'); pop(`${clock(t)}\nYou ${f0(at(a, t))}\n${Q.name} ${f0(at(b, t))}`, e); };
+  el.onpointerleave = () => { hide(); $('cx')?.setAttribute('visibility', 'hidden'); };
+}
+const tip = $('pop');
+function pop(text, e) { tip.innerHTML = esc(text).replace(/\n/g, '<br>'); tip.hidden = false; const w = tip.offsetWidth, h = tip.offsetHeight; tip.style.left = Math.max(6, Math.min(innerWidth - w - 6, e.clientX + 12)) + 'px'; tip.style.top = (e.clientY - h - 12 < 6 ? e.clientY + 18 : e.clientY - h - 12) + 'px'; }
+const hide = () => { tip.hidden = true; };
+let keep = 0; function linkScroll() { const l = $('lanes'); l.scrollLeft = keep; l.onscroll = () => { keep = l.scrollLeft; hide(); }; }
+
+/* ---------- events ---------- */
+const route = () => { const h = location.hash.slice(1); if (TABS.some(t => t[0] === h)) S.tab = h; };
+const go = t => { S.tab = t; try { history.replaceState(null, '', '#' + t); } catch { /* not allowed here */ } draw(); };
+$('out').addEventListener('click', e => {
+  const b = e.target.closest('button'); const c = e.target.closest('[data-pop]'); if (c) return pop(c.dataset.pop, e); if (!b) return hide();
+  if (b.dataset.tab) { S.mark = null; if (b.dataset.key && b.dataset.tab === 'casts') { const cast = keysCast().includes(b.dataset.key); S.view = cast ? 'time' : 'ability'; S.only = cast ? b.dataset.key : ''; } go(b.dataset.tab); if (b.closest('.todo')) $('tabs').scrollIntoView(); }
+  else if (b.dataset.at) { S.view = 'time'; S.only = ''; S.zoom = Math.max(S.zoom, 24); keep = Math.max(0, +b.dataset.at / 1000 * S.zoom - Math.min(innerWidth, 1240) / 3); S.mark = +b.dataset.at; go('casts'); $('lanes').scrollIntoView({ block: 'center' }); }
+  else if (b.dataset.sort) { S.sort = b.dataset.sort; draw(); } else if (b.dataset.more) { S.more = !S.more; draw(); }
+  else if (b.dataset.view) { S.view = b.dataset.view; draw(); } else if (b.id === 'more') { S.rows += 60; draw(); }
+  else if (b.id === 'z-in' || b.id === 'z-out') { const old = S.zoom; S.zoom = Math.max(6, Math.min(72, old * (b.id === 'z-in' ? 1.5 : 1 / 1.5))); keep = keep * S.zoom / old; draw(); }
+});
+$('out').addEventListener('pointerover', e => { if (e.pointerType === 'mouse') { const c = e.target.closest('[data-pop]'); if (c) pop(c.dataset.pop, e); else if (!e.target.closest('#chart')) hide(); } });
+$('out').addEventListener('focusin', e => { const c = e.target.closest('[data-pop]'); if (c && c.matches(':focus-visible')) { const r = c.getBoundingClientRect(); pop(c.dataset.pop, { clientX: r.left, clientY: r.top }); } });
+$('out').addEventListener('change', e => { if (e.target.id === 'win') { S.win = e.target.value; keep = 0; S.mark = null; S.rows = 40; } else if (e.target.id === 't-only') S.only = e.target.value; else if (e.target.id === 't-shade') S.shade = e.target.value; else return; draw(); });
+for (const i of [0, 1]) { $('u-' + i).addEventListener('change', () => loadLog(i)); $('a-' + i).addEventListener('change', () => drawPlayers(i)); }
+$('p-0').addEventListener('change', () => { note(); if (S.roster[1].length) showPlayers(1, $('p-1').value); });
+$('boss').addEventListener('change', drawAttempts); $('b-go').onclick = compare;
+function screen(w) { for (const x of ['setup', 'out', 'base', 'find']) $(x).hidden = x !== w; $('b-change').hidden = w === 'setup'; $('b-like').hidden = w !== 'out'; $('b-save').hidden = w !== 'out' || Api.embedded; hide(); }
+$('b-change').onclick = () => screen('setup');
+$('b-out').onclick = () => { Api.signOut(); drawAuth(); $('b-change').onclick(); };
+$('b-demo').onclick = sample;
+async function sample() {
+  try { const raw = await Promise.all([Demo.YOURS, Demo.THEIRS].map(async c => { const r = await Api.report(c), f = r.fights[1], p = (await Api.roster(c, f, r)).find(x => x.cls === 'Hunter'); return Api.player(c, r, f, p); })); say(''); show(raw); } catch (e) { say(e.message); }
+}
+$('b-open').onclick = () => $('f-open').click();
+$('f-open').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const j = JSON.parse(await f.text()); if (j.app === 'logduel-baselines' && Array.isArray(j.items)) return await takeBaselines(j.items); if (j.app !== 'logduel' || !Array.isArray(j.raw)) throw 0; say(''); show(j.raw); } catch (x) { say(x?.message?.startsWith('LogDuel downloaded') ? x.message : 'That file isn\'t a saved LogDuel comparison.'); } };
+$('b-save').onclick = () => { const u = URL.createObjectURL(new Blob([JSON.stringify({ app: 'logduel', v: 1, raw: S.raw })], { type: 'application/json' })), l = document.createElement('a'); l.href = u; l.download = (S.P && S.Q ? `LogDuel ${S.P.boss} ${S.P.name} and ${S.Q.name}` : 'LogDuel unread logs').replace(/[^\p{L}\d ._-]/gu, '') + '.json'; l.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); };
+addEventListener('hashchange', () => { route(); if (S.raw && !$('out').hidden) draw(); });
+let size = innerWidth; addEventListener('resize', () => { if (innerWidth !== size) { size = innerWidth; hide(); if (S.raw && S.tab === 'summary') chart(); } });
+
+/* ---------- baselines: storage ---------- */
+const DB = (() => {
+  const mem = new Map(); let opening;
+  const open = () => opening ||= new Promise(ok => { try { const r = indexedDB.open('logduel', 1); r.onupgradeneeded = () => r.result.createObjectStore('base', { keyPath: 'key' }); r.onsuccess = () => ok(r.result); r.onerror = () => ok(null); } catch { ok(null); } });
+  const run = async (mode, f) => { const d = await open(); if (!d) return undefined; return new Promise((ok, no) => { const t = d.transaction('base', mode), r = f(t.objectStore('base')); t.oncomplete = () => ok(r.result); t.onerror = () => no(t.error); }); };
+  return {
+    all: async () => await run('readonly', s => s.getAll()) || [...mem.values()],
+    put: async b => { mem.set(b.key, b); if (!b.sample) await run('readwrite', s => s.put(b)); },
+    del: async k => { mem.delete(k); await run('readwrite', s => s.delete(k)); }
+  };
+})();
+const B = { all: new Map(), key: null, tab: 'goals', me: null, full: false, queue: [], job: null, stop: false, note: '', world: null };
+const nice = s => String(s).replace(/([a-z])([A-Z])/g, '$1 $2');
+const title = b => `${nice(b.spec)} ${nice(b.cls)}`;
+async function loadBaselines() { try { for (const b of await DB.all()) B.all.set(b.key, b); } catch { /* storage is blocked: baselines last until the page closes */ } }
+async function takeBaselines(items) {
+  let n = 0; for (const b of items) { if (!b || typeof b.key !== 'string' || !Array.isArray(b.logs)) continue; const o = B.all.get(b.key); if (o && o.logs.length > b.logs.length) continue; B.all.set(b.key, b); await DB.put(b); B.key = b.key; n++; }
+  say(n ? `Added ${n} baseline${n > 1 ? 's' : ''}.` : 'You already have fuller versions of everything in that file.'); B.tab = 'all'; screen('base'); drawBase();
+}
+function saveFile(items) {
+  const u = URL.createObjectURL(new Blob([JSON.stringify({ app: 'logduel-baselines', v: 1, items })], { type: 'application/json' })), l = document.createElement('a');
+  l.href = u; l.download = 'LogDuel baselines.json'; l.click(); setTimeout(() => URL.revokeObjectURL(u), 5000);
+}
+
+/* ---------- baselines: collecting ---------- */
+const mk = (boss, bossName, cls, spec, target, sample) => { const key = (sample ? 'sample|' : '') + [boss, cls, spec].join('|'); const b = B.all.get(key) || { key, boss, bossName, cls, spec, metric: Base.metricFor(cls, spec), logs: [], icons: {}, sample: !!sample }; b.target = target; B.all.set(key, b); return b; };
+// The waiting list is remembered, so closing LogDuel never loses baselines that haven't started yet.
+const saveQueue = () => { const l = [...new Set([B.job, ...B.queue, ...(B.paused || [])])].filter(b => b && !b.sample); Api.store.set('queue', l.length ? JSON.stringify(l.map(({ boss, bossName, cls, spec, target }) => ({ boss, bossName, cls, spec, target }))) : null); };
+function loadQueue() { try { const l = JSON.parse(Api.store.get('queue')) || []; if (l.length) B.paused = l.map(q => mk(q.boss, q.bossName, q.cls, q.spec, q.target)); } catch { /* nothing usable was saved */ } }
+function enqueue(list) { for (const b of list) if (B.job !== b && !B.queue.includes(b)) B.queue.push(b); if (!B.job) work(); else { B.paused = (B.paused || []).filter(b => !B.queue.includes(b)); saveQueue(); drawJob(); } }
+async function work() {
+  B.stop = false; B.paused = (B.paused || []).filter(b => !B.queue.includes(b));
+  while (B.queue.length && !B.stop) {
+    const b = B.job = B.queue.shift(), begun = Api.left()?.spent, had = b.logs.length; B.note = ''; saveQueue(); drawBase();
+    const io = {
+      ranks: p => Api.ranks(b, p), log: e => Api.topLog(e, b), left: Api.left, stopped: () => B.stop, save: () => DB.put(b).catch(() => { say('This browser won\'t save baselines, so save them to a file before you close the page.'); }),
+      wait: async ms => { const end = Date.now() + ms; while (Date.now() < end && !B.stop) { B.note = `Used this hour's Warcraft Logs allowance. Carrying on at ${new Date(end).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`; drawJob(); await new Promise(r => setTimeout(r, 1000)); } B.note = ''; },
+      tick: () => { const l = Api.left(), n = b.logs.length - had; if (l && begun != null && n >= 3 && l.spent > begun) B.cost = (l.spent - begun) / n; drawJob(); if (!$('base').hidden && B.key === b.key && b.logs.length % 20 === 0) drawBase(); }
+    };
+    try { await Base.collect(b, io); if (!b.logs.length && !B.stop) say(`There are no ranked ${title(b)} logs for ${b.bossName} yet.`); }
+    catch (e) { say(e.message + (b.logs.length ? ` The ${b.logs.length} logs collected so far are saved.` : '')); await DB.put(b).catch(() => {}); if (e.signIn) drawAuth(); if (e.signIn || e.offline) { B.queue.unshift(b); B.stop = true; } }
+  }
+  if (B.stop) B.paused = [...new Set([...(B.job && !B.job.done && !B.queue.includes(B.job) ? [B.job] : []), ...B.queue, ...B.paused])];
+  B.queue = []; B.job = null; saveQueue(); drawBase();
+}
+function drawJob() {
+  const b = B.job, l = Api.left(); if ($('base').hidden) return;
+  if (!b) { $('bj').innerHTML = B.paused?.length ? `<div class="job"><b>Paused</b><p>${B.paused.length} baseline${B.paused.length > 1 ? 's' : ''} left to collect. Everything so far is saved.</p><button class="btn" data-do="resume">Carry on</button></div>` : ''; return; }
+  const need = Math.max(0, b.target - b.logs.length) + B.queue.reduce((n, x) => n + Math.max(0, x.target - x.logs.length), 0), per = B.cost && l ? l.limit * .94 / B.cost : 0;
+  const html = `<div class="job"><b>Collecting ${esc(title(b))} on ${esc(b.bossName)}</b><p>${b.logs.length} of ${b.target} logs${b.failed ? `, ${b.failed} private or unreadable ones skipped` : ''}${B.queue.length ? `. ${B.queue.length} more baseline${B.queue.length > 1 ? 's' : ''} waiting` : ''}.</p><div class="prog"><i style="width:${b.logs.length / b.target * 100}%"></i></div><p>${esc(B.note) || (per ? `Your allowance covers about ${f0(per)} logs an hour${need > per ? `, so all of this needs roughly ${f0(Math.ceil(need / per))} hours` : ''}.` : 'Keep LogDuel open while this runs.')}</p><button class="btn plain" data-do="stop">Pause</button></div>`;
+  $('bj').innerHTML = html;
+}
+
+/* ---------- baselines: screens ---------- */
+const BT = [['goals', 'Your goals'], ['when', 'What and when they cast'], ['buffs', 'Buffs and consumables'], ['gear', 'Gear'], ['all', 'All baselines']];
+function drawBase() {
+  if ($('base').hidden) return;
+  const b = B.all.get(B.key), ready = b?.logs.length >= Math.min(5, b?.target || 5); if (!b) B.tab = 'all';
+  S.icons = { ...b?.icons, ...B.me?.p.icons };
+  const me = B.me && b && B.me.p.cls === b.cls && B.me.p.encounterID === b.boss ? B.me.sum : null, a = ready ? Base.aggregate(b.logs) : null;
+  $('bh').textContent = b && B.tab !== 'all' ? `Top ${b.logs.length || b.target} ${title(b)}s on ${b.bossName}` : 'Top 100 baselines';
+  $('bw').innerHTML = b && B.tab !== 'all' ? `<span class="t">${a ? `${f0(a.amt.med)} ${b.metric.toUpperCase()} is typical, ${clock(a.dur.med)} fights` : 'No logs yet'}</span>${me ? `<span class="y">${esc(me.name)}, ${f0(me.amt)} DPS in ${clock(me.dur)}</span>` : ''}${b.at ? `<span class="soft">Collected ${new Date(b.at).toLocaleDateString([], { month: 'short', day: 'numeric' })}</span>` : ''}${b.sample ? '<span class="soft">Sample data with invented players</span>' : ''}` : '<span>What the best players of each spec cast, use and wear on each boss.</span>';
+  $('bt').innerHTML = BT.map(([k, n]) => `<button role="tab" aria-selected="${k === B.tab}" data-bt="${k}">${n}</button>`).join('');
+  hide(); drawJob();
+  $('bv').innerHTML = B.tab === 'all' ? BV.all() : a ? BV[B.tab](b, a, me) : '<h2>Nothing to show yet</h2><p>The baseline appears here once the first 5 logs are in.</p>';
+  if (B.tab === 'all') setupBuilder();
+}
+const span = (r, f = f1) => f(r.lo) === f(r.hi) ? f(r.med) : `${f(r.lo)} to ${f(r.hi)}`;
+const noLog = '<p class="job">Load your own log from Change logs, then choose Compare mine with the top 100. Your numbers and goals will show up here.</p>';
+const wh = g => `<a href="https://www.wowhead.com/forever/item=${+g.id}" target="_blank" rel="noopener">${esc(g.name)}</a>`;
+const mainAb = a => Object.entries(a.ab).filter(([, v]) => !v.auto && v.share >= .1).sort((x, y) => (y[1].share >= .5) - (x[1].share >= .5) || y[1].cpm.med * y[1].share - x[1].cpm.med * x[1].share);
+const BV = {
+  goals(b, a, me) {
+    const st = (n, g, y) => `<div><span class="soft">${n}</span><strong>${g}</strong>${y != null ? `<span class="y">${y}</span>` : ''}</div>`, g = me && Base.goals(me, a);
+    return `<div class="big">${st('Goal DPS'.replace('DPS', b.metric.toUpperCase()), f0(a.amt.med), me && b.metric === 'dps' ? f0(me.amt) : null)}${st('Casts a minute', f1(a.cpm.med), me && f1(me.cpm))}${st('Crit rate, direct hits', pct(a.crit.med), me && pct(me.crit))}${st('Time not casting', '~' + pct(a.idle.med), me && '~' + pct(me.idle))}</div>
+    ${me ? `<div class="cols"><div><h2>What to work on</h2><p class="soft">Judged against the middle half of the top ${a.n}. DPS figures show how much more they get from that ability, not a promise: casting one thing more means casting another less.</p>${g.todo.length ? `<ul class="todo">${g.todo.map(t => `<li><b>${esc(t.title)}</b>${t.impact >= 1 ? `<em>${f0(t.impact)} DPS</em>` : ''}<span>${esc(t.text)}</span><button data-bt="${t.tab}">Show me</button></li>`).join('')}</ul>` : '<p>You\'re inside the usual range on everything measured here.</p>'}</div>
+    <div>${opening(b, me)}${g.ok.length ? `<h2>Already on target</h2><ul class="todo">${g.ok.map(t => `<li><b>${esc(t)}</b></li>`).join('')}</ul>` : ''}</div></div>` : noLog + opening(b, null) + abTable(a, null)}`;
+  },
+  when(b, a, me) {
+    const end = B.full ? a.dur.med : Math.min(60000, a.dur.med), bins = B.full ? 48 : 30, step = end <= 60000 ? 10000 : end <= 240000 ? 30000 : 60000, x = [];
+    for (let t = 0; t < end - step / 2; t += step) x.push(t); x.push(end);
+    return `${opening(b, me)}<h2>When they press each ability</h2><p class="soft">Stronger colour means more of them cast it at that moment.${me ? ' The blue dots are your casts.' : ''}</p><div class="seg"><button data-full="" aria-pressed="${!B.full}">First minute</button><button data-full="1" aria-pressed="${B.full}">Whole fight</button></div>
+    ${mainAb(a).slice(0, 18).map(([k]) => { const h = Base.heat(b.logs, k, end, bins); return `<div class="ht"><span class="ab">${icon(k)}${esc(k)}</span><div class="c">${h.map((v, i) => v ? `<b style="left:${i / bins * 100}%;width:${100 / bins}%;opacity:${(.12 + v * .88).toFixed(2)}" data-pop="${esc(k)}\n${clock(i * end / bins)} to ${clock((i + 1) * end / bins)}: ${pct(v)} of them"></b>` : '').join('')}${me ? me.seq.filter(s => s[0] === k && s[1] <= end).map(s => `<i style="left:${s[1] / end * 100}%"></i>`).join('') : ''}</div></div>`; }).join('')}
+    <div class="ht ax"><div></div><div class="c">${x.map(t => `<span style="left:${t / end * 100}%">${clock(t)}</span>`).join('')}</div></div>${abTable(a, me)}`;
+  },
+  buffs(b, a, me) {
+    const row = (n, share, note, you) => `<div class="has"><span class="ab" style="text-align:left">${icon(n)}${esc(n)}</span><i><u style="width:${share * 100}%"></u></i><span>${pct(share)}</span><span class="${you === 'No' && share >= .5 ? 'neg' : ''}">${you ?? note}</span></div>`;
+    const hd = l => `<div class="has hd"><b>${l}</b><i>Share of the top ${a.n}</i><span class="t" style="justify-self:end">Them</span><span>${me ? '<span class="y">You</span>' : ''}</span></div>`;
+    const E = Object.entries(a.buffs), at = E.filter(([, v]) => v.pull >= .05).sort((x, y) => y[1].pull - x[1].pull), up = E.filter(([, v]) => v.pull < .5 && v.share >= .2).sort((x, y) => y[1].share - x[1].share), y = n => me ? (me.buffs[n]?.pull ? 'Yes' : 'No') : null;
+    const temps = a.slots.flatMap(s => s?.temps || []).filter(t => t.share >= .05), mt = new Set(me?.gear.map(g => g.temp));
+    return `<h2>Consumables at the pull</h2>${hd('Consumable')}${at.filter(x => x[1].consume).map(([n, v]) => row(n, v.pull, '', y(n))).join('') || '<p>None recorded.</p>'}${temps.length ? `<h3>On the weapon</h3>${temps.map(t => row(t.name, t.share, '', me ? (mt.has(t.name) ? 'Yes' : 'No') : null)).join('')}` : ''}
+    <h2>Used during the fight</h2>${a.used.filter(u => u.share >= .05).sort((p, q) => q.share - p.share).map(u => row(u.name, u.share, '', me ? (me.ab[u.name]?.n ? clock(me.ab[u.name].first) : 'No') : null) + `<p class="small soft">Usually at ${u.uses.map(t => clock(t.med)).join(', ') || 'no fixed time'}.</p>`).join('') || '<p>No potions or runes stand out.</p>'}
+    <h2>Other buffs at the pull</h2>${hd('Buff')}${at.filter(x => !x[1].consume).map(([n, v]) => row(n, v.pull, '', y(n))).join('') || '<p>None recorded.</p>'}
+    <h2>Buffs gained in the fight</h2>${up.length ? `<table><thead><tr><th>Buff</th><th>Who gets it</th><th>Usual uptime</th><th>${me ? '<span class="y">You</span>' : ''}</th></tr></thead><tbody>${up.map(([n, v]) => `<tr><td><span class="ab">${icon(n)}${esc(n)}</span></td><td>${pct(v.share)}</td><td>${span(v.up, pct)}</td><td class="${me && (me.buffs[n]?.up || 0) < v.up.lo - .02 ? 'neg' : ''}">${me ? pct(me.buffs[n]?.up || 0) : ''}</td></tr>`).join('')}</tbody></table>` : '<p>None stand out.</p>'}`;
+  },
+  gear(b, a, me) {
+    const pc = x => ` <span class="soft">${pct(x.share)}</span>`, any = a.slots.some(Boolean);
+    return `<h2>What they wear</h2><p class="soft">${a.ilvl.med ? `Typical item level ${f1(a.ilvl.med)}${me && Base.ilvl(me) ? `, yours ${f1(Base.ilvl(me))}` : ''}. ` : ''}The percentage is how many of the top ${a.n} use it. Popular isn't always best in slot: it also reflects what has dropped.</p>
+    ${any ? `<div class="gp hd"><span></span><span class="t">Most worn</span><span class="t">Enchants</span><span>${me ? '<span class="y">You</span>' : ''}</span></div>` + a.slots.map((s, i) => { if (!s) return ''; const mine = me ? me.gear.filter(g => g.slot === i || (s.pair && g.slot === i + 1)) : [];
+      return `<div class="gp"><span>${Core.SLOTS[i].replace(/ 1$/, s.pair ? 's' : '')}</span><div>${s.items.slice(0, s.pair ? 4 : 3).map(x => `<p>${wh(x)}${pc(x)}</p>`).join('')}</div><div data-l="Enchants">${[...s.enchants.slice(0, 2), ...s.temps.slice(0, 1)].map(x => `<p>${esc(x.name)}${pc(x)}</p>`).join('')}</div><div ${me ? 'data-l="You"' : ''}>${mine.map(g => `<p>${wh(g)} <span class="soft">${pct(s.items.find(x => x.id === g.id)?.share || 0)}</span></p>${g.enchant || g.temp ? `<p class="small">${esc([g.enchant, g.temp].filter(Boolean).join(', '))}</p>` : s.enchants[0]?.share >= .5 ? '<p class="small neg">Not enchanted</p>' : ''}`).join('')}</div></div>`; }).join('') : '<p>These logs don\'t include gear.</p>'}
+    ${a.talents.length ? `<h2>Talent splits</h2>${a.talents.slice(0, 5).map(t => `<div class="has"><span class="${me?.talents === t.k ? 'y' : ''}">${esc(t.k)}</span><i><u style="width:${t.n / a.n * 100}%"></u></i><span>${pct(t.n / a.n)}</span><span>${me?.talents === t.k ? 'You' : ''}</span></div>`).join('')}` : ''}`;
+  },
+  all() {
+    const list = [...B.all.values()].sort((x, y) => String(x.bossName).localeCompare(y.bossName) || x.cls.localeCompare(y.cls));
+    return `${list.length ? `<h2>Collected so far</h2><ul class="saved">${list.map(b => `<li><span><b>${esc(title(b))}</b> on ${esc(b.bossName)}, ${b.logs.length} of ${b.target} logs${b.at ? `, ${new Date(b.at).toLocaleDateString([], { month: 'short', day: 'numeric' })}` : ''}</span><button class="btn plain" data-open="${esc(b.key)}">Open</button>${b.sample ? '' : `<button class="btn plain" data-again="${esc(b.key)}">${b.done ? 'Refresh' : 'Carry on'}</button><button class="btn plain" data-del="${esc(b.key)}">Remove</button>`}</li>`).join('')}</ul>${Api.embedded || !list.some(b => !b.sample) ? '' : '<button class="btn plain" data-do="save">Save all to a file</button><p class="soft small">Use Open saved file on your other PC to load them there.</p>'}` : ''}
+    <h2>Collect a baseline</h2>${Api.embedded ? '<p>This preview can\'t reach Warcraft Logs, so it only has the sample. LogDuel on your PC can collect every class and spec.</p>' : `<div id="bb"><p>${Api.token() ? 'Loading bosses and classes…' : 'Sign in on the Change logs screen first.'}</p></div>`}`;
+  }
+};
+function opening(b, me) {
+  const tiles = l => l.map(o => `<div>${icon(o.key)}${esc(o.key)}<small>${(o.t / 1000).toFixed(1)} s${o.share != null ? `<br>${pct(o.share)} of them` : ''}</small></div>`).join('');
+  return `<h2>Most typical opener</h2><p class="soft">The first casts of the top log that is closest to all the others.</p><div class="open" tabindex="0">${tiles(Base.opener(b.logs))}</div>${me ? `<h3 class="y">Your opener</h3><div class="open yo" tabindex="0">${tiles(me.seq.slice(0, 12).map(([key, t]) => ({ key, t })))}</div>` : ''}`;
+}
+function abTable(a, me) {
+  const E = [...mainAb(a), ...Object.entries(a.ab).filter(([, v]) => v.auto && v.share >= .1)];
+  return `<h2>How often they cast</h2><p class="soft">The ranges cover the middle half of the top ${a.n}, among those who use the ability.</p><div class="scroll"><table><thead><tr><th>Ability</th><th>Who uses it</th><th>A minute</th>${me ? '<th><span class="y">You</span></th>' : ''}<th>First use</th><th>Usual gap</th><th>DPS</th></tr></thead><tbody>${E.map(([k, v]) => { const m = me?.ab[k], r = m ? (m.n ? m.cpm : m.hpm) : 0; return `<tr><td><span class="ab">${icon(k)}${esc(k)}</span></td><td>${pct(v.share)}</td><td>${span(v.cpm)}</td>${me ? `<td class="${Base.behind(m, v) ? 'neg' : ''}">${f1(r)}</td>` : ''}<td>${v.uses[0] ? clock(v.uses[0].med) : '–'}</td><td>${v.gap.med ? f1(v.gap.med / 1000) + ' s' : '–'}</td><td>${v.dps.med ? f0(v.dps.med) : '–'}</td></tr>`; }).join('')}</tbody></table></div>`;
+}
+async function setupBuilder() {
+  if (Api.embedded || !Api.token()) return;
+  try { B.world ||= await Api.world(); } catch (e) { if ($('bb')) $('bb').innerHTML = `<p>${esc(e.message)}</p>`; return; }
+  if (!$('bb')) return; const w = B.world, cur = B.all.get(B.key), multi = new Set(w.bosses.map(b => b.zone)).size > 1;
+  $('bb').innerHTML = `<div class="build"><label>Boss<select id="nb"><option value="*">Every boss</option>${w.bosses.map(b => `<option value="${b.id}">${esc(b.name)}${multi ? ', ' + esc(b.zone) : ''}</option>`).join('')}</select></label><label>Class and spec<select id="ns"><option value="*">Every class and spec</option>${w.classes.flatMap(c => (c.specs || []).map(s => `<option value="${esc(c.slug + '|' + s.slug)}">${esc(s.name)} ${esc(c.name)}</option>`)).join('')}</select></label><label>Logs for each<select id="nn"><option>100</option><option>50</option><option>25</option></select></label><button class="btn" id="nadd">Collect</button></div><p class="soft" id="nt"></p>`;
+  $('nb').value = String(cur && w.bosses.some(b => b.id === cur.boss) ? cur.boss : w.bosses[0]?.id ?? '*'); if (cur) $('ns').value = cur.cls + '|' + cur.spec; if (!$('ns').value) $('ns').value = '*';
+  const pick = () => { const bs = $('nb').value === '*' ? w.bosses : w.bosses.filter(b => String(b.id) === $('nb').value), ss = $('ns').value === '*' ? w.classes.flatMap(c => (c.specs || []).map(s => [c.slug, s.slug])) : [$('ns').value.split('|')]; return bs.flatMap(b => ss.map(s => [b, s])); };
+  const tell = () => { const n = pick().length, logs = n * +$('nn').value, l = Api.left(), per = B.cost && l ? l.limit * .94 / B.cost : 0; $('nt').textContent = `${f0(n)} baseline${n > 1 ? 's' : ''}, up to ${f0(logs)} logs. ` + (per ? `Roughly ${logs / per < 1 ? 'under an hour' : f0(Math.ceil(logs / per)) + ' hours'} on your allowance.` : n > 3 ? 'That\'s a lot of logs. Collect one baseline first and LogDuel can estimate how long the rest will take.' : 'LogDuel pauses by itself if you reach the hourly allowance.'); };
+  for (const x of ['nb', 'ns', 'nn']) $(x).onchange = tell; tell();
+  $('nadd').onclick = () => { const l = pick().map(([b, s]) => mk(b.id, b.name, s[0], s[1], +$('nn').value)); if (l.length === 1) { B.key = l[0].key; B.tab = 'goals'; } enqueue(l); drawBase(); };
+}
+async function versusTop() {
+  $('b-top').disabled = true; say('Reading your fight…');
+  try {
+    const who = S.roster[0].find(p => p.id == $('p-0').value), f = fightOf(0), code = links[0].code, raw = await Api.player(code, S.reps[0], f, who);
+    if (!/^SAMPLE/.test(code)) Api.store.set('me', who.name); say(''); versus(raw, /^SAMPLE/.test(code));
+  } catch (e) { say(e.message); if (e.signIn) drawAuth(); }
+  $('b-top').disabled = false;
+}
+function versus(raw, isSample) {
+  const p = Core.normalize(raw); B.me = { p, sum: Base.summarize(p) };
+  const spec = raw.spec || p.spec, key = (isSample ? 'sample|' : '') + [p.encounterID, p.cls, spec].join('|'), had = B.all.get(key), b = had || mk(p.encounterID, p.boss, p.cls, spec, 100, isSample);
+  B.key = b.key; B.tab = 'goals'; screen('base'); drawBase(); scrollTo(0, 0); if (!b.done && !(B.paused || []).includes(b)) enqueue([b]);
+}
+$('b-top').onclick = versusTop;
+$('b-base').onclick = async () => { if (S.raw && /^SAMPLE/.test(S.raw[0].report.code) && (Api.embedded || !B.key)) return versus(S.raw[0], true); B.tab = B.key ? B.tab : 'all'; screen('base'); drawBase(); };
+$('base').addEventListener('click', async e => {
+  const c = e.target.closest('[data-pop]'); if (c) return pop(c.dataset.pop, e); hide(); const x = e.target.closest('button'), d = x?.dataset; if (!d) return;
+  if (d.bt) { B.tab = d.bt; drawBase(); if (x.closest('.todo')) $('bt').scrollIntoView(); } else if (d.full != null) { B.full = !!d.full; drawBase(); }
+  else if (d.open) { B.key = d.open; B.tab = 'goals'; drawBase(); scrollTo(0, 0); } else if (d.again) { const b = B.all.get(d.again); enqueue([b]); drawBase(); }
+  else if (d.del) { if (d.sure || (x.textContent = 'Remove for good?', d.sure = 1, false)) { const b = B.all.get(d.del); if (B.job === b) return say('Pause collecting before you remove this one.'); B.all.delete(d.del); await DB.del(d.del); if (B.key === d.del) B.key = null; B.queue = B.queue.filter(q => q !== b); B.paused = (B.paused || []).filter(q => q.key !== d.del); saveQueue(); drawBase(); } }
+  else if (d.do === 'stop') { B.stop = true; x.textContent = 'Pausing…'; x.disabled = true; } else if (d.do === 'resume') { const l = B.paused.map(b => B.all.get(b.key) || b); B.paused = null; enqueue(l); } else if (d.do === 'save') saveFile([...B.all.values()].filter(b => !b.sample));
+});
+$('base').addEventListener('pointerover', e => { if (e.pointerType === 'mouse') { const c = e.target.closest('[data-pop]'); c ? pop(c.dataset.pop, e) : hide(); } });
+
+
+/* ---------- finding a similar player ---------- */
+const F = { me: null, st: null, on: false, stop: false, opt: {}, note: '' };
+const optNow = () => ({ time: +$('f-time').value, comp: $('f-comp').value, gear: $('f-gear').value });
+// from: { code, fight, id, name, cls, spec, dps, raw }
+function openFinder(from) {
+  if (F.on) F.stop = true;
+  F.me = { ...from, dur: from.fight.endTime - from.fight.startTime }; F.st = null; F.note = ''; screen('find'); drawFinder(); scrollTo(0, 0);
+}
+function drawFinder() {
+  const m = F.me, st = F.st, o = optNow(), i = m.info;
+  $('fw').innerHTML = `<strong>${esc(m.fight.name)}</strong><span class="y">${esc(m.name)}, ${esc(nice(m.spec))} ${esc(nice(m.cls))}, ${f0(m.dps)} DPS, ${m.fight.kill ? 'kill' : 'wipe'} in ${clock(m.dur)}</span>${/^SAMPLE/.test(m.code) ? '<span class="soft">Sample data with invented players</span>' : ''}`;
+  $('f-help').textContent = [o.time ? `Kills between ${clock(m.dur * (1 - o.time))} and ${clock(m.dur * (1 + o.time))}.` : '', o.comp ? `At least ${pct(Match.LIMITS.comp[o.comp])} the same classes and specs as your raid.` : '', o.gear === 'close' ? 'Item level within 1.5 of yours, and at least a third of the same items.' : o.gear ? 'Item level within 3 of yours.' : '', m.fight.kill ? '' : 'Your pull was a wipe, so its length is not a kill time. Choosing Any may work better.'].filter(Boolean).join(' ');
+  $('f-go').textContent = F.on ? 'Stop' : 'Find players'; if (!st) { $('fr').innerHTML = F.on ? '<p>Reading your fight…</p>' : ''; return; }
+  const row = (r, k) => { const dt = (r.dur - m.dur) / 1000, g = r.gear, df = r.diff.slice(0, 3).map(x => `${Math.abs(x.d)} ${x.d > 0 ? 'more' : 'fewer'} ${nice(x.cls)}${Math.abs(x.d) > 1 ? 's' : ''}`).join(', ');
+    return `<div class="hit"><div><b>${esc(r.name)}</b><span>${f0(r.amount)} DPS, ${signed(r.amount - m.dps)} on you</span></div><div><strong>${clock(r.dur)}</strong><span>${Math.abs(dt) < 1 ? 'Same kill time' : `${f0(Math.abs(dt))} s ${dt < 0 ? 'faster' : 'slower'}`}</span></div><div><strong>${pct(r.comp)} same team</strong><span>${esc(df) || 'Same classes'}</span></div><div>${g ? `<strong>${g.same} of ${g.of} items the same</strong><span>${g.ilvl == null ? '' : Math.abs(g.ilvl) < .05 ? 'Same item level' : `Item level ${f1(Math.abs(g.ilvl))} ${g.ilvl > 0 ? 'higher' : 'lower'}`}${g.weapons ? ', same weapons' : g.other.length ? `, uses ${esc(g.other.join(' and '))}` : ''}</span>` : '<span>No gear in this log</span>'}</div><button class="btn" data-vs="${k}">Compare</button></div>`; };
+  const looked = `Checked ${f0(st.ranked)} ranked players. ${f0(st.inTime)} had a kill time in range, and ${f0(st.opened)} of those logs were opened${st.skipped ? ` (${st.skipped} private or unreadable)` : ''}.`;
+  $('fr').innerHTML = `${F.note ? `<p class="job">${esc(F.note)}</p>` : ''}${st.hits.length ? `<h2>${st.hits.length} match${st.hits.length > 1 ? 'es' : ''}, highest DPS first</h2>` : F.on ? '<h2>Looking…</h2>' : '<h2>No one fits all of that</h2>'}<p class="soft">${looked}</p>${st.hits.map((r, k) => row(r, 'h' + k)).join('')}
+    ${!F.on && st.hits.length < 3 && st.near.length ? `<h2>Closest ones outside your limits</h2>${st.near.map((r, k) => row(r, 'n' + k)).join('')}` : ''}
+    ${!F.on && !st.done ? '<div class="go"><button class="btn plain" id="f-more">Keep looking</button></div>' : ''}${!F.on && st.done && !st.hits.length ? '<p>That\'s everyone in the rankings. Try a wider kill time or a looser team or gear setting.</p>' : ''}`;
+}
+async function find(again) {
+  if (F.on) { F.stop = true; return; }
+  const m = F.me, opt = again ? F.opt : optNow(); F.opt = opt; F.on = true; F.stop = false; F.note = ''; if (!again) F.st = null; drawFinder();
+  const st = F.st || Match.fresh(), mine = () => F.me === m, job = { boss: m.fight.encounterID, cls: m.cls, spec: m.spec, metric: 'dps', sample: /^SAMPLE/.test(m.code) };
+  try {
+    m.info ||= await Api.peek(m.code, m.fight.id, m); if (!m.info) throw new Error('Couldn\'t read your team and gear from this log.');
+    F.st = st; await Match.search(st, m, opt, { ranks: p => Api.ranks(job, p), peek: e => Api.peek(e.code, e.fight, { name: e.name, cls: m.cls, spec: m.spec }), stopped: () => F.stop || !mine(), tick: () => { if (mine()) drawFinder(); } });
+  } catch (e) { if (mine()) { F.note = e.limited ? 'You\'ve used this hour\'s Warcraft Logs allowance. Choose Keep looking once it resets.' : e.message; if (e.signIn) drawAuth(); } }
+  F.on = false; if (!$('find').hidden) drawFinder();
+}
+async function versusOne(r, btn) {
+  const m = F.me; F.stop = true; btn.disabled = true; btn.textContent = 'Loading…'; say('');
+  try {
+    const rep = await Api.report(r.code), f = rep.fights.find(x => x.id === r.fight); if (!f) throw new Error('That fight is missing from their log.');
+    const [a, b] = await Promise.all([m.raw || Api.report(m.code).then(x => Api.player(m.code, x, m.fight, { id: m.id, spec: m.spec })), Api.player(r.code, rep, f, { id: r.id, spec: m.spec })]);
+    m.raw = a; show([a, b]);
+    if (S.reps[0] && links[0].code === m.code) { $('u-1').value = /^SAMPLE/.test(r.code) ? r.code : `${Api.HOST}/reports/${r.code}?fight=${r.fight}&source=${r.id}`; loadLog(1, { code: r.code, fight: r.fight, source: r.id }); }
+  } catch (e) { say(e.message); if (e.signIn) drawAuth(); btn.disabled = false; btn.textContent = 'Compare'; }
+}
+$('b-find').onclick = () => { const w = S.roster[0].find(p => p.id == $('p-0').value); openFinder({ code: links[0].code, fight: fightOf(0), id: w.id, name: w.name, cls: w.cls, spec: w.spec, dps: w.dps }); };
+$('b-like').onclick = () => { const r = S.raw[0]; openFinder({ code: links[0] && S.reps[0]?.code === r.report.code ? links[0].code : r.report.code, fight: r.fight, id: r.playerId, name: S.P.name, cls: S.P.cls, spec: r.spec || S.P.spec, dps: Core.measure(S.P, 0, S.P.dur).dps, raw: r }); };
+$('f-go').onclick = () => find(false);
+for (const x of ['f-time', 'f-comp', 'f-gear']) $(x).onchange = () => { if (F.on) F.stop = true; drawFinder(); };
+$('fr').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.id === 'f-more') find(true); else if (b.dataset.vs) versusOne((b.dataset.vs[0] === 'h' ? F.st.hits : F.st.near)[+b.dataset.vs.slice(1)], b); });
+(async () => {
+  await loadBaselines(); if (!Api.embedded) loadQueue();
+  try { await Api.finishSignIn(); } catch (e) { say(e.message); }
+  drawAuth();
+  if (Api.embedded) return sample();
+  for (const i of [0, 1]) $('u-' + i).value = Api.store.get('url' + i) || '';
+  if (Api.token()) { await Promise.all([0, 1].filter(i => $('u-' + i).value).map(i => loadLog(i))); }
+})();
+}

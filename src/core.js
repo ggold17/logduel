@@ -1,0 +1,348 @@
+/* core.js: turns Warcraft Logs responses into numbers. No page code in here, so it can be tested on its own. */
+const Core = (() => {
+  const CRIT = new Set([2, 5]);                      // crit, blocked crit
+  const AVOID = new Set([0, 7, 8, 9, 10, 14]);       // miss, dodge, parry, deflect, immune, full resist
+  const AUTO_IDS = new Set([1, 75, 5019]);
+  const AUTO_NAMES = new Set(['Melee', 'Attack', 'Auto Shot', 'Shoot']);
+  // Abilities that do not use the global cooldown (or queue on the next swing). Used only for the idle-time estimate.
+  const OFF_GCD = new Set(['Raptor Strike', 'Heroic Strike', 'Cleave', 'Maul', 'Rapid Fire', 'Blood Fury', 'Berserking',
+    'Stoneform', 'Cold Blood', 'Adrenaline Rush', 'Nature\'s Swiftness', 'Presence of Mind', 'Arcane Power', 'Combustion',
+    'Elemental Mastery', 'Inner Focus', 'Death Wish', 'Bloodrage', 'Recklessness', 'Readiness', 'Healthstone', 'Kick', 'Pummel',
+    'Counterspell', 'Feign Death', 'Tiger\'s Fury', 'Divine Favor']);
+  const isOffGcd = n => OFF_GCD.has(n) || /potion|rune|trinket|gem$/i.test(n);
+  const SLOTS = ['Head', 'Neck', 'Shoulders', 'Shirt', 'Chest', 'Waist', 'Legs', 'Feet', 'Wrists', 'Hands',
+    'Ring 1', 'Ring 2', 'Trinket 1', 'Trinket 2', 'Back', 'Main hand', 'Off hand', 'Ranged', 'Tabard'];
+
+  const sum = a => a.reduce((x, y) => x + y, 0);
+  const median = a => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+  const gaps = t => t.slice(1).map((x, i) => x - t[i]);
+
+  /* ---- time bands ---- */
+  function union(bands) {
+    const s = bands.filter(b => b[1] > b[0]).sort((a, b) => a[0] - b[0]), out = [];
+    for (const [a, b] of s) { const l = out[out.length - 1]; if (l && a <= l[1]) l[1] = Math.max(l[1], b); else out.push([a, b]); }
+    return out;
+  }
+  const clip = (bands, a, b) => bands.map(([x, y]) => [Math.max(x, a), Math.min(y, b)]).filter(([x, y]) => y > x);
+  const length = bands => sum(bands.map(([a, b]) => b - a));
+  const inside = (bands, t) => bands.some(([a, b]) => t >= a && t <= b);
+
+  /* ---- raw responses -> one tidy record per player ---- */
+  function parseUrl(text) {
+    const s = String(text || '').trim();
+    let host = null;
+    const h = s.match(/^(?:https?:\/\/)?([a-z.]+\.)?warcraftlogs\.com/i);
+    if (h) host = (h[1] || 'www.').slice(0, -1).toLowerCase();
+    const m = s.match(/reports\/(?:a:)?([A-Za-z0-9]{8,24})/) || s.match(/^(?:a:)?([A-Za-z0-9]{16})$/);
+    if (!m) return null;
+    const f = s.match(/[?#&]fight=(\d+|last)/), p = s.match(/[?#&]source=(\d+)/);
+    const code = (s.includes('a:' + m[1]) ? 'a:' : '') + m[1];
+    return { code, host, fight: f ? (f[1] === 'last' ? 'last' : +f[1]) : null, source: p ? +p[1] : null };
+  }
+
+  function sharedEncounters(a, b) {
+    const ids = r => new Map(r.fights.filter(f => f.encounterID).map(f => [f.encounterID, f.name]));
+    const A = ids(a), B = ids(b);
+    return [...A].filter(([id]) => B.has(id)).map(([id, name]) => ({ id, name }));
+  }
+
+  // The best attempt to start from: a kill if there is one, otherwise the longest pull.
+  function bestAttempt(report, encounterID) {
+    const f = report.fights.filter(x => x.encounterID === encounterID);
+    const kills = f.filter(x => x.kill);
+    return (kills.length ? kills[kills.length - 1] : f.sort((x, y) => (y.endTime - y.startTime) - (x.endTime - x.startTime))[0]) || null;
+  }
+
+  function findDetails(pd, id) {
+    const root = pd?.data?.playerDetails || pd?.playerDetails || {};
+    for (const role of Object.values(root)) if (Array.isArray(role)) { const p = role.find(x => x.id === id); if (p) return p; }
+    return null;
+  }
+
+  function normalize(raw) {
+    const { report, fight, playerId } = raw;
+    const start = fight.startTime, dur = fight.endTime - start;
+    const actors = new Map(report.masterData.actors.map(a => [a.id, a]));
+    const abil = new Map(report.masterData.abilities.map(a => [a.gameID, a]));
+    const player = actors.get(playerId) || { id: playerId, name: 'Player ' + playerId };
+    const abOf = e => {
+      const id = e.abilityGameID ?? e.ability?.guid;
+      const a = abil.get(id) || (e.ability ? { name: e.ability.name, icon: e.ability.abilityIcon, type: e.ability.type } : null);
+      return { id, name: a?.name || (id === 1 ? 'Melee' : 'Spell ' + id), icon: a?.icon || null };
+    };
+    const petName = e => e.sourceID != null && e.sourceID !== playerId ? (actors.get(e.sourceID)?.name || 'Pet') : null;
+    const T = t => t - start;
+    const icons = {};
+    const tag = e => { const a = abOf(e), pet = petName(e); const key = pet ? 'Pet: ' + a.name : a.name; if (a.icon) icons[key] = a.icon; return { ...a, key, pet: !!pet }; };
+
+    const casts = [], pending = new Map(), stopped = [];
+    for (const e of [...raw.casts].sort((x, y) => x.timestamp - y.timestamp)) {
+      if (e.fake) continue;
+      const a = tag(e);
+      const auto = AUTO_IDS.has(a.id) || AUTO_NAMES.has(a.name);
+      // Starting or finishing anything else means the cast bar before it was given up.
+      if (!a.pet && !auto && !isOffGcd(a.name) && (e.type === 'begincast' || e.type === 'cast')) for (const [k, b] of pending) if (!/^Pet: /.test(k) && !AUTO_NAMES.has(k) && (k !== a.key || e.type === 'begincast')) { stopped.push({ key: k, begin: b }); pending.delete(k); }
+      if (e.type === 'begincast') { pending.set(a.key, T(e.timestamp)); continue; }
+      if (e.type !== 'cast') continue;
+      const b = pending.get(a.key); pending.delete(a.key);
+      const t = T(e.timestamp);
+      const mana = (e.classResources || []).find(r => r.type === 0 && r.max > 0);
+      casts.push({
+        t, begin: b != null && t - b < 12000 ? b : t, key: a.key, id: a.id, pet: a.pet,
+        auto: AUTO_IDS.has(a.id) || AUTO_NAMES.has(a.name),
+        target: e.targetID != null && e.targetID > 0 ? actors.get(e.targetID)?.name || null : null,
+        mana: mana && !a.pet && (e.resourceActor ?? 1) === 1 ? mana.amount / mana.max : null
+      });
+    }
+    const dmg = raw.damage.filter(e => e.type === 'damage' && !e.targetIsFriendly).map(e => {
+      const a = tag(e);
+      return { t: T(e.timestamp), key: a.key, id: a.id, pet: a.pet, amt: (e.amount || 0) + (e.absorbed || 0), hit: e.hitType, tick: !!e.tick,
+        crit: CRIT.has(e.hitType), miss: AVOID.has(e.hitType) && !(e.amount || e.absorbed), target: actors.get(e.targetID)?.name || 'Unknown' };
+    }).sort((x, y) => x.t - y.t);
+
+    const buffs = {};
+    for (const a of raw.buffs?.data?.auras || raw.buffs?.auras || []) {
+      const b = buffs[a.name] ||= { bands: [], ids: [] };
+      b.ids.push(a.guid); if (a.abilityIcon) icons[a.name] ||= a.abilityIcon;
+      b.bands.push(...(a.bands || []).map(x => [Math.max(0, T(x.startTime)), Math.min(dur, T(x.endTime))]));
+    }
+    const info = raw.info[0] || {};
+    const pull = new Set();
+    for (const a of info.auras || []) {
+      const n = a.name || abil.get(a.ability)?.name; if (!n) continue;
+      pull.add(n); if (a.icon) icons[n] ||= a.icon;
+      if (!buffs[n]) buffs[n] = { bands: [], ids: [a.ability], pullOnly: true };
+    }
+    for (const [n, b] of Object.entries(buffs)) { b.bands = union(b.bands); if (b.bands[0]?.[0] <= 100) pull.add(n); }
+
+    // Debuffs on the boss: yours, and from the whole raid.
+    const enemy = new Set((fight.enemyNPCs || []).map(n => n.id));
+    let bosses = new Set([...enemy].filter(id => actors.get(id)?.subType === 'Boss'));
+    if (!bosses.size) {
+      const by = {}; for (const e of raw.damage) if (enemy.has(e.targetID)) by[e.targetID] = (by[e.targetID] || 0) + (e.amount || 0);
+      const top = Object.entries(by).sort((x, y) => y[1] - x[1])[0]; if (top) bosses = new Set([+top[0]]);
+    }
+    const open = new Map(), debuffs = {};
+    const put = (e, a, b) => {
+      const n = abOf(e), d = debuffs[n.name] ||= { own: [], all: [] };
+      if (n.icon) icons[n.name] ||= n.icon;
+      d.all.push([a, b]); if (e.sourceID === playerId || actors.get(e.sourceID)?.petOwner === playerId) d.own.push([a, b]);
+    };
+    const seen = new Set();
+    for (const e of [...raw.debuffs].sort((x, y) => x.timestamp - y.timestamp)) {
+      if (!bosses.has(e.targetID)) continue;
+      const k = [e.abilityGameID ?? e.ability?.guid, e.sourceID, e.targetID, e.targetInstance || 0].join();
+      if (e.type === 'removedebuff') {
+        if (open.has(k)) { const o = open.get(k); put(o.e, o.t, T(e.timestamp)); open.delete(k); }
+        else if (!seen.has(k)) put(e, 0, T(e.timestamp));               // was already up at the pull
+      } else if (/debuff/.test(e.type) && !open.has(k)) open.set(k, { e, t: e.type === 'applydebuff' || seen.has(k) ? T(e.timestamp) : 0 });
+      seen.add(k);
+    }
+    for (const { e, t } of open.values()) put(e, t, dur);
+    for (const d of Object.values(debuffs)) { d.own = union(d.own); d.all = union(d.all); }
+
+    const det = raw.details || {}, ci = Array.isArray(det.combatantInfo) ? {} : det.combatantInfo || {};
+    const gear = [];
+    const named = new Map((ci.gear || []).map(g => [g.slot, g]));
+    (info.gear || ci.gear || []).forEach((g, i) => {
+      const slot = g.slot ?? i, n = named.get(slot) || {};
+      if (!(g.id > 0) || slot === 3 || slot === 18) return;
+      gear[slot] = {
+        slot, id: g.id, name: n.name || g.name || 'Item ' + g.id, ilvl: g.itemLevel ?? n.itemLevel ?? null, quality: g.quality ?? n.quality,
+        enchant: (g.permanentEnchant ?? n.permanentEnchant) ? n.permanentEnchantName || 'Enchant ' + (g.permanentEnchant ?? n.permanentEnchant) : null,
+        temp: (g.temporaryEnchant ?? n.temporaryEnchant) ? n.temporaryEnchantName || 'Temporary enchant ' + (g.temporaryEnchant ?? n.temporaryEnchant) : null,
+        gems: (g.gems || n.gems || []).length
+      };
+    });
+    const stats = {};
+    for (const [label, ...keys] of [['Agility', 'agility'], ['Strength', 'strength'], ['Stamina', 'stamina'], ['Intellect', 'intellect'], ['Spirit', 'spirit'],
+      ['Attack power', 'attackPower', 'Attack Power'], ['Crit (melee)', 'critMelee'], ['Crit (ranged)', 'critRanged'], ['Crit (spell)', 'critSpell'],
+      ['Hit (melee)', 'hitMelee'], ['Hit (ranged)', 'hitRanged'], ['Hit (spell)', 'hitSpell'], ['Haste (melee)', 'hasteMelee'], ['Haste (ranged)', 'hasteRanged'], ['Armor', 'armor']]) {
+      for (const k of keys) if (typeof info[k] === 'number') { stats[label] = info[k]; break; }
+    }
+    if (!Object.keys(stats).length) for (const [k, v] of Object.entries(ci.stats || {})) stats[k] = typeof v === 'object' ? v.max ?? v.min : v;
+
+    const phases = [], names = new Map((report.phases || []).find(p => p.encounterID === fight.encounterID)?.phases?.map(p => [p.id, p.name]) || []);
+    (fight.phaseTransitions || []).forEach((p, i, all) => phases.push({ id: p.id, name: names.get(p.id) || 'Phase ' + p.id, a: Math.max(0, T(p.startTime)), b: all[i + 1] ? T(all[i + 1].startTime) : dur }));
+
+    const spec = det.specs?.[0]?.spec || (typeof det.specs?.[0] === 'string' ? det.specs[0] : null) || raw.spec || '';
+    return {
+      code: report.code, title: report.title, date: report.startTime + start, fightId: fight.id, boss: fight.name, encounterID: fight.encounterID, kill: !!fight.kill, dur,
+      playerId, name: player.name, cls: player.subType || det.type || '', spec,
+      casts, stopped, dmg, buffs, pull: [...pull], debuffs, gear, stats, icons, phases,
+      talents: (info.talents || ci.talents || []).map(t => ({ name: t.name, id: t.id ?? t.guid })),
+      deaths: raw.deaths.filter(e => e.targetID === playerId && (!e.type || e.type === 'death')).map(e => T(e.timestamp))
+    };
+  }
+
+  /* ---- numbers for one player in one time window ---- */
+  function measure(p, a, b) {
+    b = Math.min(b, p.dur); const span = Math.max(1, b - a), min = span / 60000, sec = span / 1000;
+    const inW = e => e.t >= a && e.t <= b;
+    const abilities = {};
+    const get = k => abilities[k] ||= { key: k, dmg: 0, attempts: 0, landed: 0, crits: 0, misses: 0, ticks: 0, critDmg: 0, casts: [], ids: new Set(), max: 0 };
+    const dmg = p.dmg.filter(inW), casts = p.casts.filter(inW);
+    for (const e of dmg) {
+      const x = get(e.key); x.dmg += e.amt; x.attempts++; x.ids.add(e.id); x.max = Math.max(x.max, e.amt);
+      if (e.miss) x.misses++; else x.landed++;
+      if (e.crit) { x.crits++; x.critDmg += e.amt; }
+      if (e.tick) x.ticks++;
+    }
+    for (const c of casts) { const x = get(c.key); x.casts.push(c.t); x.ids.add(c.id); x.auto = c.auto; x.pet = c.pet; }
+    const own = casts.filter(c => !c.pet && !c.auto);
+    for (const x of Object.values(abilities)) {
+      x.dps = x.dmg / sec; x.crit = x.landed ? x.crits / x.landed : null; x.avg = x.landed ? x.dmg / x.landed : 0;
+      x.cpm = x.casts.length / min; x.first = x.casts[0] ?? null; x.gap = median(gaps(x.casts));
+      x.auto ??= AUTO_NAMES.has(x.key);
+      const next = {}; own.forEach((c, i) => { if (c.key === x.key && own[i + 1]) next[own[i + 1].key] = (next[own[i + 1].key] || 0) + 1; });
+      const top = Object.entries(next).sort((m, n) => n[1] - m[1])[0];
+      x.next = top ? { key: top[0], share: top[1] / sum(Object.values(next)) } : null;
+    }
+    // Idle estimate: time not covered by a 1.5 s global cooldown or a cast bar.
+    const busy = union(own.filter(c => !isOffGcd(c.key)).map(c => [Math.max(a, c.begin), Math.min(b, Math.max(c.begin + 1500, c.t))]));
+    const holes = []; let at = a; for (const [x, y] of [...busy, [b, b]]) { if (x - at >= 1500) holes.push([at, x]); at = Math.max(at, y); }
+    const idle = span - length(busy);
+
+    const buffs = {};
+    for (const [n, v] of Object.entries(p.buffs)) {
+      const bands = clip(v.bands, a, b), up = length(bands) / span;
+      const inB = bands.length && up > 0.005 && up < 0.7 ? sum(dmg.filter(e => inside(bands, e.t)).map(e => e.amt)) : null;
+      buffs[n] = { up, count: bands.length, bands, pull: p.pull.includes(n), pullOnly: !!v.pullOnly, inB };
+    }
+    const total = sum(dmg.map(e => e.amt));
+    for (const v of Object.values(buffs)) v.share = v.inB != null && total ? v.inB / total : null;
+    const debuffs = {};
+    for (const [n, v] of Object.entries(p.debuffs)) debuffs[n] = { own: length(clip(v.own, a, b)) / span, all: length(clip(v.all, a, b)) / span, ownBands: clip(v.own, a, b), allBands: clip(v.all, a, b) };
+
+    const direct = dmg.filter(e => !e.miss && !e.tick);   // ticks usually can't crit, so they would hide the real rate
+    const targets = {}; for (const e of dmg) targets[e.target] = (targets[e.target] || 0) + e.amt;
+    const autos = {};
+    for (const k of ['Auto Shot', 'Shoot', 'Melee']) {
+      const t = dmg.filter(e => e.key === k).map(e => e.t); if (t.length < 2) continue;
+      const g = gaps(t), m = median(g);
+      autos[k] = { n: t.length, perMin: t.length / min, gap: m, late: g.filter(x => x > m * 1.35).length, longest: Math.max(...g), when: t };
+    }
+    let swaps = 0;
+    if (autos['Auto Shot'] && autos.Melee) { let last; for (const e of dmg) if (e.key === 'Auto Shot' || e.key === 'Melee') { if (last && last !== e.key) swaps++; last = e.key; } }
+    const mana = casts.filter(c => c.mana != null).map(c => [c.t, c.mana]);
+    return { a, b, span, min, total, dps: total / sec, abilities, casts, own, castsPerMin: own.length / min, idle, idleShare: idle / span,
+      holes: holes.sort((x, y) => (y[1] - y[0]) - (x[1] - x[0])), buffs, debuffs, targets, autos, swaps: swaps / min, mana,
+      crit: direct.length ? direct.filter(e => e.crit).length / direct.length : 0, critN: direct.length, deaths: p.deaths.filter(t => t >= a && t <= b),
+      cumulative: (() => { let s = 0; return dmg.map(e => [e.t, s += e.amt]); })() };
+  }
+
+  /* ---- why is the damage different? ----
+     Each ability's DPS = attempts per second x share that land x size of a non-crit hit x crit bonus.
+     The logarithmic mean splits the gap between those four so that the parts add up exactly to the whole. */
+  const L = (x, y) => Math.abs(x - y) < 1e-9 ? x : (x - y) / Math.log(x / y);
+  function factors(x, other, sec) {
+    const nonN = x.landed - x.crits;
+    const critAvg = x.crits ? x.critDmg / x.crits : 0;
+    let normal = nonN > 0 ? (x.dmg - x.critDmg) / nonN : 0;
+    if (!normal) {
+      const oN = other.landed - other.crits, m = oN > 0 && other.crits ? (other.critDmg / other.crits) / ((other.dmg - other.critDmg) / oN) : 2;
+      normal = critAvg / (m || 2);
+    }
+    return [x.attempts / sec, x.landed / x.attempts, normal, normal ? x.avg / normal : 0];
+  }
+  function explain(you, them) {
+    const keys = new Set([...Object.keys(you.abilities), ...Object.keys(them.abilities)]), rows = [];
+    for (const k of keys) {
+      const x = you.abilities[k], y = them.abilities[k], dx = x?.dps || 0, dy = y?.dps || 0;
+      if (!dx && !dy) continue;
+      const r = { key: k, you: dx, them: dy, gap: dx - dy, use: 0, land: 0, size: 0, crit: 0 };
+      if (dx && dy) {
+        const f = factors(x, y, you.span / 1000), g = factors(y, x, them.span / 1000), w = L(dx, dy);
+        [r.use, r.land, r.size, r.crit] = f.map((v, i) => w * Math.log(v / g[i]));
+      } else r.use = r.gap;
+      rows.push(r);
+    }
+    const tot = { use: 0, land: 0, size: 0, crit: 0 };
+    for (const r of rows) for (const k in tot) tot[k] += r[k];
+    return { rows: rows.sort((x, y) => x.gap - y.gap), tot, gap: you.dps - them.dps };
+  }
+
+  // Two-proportion z test: is a crit gap bigger than luck would normally give?
+  function critLuck(x, y) {
+    if (!x.critN || !y.critN) return true;
+    const n = x.crit * x.critN + y.crit * y.critN, p = n / (x.critN + y.critN);
+    const se = Math.sqrt(p * (1 - p) * (1 / x.critN + 1 / y.critN));
+    return !se || Math.abs(x.crit - y.crit) / se < 1.96;
+  }
+
+  /* ---- line two cast orders up against each other ---- */
+  function align(A, B) {
+    const n = A.length, m = B.length, G = -1, W = m + 1, S = new Float64Array((n + 1) * W);
+    for (let i = 1; i <= n; i++) S[i * W] = i * G;
+    for (let j = 1; j <= m; j++) S[j] = j * G;
+    const sc = (a, b) => a.key === b.key ? 3 - Math.min(2.5, Math.abs(a.t - b.t) / 8000) : -1.2 - Math.min(1, Math.abs(a.t - b.t) / 8000);
+    for (let i = 1; i <= n; i++) for (let j = 1; j <= m; j++)
+      S[i * W + j] = Math.max(S[(i - 1) * W + j - 1] + sc(A[i - 1], B[j - 1]), S[(i - 1) * W + j] + G, S[i * W + j - 1] + G);
+    const out = []; let i = n, j = m;
+    while (i || j) {
+      const s = S[i * W + j];
+      if (i && j && Math.abs(s - (S[(i - 1) * W + j - 1] + sc(A[i - 1], B[j - 1]))) < 1e-9) { out.push([A[--i], B[--j]]); }
+      else if (i && Math.abs(s - (S[(i - 1) * W + j] + G)) < 1e-9) out.push([A[--i], null]);
+      else out.push([null, B[--j]]);
+    }
+    return out.reverse();
+  }
+
+  /* ---- plain-language advice ---- */
+  const f0 = n => Math.round(n).toLocaleString('en-US'), f1 = n => n.toFixed(1), pct = n => Math.round(n * 100) + '%';
+  const clock = ms => { const s = Math.max(0, ms) / 1000; return Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0'); };
+  function advise(P, Q, you, them, ex) {
+    const todo = [], good = [], notes = [], big = Math.max(3, them.dps * 0.01), who = Q.name;
+    const add = (list, o) => list.push(o);
+    for (const r of ex.rows) {
+      const x = you.abilities[r.key], y = them.abilities[r.key], auto = (x || y).auto;
+      if (Math.abs(r.use) < big) continue;
+      const cx = x?.casts.length ? x.cpm : (x?.attempts || 0) / you.min, cy = y?.casts.length ? y.cpm : (y?.attempts || 0) / them.min;
+      const unit = (x?.casts.length || y?.casts.length) ? 'casts' : 'hits';
+      const o = { tab: 'casts', impact: r.use, key: r.key };
+      if (r.use < 0) {
+        if (!x) add(todo, { ...o, title: `Start using ${r.key}`, text: `${who} uses it ${f1(cy)} times a minute. It never shows up in your log.` });
+        else if (auto) add(todo, { ...o, title: `Land more ${r.key} attacks`, text: `You made ${f1(x.attempts / you.min)} a minute and ${who} made ${f1(y.attempts / them.min)}. Haste, weapon speed and delayed swings all change this.` });
+        else if (Math.abs(cx - cy) < 0.05 * cy) add(todo, { ...o, title: `Get more hits from ${r.key}`, text: `You cast it about as often, but it hit ${f1(x.attempts / you.min)} times a minute against ${f1(y.attempts / them.min)}. Look at targets hit or ticks lost.` });
+        else add(todo, { ...o, title: `Use ${r.key} more often`, text: `You: ${f1(cx)} ${unit} a minute. ${who}: ${f1(cy)}.` });
+      } else if (x && y) add(good, { ...o, text: `More ${r.key}: ${f1(cx)} a minute against ${f1(cy)}.` });
+      else if (x) add(good, { ...o, text: `${r.key} adds damage that ${who} doesn't have.` });
+    }
+    for (const [k, y] of Object.entries(them.abilities)) {
+      const x = you.abilities[k];
+      if (y.pet || y.auto || !y.casts.length || y.casts.length > 6 || y.dmg > 0) continue;       // cooldowns and utility
+      if (!x || !x.casts.length) add(todo, { tab: 'casts', key: k, title: `${who} casts ${k}, you don't`, text: `First used at ${clock(y.first)}, ${y.casts.length} time${y.casts.length > 1 ? 's' : ''} in total.` });
+      else if (x.casts.length < y.casts.length) add(todo, { tab: 'casts', key: k, title: `Fit in another ${k}`, text: `You used it ${x.casts.length} time${x.casts.length > 1 ? 's' : ''}, ${who} ${y.casts.length}. Your first was at ${clock(x.first)}, theirs at ${clock(y.first)}.` });
+      else if (x.first - y.first > 5000) add(todo, { tab: 'casts', key: k, title: `Use ${k} earlier`, text: `Your first was at ${clock(x.first)}. Theirs was at ${clock(y.first)}.` });
+    }
+    const missing = Object.entries(them.buffs).filter(([n, v]) => v.pull && (v.up > 0.3 || v.pullOnly) && !you.buffs[n]).map(([n]) => n);
+    if (missing.length) add(todo, { tab: 'buffs', title: 'Buffs you didn\'t have at the pull', text: missing.slice(0, 8).join(', ') + (missing.length > 8 ? `, and ${missing.length - 8} more` : '') + '.' });
+    for (const [n, v] of Object.entries(them.buffs)) {
+      if (missing.includes(n) || v.pullOnly) continue; const u = you.buffs[n]?.up || 0;
+      if (v.up - u >= 0.2) add(todo, { tab: 'buffs', title: `Get more uptime on ${n}`, text: `You had it ${pct(u)} of the time, ${who} ${pct(v.up)}.` });
+    }
+    for (const [n, v] of Object.entries(them.debuffs)) { const u = you.debuffs[n]?.own || 0; if (v.own - u >= 0.12) add(todo, { tab: 'buffs', title: `Keep ${n} on the boss`, text: `Yours was up ${pct(u)} of the time, theirs ${pct(v.own)}.` }); }
+    const bare = SLOTS.map((s, i) => Q.gear[i]?.enchant && P.gear[i] && !P.gear[i].enchant ? s.toLowerCase() : null).filter(Boolean);
+    if (bare.length) add(todo, { tab: 'gear', title: 'Enchant your ' + bare.join(', '), text: `${who} has an enchant there and you don't.` });
+    const stone = [15, 16].filter(i => Q.gear[i]?.temp && P.gear[i] && !P.gear[i].temp);
+    if (stone.length) add(todo, { tab: 'gear', title: 'Put a stone or oil on your weapon', text: `${who} had ${Q.gear[stone[0]].temp}.` });
+    if (you.idleShare - them.idleShare > 0.04) add(todo, { tab: 'casts', title: 'Close the gaps between casts', text: `You pressed nothing for about ${pct(you.idleShare)} of the time, ${who} about ${pct(them.idleShare)}.` + (you.holes[0] ? ` Your longest gap was ${f1((you.holes[0][1] - you.holes[0][0]) / 1000)} s at ${clock(you.holes[0][0])}.` : '') });
+    if (you.deaths.length && !them.deaths.length) add(todo, { tab: 'casts', title: 'Stay alive', text: `You died at ${you.deaths.map(clock).join(' and ')}. ${who} didn't die.` });
+    const ranks = Object.keys(you.abilities).filter(k => { const x = you.abilities[k], y = them.abilities[k]; return y && !x.auto && !x.pet && x.landed && y.landed && ![...x.ids].some(i => y.ids.has(i)); });
+    if (ranks.length) add(todo, { tab: 'damage', title: 'Check your spell ranks', text: `Your ${ranks.join(', ')} ${ranks.length > 1 ? 'have different spell IDs' : 'has a different spell ID'} from theirs. That often means a different rank.` });
+    const low = m => m.mana.length ? m.mana.filter(x => x[1] < 0.1).length / m.mana.length : 0;
+    if (low(you) - low(them) > 0.08) add(todo, { tab: 'casts', title: 'You ran low on mana', text: `${pct(low(you))} of your casts came with under 10% mana, against ${pct(low(them))} of theirs.` });
+
+    if (P.spec && Q.spec && P.spec !== Q.spec || P.cls !== Q.cls) add(notes, { text: `You're comparing ${P.spec} ${P.cls} with ${Q.spec} ${Q.cls}, so expect different abilities.` });
+    if (Math.max(P.dur, Q.dur) / Math.min(P.dur, Q.dur) > 1.2) add(notes, { text: `One fight lasted ${clock(P.dur)} and the other ${clock(Q.dur)}. Shorter fights favour cooldowns, so try the shared length too.` });
+    if (P.kill !== Q.kill) add(notes, { text: 'One of these is a kill and the other is a wipe.' });
+    const lvl = p => { const g = p.gear.filter(x => x?.ilvl > 1); return g.length ? sum(g.map(x => x.ilvl)) / g.length : null; };
+    const la = lvl(P), lb = lvl(Q);
+    if (la && lb && Math.abs(la - lb) >= 3) add(notes, { text: `Average item level: you ${f1(la)}, them ${f1(lb)}. Part of the hit size gap is gear.` });
+    todo.sort((x, y) => (x.impact ?? 0) - (y.impact ?? 0)); good.sort((x, y) => y.impact - x.impact);
+    return { todo, good, notes, ilvl: [la, lb] };
+  }
+
+  return { SLOTS, isOffGcd, parseUrl, sharedEncounters, bestAttempt, findDetails, normalize, measure, explain, critLuck, align, advise, union, length, clip, median, clock, f0, f1, pct };
+})();
+if (typeof module !== 'undefined') module.exports = Core;

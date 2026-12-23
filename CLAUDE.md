@@ -1,0 +1,14 @@
+# LogDuel
+
+Compares WoW: Forever logs from Warcraft Logs. See README.txt for use. `node build.mjs` builds index.html from src/.
+
+## What matters most to the user
+The rotation: which spells are cast, in what order, how often, when, and how many. The goal is the highest possible damage, by never missing a cast and never casting something that does less damage than another available choice. Put this ahead of DPS, crit and gear when choosing what to build, what to show first and what to test.
+
+## Tried against the real Warcraft Logs (23 December 2026, from a cloud session)
+- Works: the PKCE sign-in on forever.warcraftlogs.com with a Public Client and redirect http://localhost:8787/. A client without Public Client ticked fails with a client_secret hint.
+- Doesn't work: /api/v2/user and /api/v2/client both answer 404 with an empty message, the same for a valid pass, a made-up one and none. Cause unknown; one guess is that cloud addresses are refused. Not yet tried from a home PC.
+- Report pages on the site sit behind a bot check. Don't try to get around it.
+- Browser access: the preflight for /api/v2/user allows http://localhost:8787 with authorization and content-type, so api.js tries the launcher first and then the browser directly.
+- Every field in the queries exists in the Forever schema (test/fixtures/forever-schema.json in meyverick/wclf-mcp).
+- server.ps1 passes PSScriptAnalyzer's compatibility rules for Windows PowerShell 5.1 and runs in 7.4 on Linux. Never run on Windows itself.
