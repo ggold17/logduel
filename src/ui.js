@@ -5,6 +5,12 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0)
 const S = { reps: [null, null], roster: [[], []], raw: null, P: null, Q: null, tab: 'rotation', win: 'full', view: 'time', zoom: 24, only: '', shade: '', rows: 40, busy: 0 };
 const signed = (n, d = 0) => +Math.abs(n).toFixed(d) === 0 ? '0' : (n > 0 ? '+' : n < 0 ? '\u2212' : '') + (d ? Math.abs(n).toFixed(d) : f0(Math.abs(n)));
 const sgn = n => Math.abs(n) < .5 ? '' : n < 0 ? 'neg' : 'pos';
+// Browsers keep the website for up to 10 minutes, so ask the site itself whether there's a newer one.
+async function newer() {
+  if (location.protocol !== 'https:') return; const now = document.getElementById('ver').textContent.match(/Version (\w+)/)?.[1];
+  try { const t = await (await fetch(location.pathname + '?new=' + Date.now(), { cache: 'no-store' })).text(), v = t.match(/id="ver">Version (\w+)/)?.[1];
+    if (v && v !== now) { const b = Object.assign(document.createElement('button'), { className: 'btn', id: 'b-ver', textContent: 'Get the new version of LogDuel' }); b.onclick = () => location.replace(location.pathname + '?v=' + v); document.querySelector('main').prepend(b); } } catch {}
+}
 const say = t => { $('msg').hidden = !t; $('msg').querySelector('p').textContent = t || ''; };
 const abbr = k => { const w = k.replace(/^Pet: /, '').split(/[\s-]+/).filter(x => !/^(of|the)$/i.test(x)); return w[0].slice(0, w[1] ? 2 : 3) + (w[1] ? w[w.length - 1][0] : ''); };
 const icon = k => { const i = S.P?.icons[k] || S.Q?.icons[k] || S.icons?.[k]; return `<span class="ic" aria-hidden="true">${esc(abbr(k))}${i && !Api.embedded ? `<img loading="lazy" alt="" src="https://wow.zamimg.com/images/wow/icons/medium/${encodeURIComponent(i.replace(/\.(jpg|png)$/i, '').toLowerCase())}.jpg">` : ''}</span>`; };
@@ -517,6 +523,7 @@ $('fr').addEventListener('click', e => { const b = e.target.closest('button'); i
   try { await Api.finishSignIn(); } catch (e) { say(e.message); }
   drawAuth();
   if (Api.embedded) return sample();
+  newer();
   for (const i of [0, 1]) $('u-' + i).value = Api.store.get('url' + i) || '';
   if (Api.token()) { await Promise.all([0, 1].filter(i => $('u-' + i).value).map(i => loadLog(i))); }
 })();
