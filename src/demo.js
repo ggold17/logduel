@@ -133,7 +133,7 @@ const Demo = (() => {
           auras: s.buffs.map(id => ({ source: s.id, ability: id, stacks: 1, icon: A[id][1] + '.jpg', name: A[id][0] })), agility: Math.round(388 * s.power), strength: Math.round(142 * s.power), stamina: 241, intellect: 118, critMelee: Math.round(s.crit * 1000) / 10, critRanged: Math.round(s.crit * 1000) / 10 + 1, talents: [{ id: 0, name: 'Beast Mastery' }, { id: 20, name: 'Marksmanship' }, { id: 31, name: 'Survival' }] }] },
         deaths: { data: [] } };
     }
-    const list = v.type === 'Debuffs' ? r.debuffs : !mine ? [] : v.type === 'Casts' ? r.casts : r.damage;
+    const list = v.type === 'Debuffs' ? r.debuffs : v.type === 'DamageTaken' || v.type === 'Casts' && v.side === 'Enemies' ? [] : !mine ? [] : v.type === 'Casts' ? r.casts : r.damage;
     return { events: { data: list, nextPageTimestamp: null } };
   }
   return { answer, YOURS: 'SAMPLEYOURS0001', THEIRS: 'SAMPLETHEIRS001' };

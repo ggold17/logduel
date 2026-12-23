@@ -46,3 +46,21 @@ test('cooldowns that share a timer do not blame each other', () => {
 });
 test('the same slip many times is one habit', () => { const h = R.habits([{ kind: 'choice', key: 'F', x: 'B', t: 9, cost: 5 }, { kind: 'choice', key: 'F', x: 'B', t: 3, cost: 7 }, { kind: 'gap', len: 2000, missed: 1, t: 1, cost: 50 }]); assert.equal(h.length, 2); assert.equal(h[1].cost, 12); assert.deepEqual(h[1].at, [3, 9]); });
 test('gaps from running out of mana are a separate habit', () => { const h = R.habits([{ kind: 'gap', len: 2000, missed: 1, t: 1, cost: 5, lowMana: true }, { kind: 'gap', len: 2000, missed: 1, t: 9, cost: 9 }]); assert.deepEqual(h.map(x => x.id), ['gap', 'mana']); });
+
+test('what was going on: movement, enemy casts, hits taken and coming back from an add', () => {
+  const p = { code: 'X', fightId: 1, pos: [{ t: 0, x: 0, y: 0 }, { t: 1000, x: 0, y: 0 }, { t: 5000, x: 0, y: 20 }, { t: 9000, x: 0, y: 20.2 }], foes: [{ t: 500, key: 'Fog' }, { t: 8000, key: 'Late' }], taken: [{ t: 2000, key: 'Splash', amt: 300 }, { t: 3000, key: 'Bite', amt: 900 }], targets: [{ t: 900, boss: false }, { t: 5500, boss: true }] };
+  const q = { ...p, pos: [{ t: 0, x: 0, y: 0 }, { t: 9000, x: 0, y: 9 }] }, s = R.scene(p, 1000, 5000, q);
+  near(s.yards, 20, .01); near(s.theirs, 4, .01); assert.deepEqual(s.foes, ['Fog']); assert.equal(s.took, 1200); assert.equal(s.hits[0], 'Bite'); assert.equal(s.swap, true);
+  assert.equal(R.scene(p, 1000, 5000, { ...q, fightId: 2 }).theirs, null); assert.equal(R.scene({ ...p, pos: [] }, 0, 1, q).yards, null); near(R.scene(p, 5000, 9000, q).yards, 0, .01);
+});
+
+test('damage over time wasted on something that died', () => {
+  const l = []; for (const t of [0, 15000, 30000, 45000]) l.push(['Dot', t, 0, 0]);
+  const p = mk(l, { debuffs: [0, 15000, 30000, 45000].flatMap(t => [{ type: 'applydebuff', timestamp: 1000 + t, sourceID: 5, targetID: 9, abilityGameID: 13 }, { type: 'removedebuff', timestamp: 1000 + t + 14900, sourceID: 5, targetID: 9, abilityGameID: 13 }]) });
+  for (const t of [0, 15000, 30000, 45000]) for (let i = 1; i <= (t === 15000 ? 1 : 5); i++) p.dmg.push({ t: t + i * 2900, key: 'Dot', amt: 100, tick: true, pet: false });
+  const w = R.both(p, mk(good())).a.list.filter(x => x.kind === 'waste'); assert.equal(w.length, 1); assert.equal(w[0].t, 15000); near(w[0].cost, 400);
+});
+test('conditions over the fight', () => {
+  const c = R.conditions({ pos: [{ t: 1000, x: 0, y: 0 }, { t: 6000, x: 0, y: 10 }], foes: [{ t: 1000, key: 'Fog', by: 'Boss' }, { t: 2000, key: 'Fog', by: 'Boss' }, { t: 30000, key: 'Fog', by: 'Boss' }], taken: [{ t: 5, key: 'Bite', amt: 9 }] }, 0, 60000);
+  near(c.yards, 10); assert.equal(c.took, 9); assert.equal(c.foes.Fog.at.length, 2); near(c.foes.Fog.yards, 10); assert.equal(R.conditions({ pos: [] }, 0, 1).yards, null);
+});

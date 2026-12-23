@@ -12,3 +12,6 @@ The rotation: which spells are cast, in what order, how often, when, and how man
 - Browser access: the preflight for /api/v2/user allows http://localhost:8787 with authorization and content-type, so api.js tries the launcher first and then the browser directly.
 - Every field in the queries exists in the Forever schema (test/fixtures/forever-schema.json in meyverick/wclf-mcp).
 - server.ps1 passes PSScriptAnalyzer's compatibility rules for Windows PowerShell 5.1 and runs in 7.4 on Linux. Never run on Windows itself.
+
+## Context for every gap
+The user asked for movement, enemy casts and damage taken to be checked by default. api.js loads enemy casts and the raid's damage taken (kept only for the player), core.js turns them into pos, foes and taken, and Rotation.scene and Rotation.conditions explain gaps with them. Positions are in hundredths of a yard, one per cast, so distances are straight-line minimums. Enemy casts and damage taken haven't been seen from the real site yet.

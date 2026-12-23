@@ -132,6 +132,12 @@ const Rotation = (() => {
     // 4. Damage over time put back on while plenty of it was left.
     for (const k in facts) if (facts[k].dot && facts[k].dot >= facts[k].cd) { const l = cast[k]; for (let i = 1; i < l.length; i++) { const e = l[i].t - l[i - 1].t; if (l[i].target === l[i - 1].target && e < facts[k].dot * .7) out.push({ kind: 'early', t: l[i].t, key: k, len: facts[k].dot - e, cost: (1 - e / facts[k].dot) * facts[k].v }); } }
 
+    // Damage over time that hardly ran, usually because the target died or the fight ended.
+    for (const k in facts) if (facts[k].dot) {
+      const l = cast[k], tk = p.dmg.filter(e => e.key === k && e.tick && !e.pet), n = l.map((c, i) => tk.filter(e => e.t > c.t && e.t <= (l[i + 1]?.t ?? Infinity)).length), full = Math.max(0, ...n), each = tk.length ? sum(tk.map(e => e.amt)) / tk.length : 0;
+      if (full >= 3) l.forEach((c, i) => { if (n[i] <= full * .6 && (l[i + 1]?.t ?? Infinity) - c.t >= facts[k].dot) out.push({ kind: 'waste', t: c.t, key: k, ticks: n[i], full, end: c.t + facts[k].dot > p.dur, cost: (full - n[i]) * each }); });
+    }
+
     // 5. Auto attacks held up, and the cast that did it.
     for (const k of p.cls === 'Hunter' ? ['Auto Shot'] : ['Melee']) {
       const hits = p.dmg.filter(e => e.key === k && !e.pet); let s = p.casts.filter(c => c.key === k && !c.pet).map(c => c.t); if (s.length < 5) s = hits.map(e => e.t);
@@ -150,16 +156,39 @@ const Rotation = (() => {
 
   // Mistakes inside one part of the fight, added up by kind.
   function totals(r, a, b) {
-    const list = r.list.filter(x => x.t >= a && x.t <= b), by = { gap: 0, small: 0, choice: 0, late: 0, early: 0, auto: 0 }; for (const x of list) by[x.kind] += x.cost;
+    const list = r.list.filter(x => x.t >= a && x.t <= b), by = { gap: 0, small: 0, choice: 0, late: 0, early: 0, waste: 0, auto: 0 }; for (const x of list) by[x.kind] += x.cost;
     return { list, by, cost: sum(Object.values(by)), missed: sum(list.filter(x => x.kind === 'gap' && !x.lowMana).map(x => x.missed)), n: k => list.filter(x => x.kind === k).length };
   }
   // The same mistake made many times is one habit.
   function habits(list) {
     const m = new Map();
-    for (const x of list) { const id = x.kind === 'gap' ? (x.lowMana ? 'mana' : 'gap') : x.kind === 'small' ? 'small' : [x.kind, x.key, x.x, x.by].join('|'), h = m.get(id) || { ...x, id, cost: 0, n: 0, at: [], total: 0, missedAll: 0 }; h.cost += x.cost; h.n++; h.at.push(x.t); h.total += x.len || 0; h.missedAll += x.missed || 0; m.set(id, h); }
+    for (const x of list) { const id = x.kind === 'gap' ? (x.lowMana ? 'mana' : 'gap') : x.kind === 'small' ? 'small' : [x.kind, x.key, x.x, x.by].join('|'), h = m.get(id) || { ...x, id, cost: 0, n: 0, at: [], total: 0, missedAll: 0 }; h.cost += x.cost; h.n++; h.at.push(x.t); h.total += x.len || 0; h.missedAll += x.missed || 0; h.ran = (h.ran || 0) + (x.ticks || 0); h.could = (h.could || 0) + (x.full || 0); m.set(id, h); }
     return [...m.values()].map(h => ({ ...h, at: sorted(h.at) })).sort((x, y) => y.cost - x.cost);
   }
+  // What was going on between a and b: how far you moved, what the enemies cast and what hit you.
+  const STEP = .8;                                       // smaller shifts than this are noise
+  function moved(p, a, b) {
+    const l = p.pos || []; let yards = 0, seen = false; if (!l.length || l[0].t > a + 1000) return null;      // no telling where you were before your first cast
+    for (let i = 1; i < l.length; i++) { const x = l[i - 1], y = l[i]; if (y.t <= a || x.t >= b) continue; const d = Math.hypot(y.x - x.x, y.y - x.y), part = y.t === x.t ? 1 : (Math.min(b, y.t) - Math.max(a, x.t)) / (y.t - x.t); seen = true; if (d >= STEP) yards += d * part; }
+    return seen ? yards : null;
+  }
+  function scene(p, a, b, q) {
+    const out = { yards: moved(p, a, b), theirs: q && q.code === p.code && q.fightId === p.fightId ? moved(q, a, b) : null, foes: [], hits: [], took: 0 };
+    const count = l => { const m = new Map(); for (const x of l) m.set(x.key, (m.get(x.key) || 0) + (x.amt || 1)); return [...m].sort((x, y) => y[1] - x[1]).map(x => x[0]); };
+    out.foes = [...new Set((p.foes || []).filter(x => x.t >= a - 3000 && x.t <= b).map(x => x.key))].slice(0, 3);
+    const h = (p.taken || []).filter(x => x.t >= a - 500 && x.t <= b); out.took = sum(h.map(x => x.amt)); out.hits = count(h).slice(0, 2);
+    const last = (p.targets || []).filter(x => x.t <= a + 1500).pop(), next = (p.targets || []).find(x => x.t > a + 500 && x.boss); out.swap = !!(last && !last.boss && next && next.t - a < 14000 && !(p.targets || []).some(x => x.t > a + 1500 && x.t < next.t && !x.boss));
+    return out;
+  }
+  // The whole stretch: how much you moved, what hit you, and what each enemy cast led to in the next 5 seconds.
+  function conditions(p, a, b) {
+    const hits = {}, foes = {}, t = (p.taken || []).filter(x => x.t >= a && x.t <= b);
+    for (const x of t) hits[x.key] = (hits[x.key] || 0) + x.amt;
+    for (const x of p.foes || []) if (x.t >= a && x.t <= b) { const f = foes[x.key] ||= { by: x.by, at: [] }; if (f.at.length && x.t - f.at[f.at.length - 1] < 4000) continue; f.at.push(x.t); }
+    for (const f of Object.values(foes)) { const y = f.at.map(s => moved(p, s, Math.min(b, s + 5000))).filter(v => v != null); f.yards = y.length ? sum(y) / y.length : null; }
+    return { yards: (p.pos || []).length ? moved(p, Math.max(a, p.pos[0].t), b) : null, took: p.taken ? sum(t.map(x => x.amt)) : null, hits, foes, known: !!p.foes };
+  }
   function both(P, Q, extra) { const k = kit(P, Q, extra); return { a: review(P, k.T[0], k.facts[0], k.fill[0]), b: review(Q, k.T[1], k.facts[1], k.fill[1]), facts: k.facts, cd: k.cd, dot: k.dot, share: k.share }; }
-  return { both, totals, habits, cooldowns, sharing, timeline };
+  return { both, scene, conditions, totals, habits, cooldowns, sharing, timeline };
 })();
 if (typeof module !== 'undefined') module.exports = Rotation;

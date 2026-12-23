@@ -213,6 +213,13 @@ const Core = (() => {
         crit: CRIT.has(e.hitType), miss: AVOID.has(e.hitType) && !(e.amount || e.absorbed), target: actors.get(e.targetID)?.name || 'Unknown' };
     }).sort((x, y) => x.t - y.t);
 
+    // Where you stood and what was going on. Positions are in hundredths of a yard. foes and taken are missing from files saved before 23 December 2026.
+    const spot = (e, who) => typeof e.x === 'number' && (e.resourceActor === 2 ? e.targetID : e.sourceID) === who;
+    const pos = [...raw.casts, ...(raw.taken || [])].filter(e => spot(e, playerId)).map(e => ({ t: T(e.timestamp), x: e.x / 100, y: e.y / 100 })).sort((x, y) => x.t - y.t);
+    const foePos = [...raw.damage, ...(raw.foes || [])].filter(e => typeof e.x === 'number').map(e => ({ t: T(e.timestamp), id: e.resourceActor === 2 ? e.targetID : e.sourceID, x: e.x / 100, y: e.y / 100 })).filter(e => e.id !== playerId).sort((x, y) => x.t - y.t);
+    const foes = raw.foes && raw.foes.filter(e => (e.type === 'cast' || e.type === 'begincast') && abOf(e).id !== 1 && abOf(e).name !== 'Melee').map(e => ({ t: T(e.timestamp), start: e.type === 'begincast', key: abOf(e).name, by: actors.get(e.sourceID)?.name || 'Enemy' }));
+    const taken = raw.taken && raw.taken.filter(e => e.type === 'damage').map(e => ({ t: T(e.timestamp), key: abOf(e).name, amt: (e.amount || 0) + (e.absorbed || 0), tick: !!e.tick }));
+
     const buffs = {};
     for (const a of raw.buffs?.data?.auras || raw.buffs?.auras || []) {
       const b = buffs[a.name] ||= { bands: [], ids: [] };
@@ -282,7 +289,7 @@ const Core = (() => {
     return {
       code: report.code, title: report.title, date: report.startTime + start, fightId: fight.id, boss: fight.name, encounterID: fight.encounterID, kill: !!fight.kill, dur,
       playerId, name: player.name, cls: player.subType || det.type || '', spec,
-      casts, stopped, dmg, buffs, pull: [...pull], debuffs, gear, stats, icons, phases,
+      pos, foePos, foes, taken, targets: raw.damage.map(e => ({ t: T(e.timestamp), id: e.targetID, n: e.targetInstance || 0, boss: actors.get(e.targetID)?.subType === 'Boss' })), casts, stopped, dmg, buffs, pull: [...pull], debuffs, gear, stats, icons, phases,
       talents: (info.talents || ci.talents || []).map(t => ({ name: t.name, id: t.id ?? t.guid })),
       deaths: raw.deaths.filter(e => e.targetID === playerId && (!e.type || e.type === 'death')).map(e => T(e.timestamp))
     };
@@ -818,6 +825,12 @@ const Rotation = (() => {
     // 4. Damage over time put back on while plenty of it was left.
     for (const k in facts) if (facts[k].dot && facts[k].dot >= facts[k].cd) { const l = cast[k]; for (let i = 1; i < l.length; i++) { const e = l[i].t - l[i - 1].t; if (l[i].target === l[i - 1].target && e < facts[k].dot * .7) out.push({ kind: 'early', t: l[i].t, key: k, len: facts[k].dot - e, cost: (1 - e / facts[k].dot) * facts[k].v }); } }
 
+    // Damage over time that hardly ran, usually because the target died or the fight ended.
+    for (const k in facts) if (facts[k].dot) {
+      const l = cast[k], tk = p.dmg.filter(e => e.key === k && e.tick && !e.pet), n = l.map((c, i) => tk.filter(e => e.t > c.t && e.t <= (l[i + 1]?.t ?? Infinity)).length), full = Math.max(0, ...n), each = tk.length ? sum(tk.map(e => e.amt)) / tk.length : 0;
+      if (full >= 3) l.forEach((c, i) => { if (n[i] <= full * .6 && (l[i + 1]?.t ?? Infinity) - c.t >= facts[k].dot) out.push({ kind: 'waste', t: c.t, key: k, ticks: n[i], full, end: c.t + facts[k].dot > p.dur, cost: (full - n[i]) * each }); });
+    }
+
     // 5. Auto attacks held up, and the cast that did it.
     for (const k of p.cls === 'Hunter' ? ['Auto Shot'] : ['Melee']) {
       const hits = p.dmg.filter(e => e.key === k && !e.pet); let s = p.casts.filter(c => c.key === k && !c.pet).map(c => c.t); if (s.length < 5) s = hits.map(e => e.t);
@@ -836,17 +849,40 @@ const Rotation = (() => {
 
   // Mistakes inside one part of the fight, added up by kind.
   function totals(r, a, b) {
-    const list = r.list.filter(x => x.t >= a && x.t <= b), by = { gap: 0, small: 0, choice: 0, late: 0, early: 0, auto: 0 }; for (const x of list) by[x.kind] += x.cost;
+    const list = r.list.filter(x => x.t >= a && x.t <= b), by = { gap: 0, small: 0, choice: 0, late: 0, early: 0, waste: 0, auto: 0 }; for (const x of list) by[x.kind] += x.cost;
     return { list, by, cost: sum(Object.values(by)), missed: sum(list.filter(x => x.kind === 'gap' && !x.lowMana).map(x => x.missed)), n: k => list.filter(x => x.kind === k).length };
   }
   // The same mistake made many times is one habit.
   function habits(list) {
     const m = new Map();
-    for (const x of list) { const id = x.kind === 'gap' ? (x.lowMana ? 'mana' : 'gap') : x.kind === 'small' ? 'small' : [x.kind, x.key, x.x, x.by].join('|'), h = m.get(id) || { ...x, id, cost: 0, n: 0, at: [], total: 0, missedAll: 0 }; h.cost += x.cost; h.n++; h.at.push(x.t); h.total += x.len || 0; h.missedAll += x.missed || 0; m.set(id, h); }
+    for (const x of list) { const id = x.kind === 'gap' ? (x.lowMana ? 'mana' : 'gap') : x.kind === 'small' ? 'small' : [x.kind, x.key, x.x, x.by].join('|'), h = m.get(id) || { ...x, id, cost: 0, n: 0, at: [], total: 0, missedAll: 0 }; h.cost += x.cost; h.n++; h.at.push(x.t); h.total += x.len || 0; h.missedAll += x.missed || 0; h.ran = (h.ran || 0) + (x.ticks || 0); h.could = (h.could || 0) + (x.full || 0); m.set(id, h); }
     return [...m.values()].map(h => ({ ...h, at: sorted(h.at) })).sort((x, y) => y.cost - x.cost);
   }
+  // What was going on between a and b: how far you moved, what the enemies cast and what hit you.
+  const STEP = .8;                                       // smaller shifts than this are noise
+  function moved(p, a, b) {
+    const l = p.pos || []; let yards = 0, seen = false; if (!l.length || l[0].t > a + 1000) return null;      // no telling where you were before your first cast
+    for (let i = 1; i < l.length; i++) { const x = l[i - 1], y = l[i]; if (y.t <= a || x.t >= b) continue; const d = Math.hypot(y.x - x.x, y.y - x.y), part = y.t === x.t ? 1 : (Math.min(b, y.t) - Math.max(a, x.t)) / (y.t - x.t); seen = true; if (d >= STEP) yards += d * part; }
+    return seen ? yards : null;
+  }
+  function scene(p, a, b, q) {
+    const out = { yards: moved(p, a, b), theirs: q && q.code === p.code && q.fightId === p.fightId ? moved(q, a, b) : null, foes: [], hits: [], took: 0 };
+    const count = l => { const m = new Map(); for (const x of l) m.set(x.key, (m.get(x.key) || 0) + (x.amt || 1)); return [...m].sort((x, y) => y[1] - x[1]).map(x => x[0]); };
+    out.foes = [...new Set((p.foes || []).filter(x => x.t >= a - 3000 && x.t <= b).map(x => x.key))].slice(0, 3);
+    const h = (p.taken || []).filter(x => x.t >= a - 500 && x.t <= b); out.took = sum(h.map(x => x.amt)); out.hits = count(h).slice(0, 2);
+    const last = (p.targets || []).filter(x => x.t <= a + 1500).pop(), next = (p.targets || []).find(x => x.t > a + 500 && x.boss); out.swap = !!(last && !last.boss && next && next.t - a < 14000 && !(p.targets || []).some(x => x.t > a + 1500 && x.t < next.t && !x.boss));
+    return out;
+  }
+  // The whole stretch: how much you moved, what hit you, and what each enemy cast led to in the next 5 seconds.
+  function conditions(p, a, b) {
+    const hits = {}, foes = {}, t = (p.taken || []).filter(x => x.t >= a && x.t <= b);
+    for (const x of t) hits[x.key] = (hits[x.key] || 0) + x.amt;
+    for (const x of p.foes || []) if (x.t >= a && x.t <= b) { const f = foes[x.key] ||= { by: x.by, at: [] }; if (f.at.length && x.t - f.at[f.at.length - 1] < 4000) continue; f.at.push(x.t); }
+    for (const f of Object.values(foes)) { const y = f.at.map(s => moved(p, s, Math.min(b, s + 5000))).filter(v => v != null); f.yards = y.length ? sum(y) / y.length : null; }
+    return { yards: (p.pos || []).length ? moved(p, Math.max(a, p.pos[0].t), b) : null, took: p.taken ? sum(t.map(x => x.amt)) : null, hits, foes, known: !!p.foes };
+  }
   function both(P, Q, extra) { const k = kit(P, Q, extra); return { a: review(P, k.T[0], k.facts[0], k.fill[0]), b: review(Q, k.T[1], k.facts[1], k.fill[1]), facts: k.facts, cd: k.cd, dot: k.dot, share: k.share }; }
-  return { both, totals, habits, cooldowns, sharing, timeline };
+  return { both, scene, conditions, totals, habits, cooldowns, sharing, timeline };
 })();
 if (typeof module !== 'undefined') module.exports = Rotation;
 
@@ -985,7 +1021,7 @@ const Demo = (() => {
           auras: s.buffs.map(id => ({ source: s.id, ability: id, stacks: 1, icon: A[id][1] + '.jpg', name: A[id][0] })), agility: Math.round(388 * s.power), strength: Math.round(142 * s.power), stamina: 241, intellect: 118, critMelee: Math.round(s.crit * 1000) / 10, critRanged: Math.round(s.crit * 1000) / 10 + 1, talents: [{ id: 0, name: 'Beast Mastery' }, { id: 20, name: 'Marksmanship' }, { id: 31, name: 'Survival' }] }] },
         deaths: { data: [] } };
     }
-    const list = v.type === 'Debuffs' ? r.debuffs : !mine ? [] : v.type === 'Casts' ? r.casts : r.damage;
+    const list = v.type === 'Debuffs' ? r.debuffs : v.type === 'DamageTaken' || v.type === 'Casts' && v.side === 'Enemies' ? [] : !mine ? [] : v.type === 'Casts' ? r.casts : r.damage;
     return { events: { data: list, nextPageTimestamp: null } };
   }
   return { answer, YOURS: 'SAMPLEYOURS0001', THEIRS: 'SAMPLETHEIRS001' };
@@ -1176,23 +1212,26 @@ const Api = (() => {
       .map(e => ({ id: e.id, name: e.name, cls: e.type, spec: (e.icon || '').split('-')[1] || '', dps: e.total / sec })).sort((a, b) => b.dps - a.dps);
   }
   async function player(code, rep, fight, who) {
-    const [p, casts, damage, debuffs] = await Promise.all([
+    const [p, casts, damage, debuffs, foes, taken] = await Promise.all([
       get('Player', { code, fight: fight.id, player: who.id }),
       events(code, fight, 'Casts', { player: who.id, res: true }),
-      events(code, fight, 'DamageDone', { player: who.id }),
-      events(code, fight, 'Debuffs', { side: 'Enemies' })
+      events(code, fight, 'DamageDone', { player: who.id, res: true }),
+      events(code, fight, 'Debuffs', { side: 'Enemies' }),
+      // What was going on around you. The comparison still works without these two.
+      events(code, fight, 'Casts', { side: 'Enemies', res: true }).catch(() => null),
+      events(code, fight, 'DamageTaken', { side: 'Friendlies', res: true }).then(l => l.filter(e => e.targetID === who.id)).catch(() => null)
     ]);
     // Keep only the names this player's events need, so a saved comparison stays small.
     const ab = new Set(), ac = new Set([who.id, ...(fight.enemyNPCs || []).map(n => n.id)]);
     const bosses = new Set(rep.masterData.actors.filter(a => a.subType === 'Boss').map(a => a.id));
     const deb = debuffs.filter(e => !bosses.size || bosses.has(e.targetID) || !(fight.enemyNPCs || []).some(n => bosses.has(n.id)));
-    for (const e of [...casts, ...damage, ...deb]) { ab.add(e.abilityGameID); ac.add(e.sourceID); ac.add(e.targetID); }
+    for (const e of [...casts, ...damage, ...deb, ...(foes || []), ...(taken || [])]) { ab.add(e.abilityGameID); ac.add(e.sourceID); ac.add(e.targetID); }
     for (const a of p.info?.data?.[0]?.auras || []) ab.add(a.ability);
     return {
       report: { code: rep.code, title: rep.title, startTime: rep.startTime, phases: rep.phases,
         masterData: { abilities: rep.masterData.abilities.filter(a => ab.has(a.gameID)), actors: rep.masterData.actors.filter(a => ac.has(a.id)) } },
       fight, playerId: who.id, spec: who.spec, details: Core.findDetails(p.details, who.id), buffs: p.buffs, info: p.info?.data || [], deaths: p.deaths?.data || [],
-      casts, damage, debuffs: deb
+      casts, damage, debuffs: deb, foes, taken
     };
   }
   /* ---- baselines ---- */
@@ -1376,13 +1415,32 @@ function rotation() {
 }
 // One slip, in words. many: the same slip added up over the fight.
 function slip(x, many) {
+  if (x.kind === 'waste') return many ? [`${x.key} cut short`, `${x.n === 1 ? 'Once' : x.n + ' times'}. It ticked ${times(x.ran)} out of a possible ${x.could}. Put it on something that will live long enough.`]
+    : [`${x.key} ticked ${x.ticks ? times(x.ticks) + ` out of ${x.full}` : 'zero times'}`, x.end ? 'The fight was about to end.' : 'Its target probably died or moved out of it.'];
   if (x.kind === 'gap') return many ? x.lowMana ? ['Gaps while nearly out of mana', `${plus(x.n, 'gap')} adding up to ${sec(x.total)}, with under 10% mana. The fix is mana: potions, gear, buffs and cheaper spells, rather than pressing faster.`] : ['Gaps of a second or more', `${plus(x.n, 'gap')} adding up to ${sec(x.total)}. That's room for about ${plus(x.missedAll, 'more cast')}.`]
     : [`Nothing cast for ${sec(x.len)}`, (x.stopped ? `You started ${x.stopped} and it never finished. ` : '') + (x.lowMana ? 'You were almost out of mana.' : x.up.length ? `${names(x.up)} ${x.up.length > 1 ? 'were' : 'was'} ready.` : 'None of your main cooldowns were ready.')];
   if (x.kind === 'small') return ['Short pauses between casts', `${plus(x.n, 'pause')} under a second, ${sec(x.total / x.n)} on average and ${sec(x.total)} in total. Press the next spell before the current one ends.`];
   if (x.kind === 'choice') return [`Cast ${x.key} while ${x.x} was ready`, many ? `You did this ${times(x.n)}. Cast ${x.x} first, then ${x.key}.` : `${x.x} first, then ${x.key}, would have done more.`];
   if (x.kind === 'late') return [many ? `Press ${x.key} sooner` : `${x.key} came ${sec(x.len)} late`, many ? `It sat ready for ${sec(x.total)} over ${times(x.n) === 'once' ? 'one use' : x.n + ' uses'}. It doesn't take up a global cooldown.` : 'It doesn\'t take up a global cooldown, so it can go in between other casts.'];
   if (x.kind === 'early') return [many ? `Let ${x.key} run longer` : `${x.key} put back on too early`, many ? `You renewed it early ${times(x.n)}.` : `It had about ${sec(x.len)} left.`];
-  return [x.by ? `${x.by} held up ${x.key}` : `${x.key} came late`, many ? `${x.n === 1 ? 'Once' : x.n + ' times'}, by ${sec(x.total)} in total.${x.by ? ` Start ${x.by} right after a shot.` : ' No cast bar was in the way, so it was probably movement or range.'}` : `By ${sec(x.len)}.${x.by ? '' : ' Probably movement or range.'}`];
+  return [x.by ? `${x.by} held up ${x.key}` : `${x.key} came late`, many ? `${x.n === 1 ? 'Once' : x.n + ' times'}, by ${sec(x.total)} in total.${x.by ? ` Start ${x.by} right after a shot.` : ' No cast bar was in the way, so look at the notes on each one below.'}` : `By ${sec(x.len)}.${x.by ? '' : ' No cast bar was in the way.'}`];
+}
+// What was happening around a slip, in words.
+function around(x) {
+  if (!(x.len >= 1000) || !/gap|auto/.test(x.kind)) return ''; const s = Rotation.scene(S.P, x.t, x.t + x.len, S.Q), l = [];
+  if (s.yards != null) l.push(s.yards >= 3 ? `You moved about ${f0(s.yards)} yards${s.theirs != null ? ` (${S.Q.name}: ${f0(s.theirs)})` : ''}.` : `You barely moved${s.theirs != null ? ` (${S.Q.name}: ${f0(s.theirs)} yards)` : ''}.`);
+  if (s.swap) l.push('You were switching from an add back to the boss.');
+  if (s.foes.length) l.push(`Enemies cast ${names(s.foes)}.`);
+  if (s.took) l.push(`You took ${f0(s.took)} damage, mostly from ${s.hits[0]}.`);
+  return l.length ? `<small class="soft">${esc(l.join(' '))}</small>` : '';
+}
+function conditions() {
+  const { P, Q, a, b } = S, x = Rotation.conditions(P, a.a, a.b), y = Rotation.conditions(Q, b.a, b.b), no = '–', n = (v, u = '') => v == null ? no : f0(v) + u;
+  const top = o => Object.entries(o).sort((i, j) => j[1] - i[1]), hits = [...new Set([...top(x.hits).slice(0, 5), ...top(y.hits).slice(0, 5)].map(h => h[0]))].sort((i, j) => (y.hits[j] || 0) + (x.hits[j] || 0) - (y.hits[i] || 0) - (x.hits[i] || 0));
+  const foes = [...new Set([...Object.keys(x.foes), ...Object.keys(y.foes)])].map(k => [k, x.foes[k], y.foes[k]]).sort((i, j) => ((j[1] || j[2]).yards || 0) - ((i[1] || i[2]).yards || 0)).slice(0, 12);
+  if (x.yards == null && !x.known) return '';
+  return `<h2>Movement, enemy casts and damage taken</h2><p><span class="y">You</span> &nbsp; <span class="t">${esc(Q.name)}</span></p><div class="scroll"><table><tbody><tr><td><b>Distance moved</b></td><td>${two(n(x.yards, ' yards'), n(y.yards, ' yards'))}</td></tr><tr><td><b>Damage taken</b></td><td>${two(n(x.took), n(y.took))}</td></tr>${hits.map(h => `<tr><td>${esc(h)}</td><td>${two(n(x.hits[h] || 0), n(y.hits[h] || 0))}</td></tr>`).join('')}</tbody></table></div>
+    ${foes.length ? `<p class="soft">Distance is the average moved in the 5 seconds after each cast. Casts that moved you most come first.</p><div class="scroll"><table><thead><tr><th>Enemy cast</th><th>Times</th><th>Moved after</th></tr></thead><tbody>${foes.map(([k, u, v]) => `<tr><td><b>${esc(k)}</b><br><small class="soft">${esc((u || v).by)}, ${(u || v).at.slice(0, 6).map(t => clock(t)).join(', ')}${(u || v).at.length > 6 ? '…' : ''}</small></td><td>${two(u ? u.at.length : 0, v ? v.at.length : 0)}</td><td>${two(n(u?.yards, ' yd'), n(v?.yards, ' yd'))}</td></tr>`).join('')}</tbody></table></div>` : !x.known ? '<p class="soft">This comparison was saved before LogDuel read enemy casts and damage taken. Load the two logs again to see them.</p>' : '<p class="soft">The log shows no enemy casts here.</p>'}`;
 }
 const VIEWS = {
   rotation() {
@@ -1394,9 +1452,10 @@ const VIEWS = {
     return `<div class="big">${stat('Damage left behind', r.a.energy ? '–' : `~${f0(dps(a, A))} DPS`, r.b.energy ? '–' : `~${f0(dps(b, S.b))} DPS`)}${stat('Casts you had time for', '~' + f0(a.missed), '~' + f0(b.missed))}${stat('Time with nothing cast', idle(a), idle(b))}${stat('Weaker spell first', r.a.energy ? '–' : a.n('choice'), r.b.energy ? '–' : b.n('choice'))}</div>
     ${r.a.energy ? `<p>${esc(S.P.cls)} casts depend on ${S.P.cls === 'Warrior' ? 'rage' : 'energy'}, which LogDuel can't follow yet. It shows your gaps, but doesn't price them or judge which spell you chose, because you may have been waiting on purpose.</p>` : ''}
     <h2>Habits to fix first</h2>${hab.length ? `<p class="soft">Each figure is roughly how much damage it cost you over ${S.win === 'full' ? 'the fight' : 'this part of the fight'}. The biggest is first.</p><ul class="todo">${hab.slice(0, 8).map(h => { const [t, d] = slip(h, true), o = theirs.get(h.id); return `<li><b>${esc(t)}</b>${cost(h.cost) ? `<em>${cost(h.cost)} damage</em>` : ''}<span>${esc(d)} ${same ? `<span class="t">${o ? `${h.kind === 'gap' || h.kind === 'small' ? sec(o.total) : times(o.n)}` : 'never'}</span>` : ''}</span></li>`; }).join('')}</ul>` : '<p>No clear mistakes in this part of the fight.</p>'}
-    ${one.length ? `<h2>Moment by moment</h2><div class="seg"><button data-sort="cost" aria-pressed="${S.sort !== 'time'}">Costliest first</button><button data-sort="time" aria-pressed="${S.sort === 'time'}">In fight order</button></div><ul class="todo moments">${shown.map(x => { const [t, d] = slip(x); return `<li><b><time>${clock(x.t - A.a)}</time> ${esc(t)}</b>${cost(x.cost) ? `<em>${cost(x.cost)}</em>` : ''}<span>${esc(d)}</span><button data-at="${Math.round(x.t - A.a)}" aria-label="Show ${clock(x.t - A.a)} on the timeline">Show me</button></li>`; }).join('')}</ul>${one.length > 12 ? `<button class="btn plain" data-more="1">${S.more ? 'Show fewer' : `Show all ${one.length}`}</button>` : ''}` : ''}
+    ${one.length ? `<h2>Moment by moment</h2><div class="seg"><button data-sort="cost" aria-pressed="${S.sort !== 'time'}">Costliest first</button><button data-sort="time" aria-pressed="${S.sort === 'time'}">In fight order</button></div><ul class="todo moments">${shown.map(x => { const [t, d] = slip(x); return `<li><b><time>${clock(x.t - A.a)}</time> ${esc(t)}</b>${cost(x.cost) ? `<em>${cost(x.cost)}</em>` : ''}<span>${esc(d)} ${around(x)}</span><button data-at="${Math.round(x.t - A.a)}" aria-label="Show ${clock(x.t - A.a)} on the timeline">Show me</button></li>`; }).join('')}</ul>${one.length > 12 ? `<button class="btn plain" data-more="1">${S.more ? 'Show fewer' : `Show all ${one.length}`}</button>` : ''}` : ''}
     ${use.length ? `<h2>Cooldowns over the whole fight</h2><p class="soft">Room for is the most casts that would fit if you pressed it the moment it was ready every time. No one reaches that for everything.</p><p><span class="y">You</span> &nbsp; <span class="t">${esc(Q.name)}</span></p><div class="scroll"><table><thead><tr><th>Ability</th><th>Casts</th><th>Room for</th><th>Sat unused</th><th>Cooldown</th></tr></thead><tbody>${use.map(([k, x, y]) => `<tr><td><span class="ab">${icon(k)}<span>${esc(k)}${(x || y).situational ? '<br><small class="soft">Only sometimes usable</small>' : ''}</span></span></td><td>${two(cell(x, u => u.n), cell(y, u => u.n))}</td><td>${two(cell(x, u => u.most), cell(y, u => u.most))}</td><td>${two(cell(x, u => sec(u.idle)), cell(y, u => sec(u.idle)))}</td><td>~${sec((x || y).cd)}</td></tr>`).join('')}</tbody></table></div>` : ''}
-    <h2>How far to trust this</h2><p>These are estimates. Damage uses your own average for each spell in this fight, and cooldowns are read from how closely casts follow each other. LogDuel can't see movement, range, line of sight or boss mechanics, so some of these weren't your fault.</p>
+    ${conditions()}
+    <h2>How far to trust this</h2><p>These are estimates. Damage uses your own average for each spell in this fight, and cooldowns are read from how closely casts follow each other. The notes on movement, enemy casts and damage taken show what was going on, but LogDuel can't tell whether a mechanic forced you to stop, so some of these weren't your fault.</p>
     <p class="soft">Not judged: abilities that need a proc or a dodge, spells with too few casts to work out a cooldown${r.a.quiet ? `, ${plus(r.a.quiet, 'cast')} that did no damage` : ''}${r.a.away ? `, and ${sec(r.a.away)} when you seemed to be away from the boss` : ''}.</p>`;
   },
   summary() {

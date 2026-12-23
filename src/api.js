@@ -182,23 +182,26 @@ const Api = (() => {
       .map(e => ({ id: e.id, name: e.name, cls: e.type, spec: (e.icon || '').split('-')[1] || '', dps: e.total / sec })).sort((a, b) => b.dps - a.dps);
   }
   async function player(code, rep, fight, who) {
-    const [p, casts, damage, debuffs] = await Promise.all([
+    const [p, casts, damage, debuffs, foes, taken] = await Promise.all([
       get('Player', { code, fight: fight.id, player: who.id }),
       events(code, fight, 'Casts', { player: who.id, res: true }),
-      events(code, fight, 'DamageDone', { player: who.id }),
-      events(code, fight, 'Debuffs', { side: 'Enemies' })
+      events(code, fight, 'DamageDone', { player: who.id, res: true }),
+      events(code, fight, 'Debuffs', { side: 'Enemies' }),
+      // What was going on around you. The comparison still works without these two.
+      events(code, fight, 'Casts', { side: 'Enemies', res: true }).catch(() => null),
+      events(code, fight, 'DamageTaken', { side: 'Friendlies', res: true }).then(l => l.filter(e => e.targetID === who.id)).catch(() => null)
     ]);
     // Keep only the names this player's events need, so a saved comparison stays small.
     const ab = new Set(), ac = new Set([who.id, ...(fight.enemyNPCs || []).map(n => n.id)]);
     const bosses = new Set(rep.masterData.actors.filter(a => a.subType === 'Boss').map(a => a.id));
     const deb = debuffs.filter(e => !bosses.size || bosses.has(e.targetID) || !(fight.enemyNPCs || []).some(n => bosses.has(n.id)));
-    for (const e of [...casts, ...damage, ...deb]) { ab.add(e.abilityGameID); ac.add(e.sourceID); ac.add(e.targetID); }
+    for (const e of [...casts, ...damage, ...deb, ...(foes || []), ...(taken || [])]) { ab.add(e.abilityGameID); ac.add(e.sourceID); ac.add(e.targetID); }
     for (const a of p.info?.data?.[0]?.auras || []) ab.add(a.ability);
     return {
       report: { code: rep.code, title: rep.title, startTime: rep.startTime, phases: rep.phases,
         masterData: { abilities: rep.masterData.abilities.filter(a => ab.has(a.gameID)), actors: rep.masterData.actors.filter(a => ac.has(a.id)) } },
       fight, playerId: who.id, spec: who.spec, details: Core.findDetails(p.details, who.id), buffs: p.buffs, info: p.info?.data || [], deaths: p.deaths?.data || [],
-      casts, damage, debuffs: deb
+      casts, damage, debuffs: deb, foes, taken
     };
   }
   /* ---- baselines ---- */

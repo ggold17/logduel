@@ -101,6 +101,13 @@ const Core = (() => {
         crit: CRIT.has(e.hitType), miss: AVOID.has(e.hitType) && !(e.amount || e.absorbed), target: actors.get(e.targetID)?.name || 'Unknown' };
     }).sort((x, y) => x.t - y.t);
 
+    // Where you stood and what was going on. Positions are in hundredths of a yard. foes and taken are missing from files saved before 23 December 2026.
+    const spot = (e, who) => typeof e.x === 'number' && (e.resourceActor === 2 ? e.targetID : e.sourceID) === who;
+    const pos = [...raw.casts, ...(raw.taken || [])].filter(e => spot(e, playerId)).map(e => ({ t: T(e.timestamp), x: e.x / 100, y: e.y / 100 })).sort((x, y) => x.t - y.t);
+    const foePos = [...raw.damage, ...(raw.foes || [])].filter(e => typeof e.x === 'number').map(e => ({ t: T(e.timestamp), id: e.resourceActor === 2 ? e.targetID : e.sourceID, x: e.x / 100, y: e.y / 100 })).filter(e => e.id !== playerId).sort((x, y) => x.t - y.t);
+    const foes = raw.foes && raw.foes.filter(e => (e.type === 'cast' || e.type === 'begincast') && abOf(e).id !== 1 && abOf(e).name !== 'Melee').map(e => ({ t: T(e.timestamp), start: e.type === 'begincast', key: abOf(e).name, by: actors.get(e.sourceID)?.name || 'Enemy' }));
+    const taken = raw.taken && raw.taken.filter(e => e.type === 'damage').map(e => ({ t: T(e.timestamp), key: abOf(e).name, amt: (e.amount || 0) + (e.absorbed || 0), tick: !!e.tick }));
+
     const buffs = {};
     for (const a of raw.buffs?.data?.auras || raw.buffs?.auras || []) {
       const b = buffs[a.name] ||= { bands: [], ids: [] };
@@ -170,7 +177,7 @@ const Core = (() => {
     return {
       code: report.code, title: report.title, date: report.startTime + start, fightId: fight.id, boss: fight.name, encounterID: fight.encounterID, kill: !!fight.kill, dur,
       playerId, name: player.name, cls: player.subType || det.type || '', spec,
-      casts, stopped, dmg, buffs, pull: [...pull], debuffs, gear, stats, icons, phases,
+      pos, foePos, foes, taken, targets: raw.damage.map(e => ({ t: T(e.timestamp), id: e.targetID, n: e.targetInstance || 0, boss: actors.get(e.targetID)?.subType === 'Boss' })), casts, stopped, dmg, buffs, pull: [...pull], debuffs, gear, stats, icons, phases,
       talents: (info.talents || ci.talents || []).map(t => ({ name: t.name, id: t.id ?? t.guid })),
       deaths: raw.deaths.filter(e => e.targetID === playerId && (!e.type || e.type === 'death')).map(e => T(e.timestamp))
     };

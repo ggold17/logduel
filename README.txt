@@ -25,7 +25,7 @@ If your log is still being uploaded live, choose Check for new pulls under your 
 ROTATION
 The first tab after comparing. It lists missed casts, weaker spells cast while a stronger one was ready, late cooldowns, early refreshes and held-up auto shots, with a rough damage cost for each.
 - Choose Show me to jump to that moment on the timeline.
-- These are estimates. LogDuel can't see movement, range or boss mechanics, and it reads cooldowns from the log itself.
+- These are estimates. Each gap says how far you moved, what the enemies cast and what hit you, but LogDuel can't tell whether a mechanic forced you to stop. It reads cooldowns from the log itself.
 - Rogues, warriors and feral druids get gaps only for now, because rage and energy aren't followed yet.
 
 FIND A PLAYER LIKE YOU

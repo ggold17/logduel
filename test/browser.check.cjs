@@ -1,7 +1,7 @@
 // Browser checks for saved links, live logs and the baseline queue, against a stand-in for Warcraft Logs.
 // Needs Playwright: node test/browser.check.cjs
 const http = require('http'), fs = require('fs'), path = require('path'), { chromium } = require('playwright'), D = require('../src/demo.js');
-const map = { AAAAbbbbCCCCdddd: 'SAMPLEYOURS0001', EEEEffffGGGGhhhh: 'SAMPLETHEIRS001' }, seen = []; let live = 1, down = false, slow = 0, cold = 0, blocked = false;
+const map = { AAAAbbbbCCCCdddd: 'SAMPLEYOURS0001', EEEEffffGGGGhhhh: 'SAMPLETHEIRS001' }, seen = []; let live = 1, down = false, slow = 0, cold = 0, blocked = false, extra = null;
 const PORT = +process.env.PORT || 8787, U = `http://localhost:${PORT}/`, page = path.join(__dirname, '../index.html');
 const srv = http.createServer((q, r) => { let b = ''; q.on('data', d => b += d).on('end', async () => {
   const j = (c, o) => { r.writeHead(c, { 'content-type': 'application/json' }); r.end(JSON.stringify(o)); };
@@ -18,6 +18,9 @@ const srv = http.createServer((q, r) => { let b = ''; q.on('data', d => b += d).
   const c = map[v.code] || (/^TOPL/.test(v.code || '') ? 'SAMPLETOPLOG' + v.code.slice(-3) : null);
   if (!c || (down && op === 'Report')) return j(200, { errors: [{ message: 'No such report.' }], data: { reportData: { report: null } } });
   let a = D.answer(op, { ...v, code: c, fight: v.fight });
+  if (op === 'Events' && v.type === 'DamageTaken' && extra === 'refuse') return j(200, { errors: [{ message: 'Not available' }] });
+  if (op === 'Events' && extra && (v.type === 'DamageTaken' || v.type === 'Casts' && v.side === 'Enemies')) { const t0 = v.from, me = v.code[0] === 'A' ? D.answer('Roster', { code: c, fight: v.fight }).table.data.entries[0].id : 0;
+    a = { events: { nextPageTimestamp: null, data: v.type === 'Casts' ? [3000, 40000].map(t => ({ timestamp: t0 + t, type: 'cast', sourceID: 90, targetID: -1, abilityGameID: 75, x: 0, y: 0, resourceActor: 1 })) : [{ timestamp: t0 + 5000, type: 'damage', sourceID: 90, targetID: me, abilityGameID: 1, amount: 1234, x: 100, y: 100, resourceActor: 2 }, { timestamp: t0 + 6000, type: 'damage', sourceID: 90, targetID: 77777, abilityGameID: 1, amount: 99999 }] } }; }
   if (op === 'Report' && v.code[0] === 'A') { a = structuredClone(a); a.fights = a.fights.slice(0, live); if (live === 1) Object.assign(a.fights[0], { inProgress: true, endTime: a.fights[0].endTime - 60000 }); }
   j(200, { data: { rateLimitData: rl, reportData: { report: a } } });
 }); });
@@ -51,6 +54,10 @@ let bad = 0; const ok = (n, c, x = '') => { if (!c) bad++; console.log(c ? 'ok  
     ok('offers the main site when all data is refused', /Try another sign-in/.test(await check())); await p.click('#b-main'); await p.waitForFunction(() => /new/.test(localStorage['logduel.token'])); await p.waitForSelector('#b-check'); ok('main site sign-in uses the same client', asked === 'cid');
     const t = await check(); ok('main site data is recognised', /Data from the main site\s+OK/.test(t) && !/Try another/.test(t), t);
     for (const i of [0, 1]) { await p.fill('#u-' + i, both['url' + i]); await p.press('#u-' + i, 'Tab'); await p.waitForTimeout(300); } await p.waitForFunction(() => !document.querySelector('#b-go').disabled); await p.click('#b-go'); await p.waitForSelector('#out:not([hidden])'); ok('compares using main site data', true); blocked = false; await c.close();
+  });
+  for (const mode of ['yes', 'refuse']) await step('enemy casts and damage taken: ' + mode, async () => {
+    live = 2; blocked = false; extra = mode; const p = await fresh(both); await p.waitForFunction(() => !document.querySelector('#b-go').disabled); await p.click('#b-go'); await p.waitForSelector('#out:not([hidden])'); const t = await p.innerText('#view');
+    ok(mode + ': enemy casts shown', /Enemy cast/.test(t) && /Onyxia, 0:03, 0:40/.test(t), t.slice(-900)); ok(mode + ': damage taken', mode === 'yes' ? /1,234/.test(t) && !/99,999/.test(t) : !/1,234/.test(t)); extra = null; await p.context().close();
   });
   await step('link to a fight that is not a boss', async () => { const p = await fresh({ url0: both.url0 + '?fight=33' }); await p.waitForFunction(() => /Fight 33 in that link/.test(document.querySelector('#msg').innerText)); ok('says the linked fight was not a boss', true); await p.context().close(); });
   await step('damaged logs', async () => {
