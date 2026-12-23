@@ -52,7 +52,8 @@ async function newPulls() {
 }
 $('b-new').onclick = newPulls;
 $('diag').hidden = Api.embedded;
-$('b-check').onclick = async () => { const b = $('b-check'), l = $('diag-list'); b.disabled = true; l.innerHTML = '<li><b>Checking…</b></li>'; await Api.check(o => { l.innerHTML = o.map(x => `<li><b>${esc(x.name)}</b><em class="${x.good ? 'pos' : ''}">${x.good ? 'OK' : 'Problem'}</em><span>${esc(x.note)}</span></li>`).join(''); }); b.disabled = false; };
+$('b-check').onclick = async () => { const b = $('b-check'), l = $('diag-list'); b.disabled = true; l.innerHTML = '<li><b>Checking…</b></li>'; await Api.check(o => { l.innerHTML = o.map(x => `<li><b>${esc(x.name)}</b><em class="${x.good ? 'pos' : ''}">${x.good ? 'OK' : 'Problem'}</em><span>${esc(x.note)}</span></li>`).join(''); }).then(o => { const d = o.filter(x => /^Data/.test(x.name)); if (d.length && !d.some(x => x.good) && Api.store.get('client')) l.insertAdjacentHTML('beforeend', '<li><b>Try another sign-in</b><span>This uses the same client ID on www.warcraftlogs.com. Then choose Check connection again.</span><button id="b-main">Sign in on main site</button></li>'); }); b.disabled = false; };
+$('diag-list').onclick = e => { if (e.target.id === 'b-main') Api.signIn(Api.store.get('client'), true).catch(x => say(x.message)); };
 function drawBosses() {
   const [a, b] = S.reps; $('b-go').disabled = $('b-top').disabled = $('b-find').disabled = true;
   if (a && !b) {                                          // your log alone is enough for a baseline

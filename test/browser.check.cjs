@@ -42,6 +42,16 @@ let bad = 0; const ok = (n, c, x = '') => { if (!c) bad++; console.log(c ? 'ok  
     for (const i of [0, 1]) { await p.fill('#u-' + i, both['url' + i] + (i ? '' : '?fight=33')); await p.press('#u-' + i, 'Tab'); await p.waitForTimeout(300); }
     await p.waitForFunction(() => !document.querySelector('#b-go').disabled); await p.click('#b-go'); await p.waitForSelector('#out:not([hidden])'); ok('data comes straight from the browser instead', direct > 5); blocked = false; await c.close();
   });
+  await step('main site', async () => {
+    live = 2; blocked = true; const p = await fresh({ client: 'cid' }), c = p.context(), H = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type,accept', 'content-type': 'application/json' }; let open = false, asked = '';
+    await c.route('https://www.warcraftlogs.com/**', async r => { const q = r.request(); if (q.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: H }); if (q.url().includes('/oauth/authorize')) { const s = new URL(q.url()).searchParams; asked = s.get('client_id'); return r.fulfill({ contentType: 'text/html', body: `<script>location.replace(${JSON.stringify(s.get('redirect_uri') + '?code=x&state=' + s.get('state'))})</script>` }); }
+      if (q.url().includes('/oauth/token')) { open = true; return r.fulfill({ headers: H, body: '{"access_token":"new","expires_in":9999}' }); } if (!open) return r.fulfill({ status: 404, headers: H, body: '{"message":""}' });
+      const x = await fetch(U + 'wcl/api/v2/user', { method: 'POST', headers: { 'x-direct': '1' }, body: q.postData() }); await r.fulfill({ status: x.status, headers: H, body: await x.text() }); });
+    const check = async () => { await p.click('#b-check'); await p.waitForFunction(() => !document.querySelector('#b-check').disabled); return p.innerText('#diag-list'); };
+    ok('offers the main site when all data is refused', /Try another sign-in/.test(await check())); await p.click('#b-main'); await p.waitForFunction(() => /new/.test(localStorage['logduel.token'])); await p.waitForSelector('#b-check'); ok('main site sign-in uses the same client', asked === 'cid');
+    const t = await check(); ok('main site data is recognised', /Data from the main site\s+OK/.test(t) && !/Try another/.test(t), t);
+    for (const i of [0, 1]) { await p.fill('#u-' + i, both['url' + i]); await p.press('#u-' + i, 'Tab'); await p.waitForTimeout(300); } await p.waitForFunction(() => !document.querySelector('#b-go').disabled); await p.click('#b-go'); await p.waitForSelector('#out:not([hidden])'); ok('compares using main site data', true); blocked = false; await c.close();
+  });
   await step('link to a fight that is not a boss', async () => { const p = await fresh({ url0: both.url0 + '?fight=33' }); await p.waitForFunction(() => /Fight 33 in that link/.test(document.querySelector('#msg').innerText)); ok('says the linked fight was not a boss', true); await p.context().close(); });
   await step('damaged logs', async () => {
     const p = await fresh({}); await p.click('#b-demo'); await p.waitForSelector('#out:not([hidden])');

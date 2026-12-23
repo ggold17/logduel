@@ -1,6 +1,6 @@
 /* api.js: signs in to Warcraft Logs and fetches reports. */
 const Api = (() => {
-  const HOST = 'https://forever.warcraftlogs.com', K = 'logduel.';
+  const HOST = 'https://forever.warcraftlogs.com', MAIN = 'https://www.warcraftlogs.com', K = 'logduel.';
   const local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
   const embedded = (() => { try { return window.self !== window.top || !/^http/.test(location.protocol); } catch { return true; } })();
   const mem = {};
@@ -26,8 +26,9 @@ const Api = (() => {
 
   // Data can come through the launcher or straight from this browser; Warcraft Logs allows both. If one is refused, the other is tried and remembered.
   const isJson = r => (r.headers.get('content-type') || '').includes('json');
-  const ways = { launcher: (p, i) => fetch('/wcl' + p, i), browser: (p, i) => fetch(HOST + p, i) };
-  let order = local ? ['launcher', 'browser'] : ['browser'];
+  const ways = { launcher: (p, i) => fetch('/wcl' + p, i), browser: (p, i) => fetch(HOST + p, i), main: (p, i) => fetch(MAIN + p, i) };
+  const names = { launcher: 'Data through the launcher', browser: 'Data from the Forever site', main: 'Data from the main site' };
+  let order = local ? ['launcher', 'browser', 'main'] : ['browser', 'main'];
   async function data(init) {
     let refused = null;
     for (const w of order) {
@@ -40,14 +41,14 @@ const Api = (() => {
   }
   // Tries each step on its own, for when something doesn't work. Never includes the sign-in itself.
   async function check(say) {
-    const t = token(), body = JSON.stringify({ query: '{ rateLimitData { limitPerHour pointsSpentThisHour pointsResetIn } }' }), out = [], add = (name, good, note) => { out.push({ name, good, note }); say(out); };
+    const t = token(), body = JSON.stringify({ query: '{ rateLimitData { limitPerHour pointsSpentThisHour pointsResetIn } worldData { zones(expansion_id: 3001) { id } } }' }), out = [], add = (name, good, note) => { out.push({ name, good, note }); say(out); };
     if (local) { try { const r = await fetch('/wcl/ping'), x = await r.text(); add('LogDuel launcher', /^LogDuel/.test(x), /^LogDuel/.test(x) ? x : 'An older launcher is running. Close its window and start the new one.'); } catch { add('LogDuel launcher', false, 'Not running. Open Start LogDuel again and keep its window open.'); } }
     add('Signed in', !!t, t ? 'Yes' : 'No. Sign in above first.'); if (!t) return out;
-    for (const w of local ? ['launcher', 'browser'] : ['browser']) {
-      const name = w === 'launcher' ? 'Data through the launcher' : 'Data straight from this browser';
+    for (const w of local ? ['launcher', 'browser', 'main'] : ['browser', 'main']) {
+      const name = names[w];
       try {
         const r = await ways[w]('/api/v2/user', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Bearer ' + t }, body }), x = await r.text(); let j = null; try { j = JSON.parse(x); } catch { /* not data */ }
-        const l = j?.data?.rateLimitData; add(name, !!l, l ? `Working. ${Math.round(l.pointsSpentThisHour)} of ${l.limitPerHour} points used this hour.` : `Refused (${r.status})${/<html|<!doctype/i.test(x) ? ', with a web page instead of data' : j?.message || j?.error ? ': ' + (j.message || j.error) : ''}`);
+        const l = j?.data?.rateLimitData; add(name, !!l, l ? `Working. ${Math.round(l.pointsSpentThisHour)} of ${l.limitPerHour} points used this hour.${j.data.worldData?.zones?.length ? '' : ' It didn\'t list any Forever raids.'}` : `Refused (${r.status})${/<html|<!doctype/i.test(x) ? ', with a web page instead of data' : j?.message || j?.error ? ': ' + (j.message || j.error) : ''}`);
       } catch (e) { add(name, false, 'No answer: ' + e.message); }
     }
     return out;
@@ -57,11 +58,14 @@ const Api = (() => {
     try { const t = JSON.parse(store.get('token')); if (t && t.until > Date.now()) return t.value; } catch { /* none saved */ }
     return null;
   }
-  async function signIn(clientId) {
+  // Sign-in normally goes through the Forever site. The main site can be used instead if Forever's passes are refused.
+  const authHost = () => store.get('auth') === 'main' ? MAIN : HOST;
+  async function signIn(clientId, main) {
+    store.set('auth', main ? 'main' : null);
     const verifier = rand(48), state = rand(16);
     sessionStorage.setItem(K + 'pkce', JSON.stringify({ verifier, state }));
     const challenge = b64(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
-    location.assign(HOST + '/oauth/authorize?' + new URLSearchParams({
+    location.assign(authHost() + '/oauth/authorize?' + new URLSearchParams({
       client_id: clientId, code_challenge: challenge, code_challenge_method: 'S256', state, redirect_uri: redirect(), response_type: 'code'
     }));
   }
@@ -73,7 +77,7 @@ const Api = (() => {
     history.replaceState(null, '', redirect());
     if (err) throw new Error('Warcraft Logs didn\'t complete the sign-in (' + err + ').');
     if (!saved || saved.state !== q.get('state')) throw new Error('That sign-in came from another tab or an old link. Sign in again.');
-    const r = await send('/oauth/token', {
+    const r = await (authHost() === MAIN ? (p, i) => ways.main(p, i) : send)('/oauth/token', {
       method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({ grant_type: 'authorization_code', client_id: store.get('client'), code_verifier: saved.verifier, code, redirect_uri: redirect() }).toString()
     });
