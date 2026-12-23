@@ -21,12 +21,21 @@ document.addEventListener('error', e => { if (e.target.tagName === 'IMG') e.targ
 function drawAuth() {
   const a = $('auth'), t = Api.token(); $('b-out').hidden = !t; a.hidden = !!t; if (t) return;
   if (Api.embedded) { a.innerHTML = '<p>This preview can\'t reach Warcraft Logs, so it only shows the sample and saved comparison files. On your PC, open Start LogDuel to load real logs.</p>'; return; }
+  if (Api.preset && !Api.ownClient) {
+    a.innerHTML = `<h2 style="margin:0">Connect Warcraft Logs</h2><p>Sign in with your own Warcraft Logs account, then choose Approve. If you're already signed in there in this browser, there's no password to type. You only need to do this once in a while.</p><div class="go"><button class="btn" id="b-in">Sign in</button><button class="btn plain" id="b-own">Use my own client ID</button></div>`;
+    $('b-in').onclick = () => { Api.store.set('client', null); Api.signIn(Api.preset).catch(e => say(e.message)); }; $('b-own').onclick = () => { Api.ownClient = true; drawAuth(); }; return;
+  }
   a.innerHTML = `<h2 style="margin:0">Connect Warcraft Logs</h2><p>You only need to do this once on each PC.</p><ol>
     <li>Open <a href="${Api.HOST}/api/clients/" target="_blank" rel="noopener">your Warcraft Logs API clients</a>, sign in and choose Create Client.</li>
     <li>Name it LogDuel. Set the redirect URL to <code>${esc(Api.redirect())}</code> and tick Public Client.</li>
     <li>Paste the client ID here. There's no secret to copy.</li></ol>
-    <div class="go"><label style="flex:1 1 280px">Client ID<input type="text" id="cid" autocomplete="off" value="${esc(Api.store.get('client') || '')}"></label><button class="btn" id="b-in" style="align-self:end">Sign in</button></div>`;
+    <div class="go"><label style="flex:1 1 280px">Client ID<input type="text" id="cid" autocomplete="off" value="${esc(Api.client() || '')}"></label><button class="btn" id="b-in" style="align-self:end">Sign in</button></div>`;
   $('b-in').onclick = () => { const v = $('cid').value.trim(); if (!v) return say('Paste your client ID first.'); Api.store.set('client', v); Api.signIn(v).catch(e => say(e.message)); };
+}
+// Some sign-ins from the Forever site can't read data, but the same client works through the main site.
+function moreSignIn() {
+  const a = $('auth'); a.hidden = false; a.innerHTML = '<h2 style="margin:0">One more step</h2><p>Warcraft Logs accepted your sign-in but won\'t send data for it yet. Approve LogDuel on its main site too, and you\'re done.</p><div class="go"><button class="btn" id="b-in">Continue</button></div>';
+  $('b-in').onclick = () => Api.signIn(Api.client(), true).catch(e => say(e.message));
 }
 const fill = (el, opts, val) => { el.innerHTML = opts.map(o => `<option value="${esc(o[0])}">${esc(o[1])}</option>`).join(''); el.disabled = !opts.length; if (val != null && opts.some(o => o[0] == val)) el.value = val; };
 const links = [null, null], ticket = [0, 0];
@@ -58,8 +67,8 @@ async function newPulls() {
 }
 $('b-new').onclick = newPulls;
 $('diag').hidden = Api.embedded;
-$('b-check').onclick = async () => { const b = $('b-check'), l = $('diag-list'); b.disabled = true; l.innerHTML = '<li><b>Checking…</b></li>'; await Api.check(o => { l.innerHTML = o.map(x => `<li><b>${esc(x.name)}</b><em class="${x.good ? 'pos' : ''}">${x.good ? 'OK' : 'Problem'}</em><span>${esc(x.note)}</span></li>`).join(''); }).then(o => { const d = o.filter(x => /^Data/.test(x.name)); if (d.length && !d.some(x => x.good) && Api.store.get('client')) l.insertAdjacentHTML('beforeend', '<li><b>Try another sign-in</b><span>This uses the same client ID on www.warcraftlogs.com. Then choose Check connection again.</span><button id="b-main">Sign in on main site</button></li>'); }); b.disabled = false; };
-$('diag-list').onclick = e => { if (e.target.id === 'b-main') Api.signIn(Api.store.get('client'), true).catch(x => say(x.message)); };
+$('b-check').onclick = async () => { const b = $('b-check'), l = $('diag-list'); b.disabled = true; l.innerHTML = '<li><b>Checking…</b></li>'; await Api.check(o => { l.innerHTML = o.map(x => `<li><b>${esc(x.name)}</b><em class="${x.good ? 'pos' : ''}">${x.good ? 'OK' : 'Problem'}</em><span>${esc(x.note)}</span></li>`).join(''); }).then(o => { const d = o.filter(x => /^Data/.test(x.name)); if (d.length && !d.some(x => x.good) && Api.client()) l.insertAdjacentHTML('beforeend', '<li><b>Try another sign-in</b><span>This uses the same client ID on www.warcraftlogs.com. Then choose Check connection again.</span><button id="b-main">Sign in on main site</button></li>'); }); b.disabled = false; };
+$('diag-list').onclick = e => { if (e.target.id === 'b-main') Api.signIn(Api.client(), true).catch(x => say(x.message)); };
 function drawBosses() {
   const [a, b] = S.reps; $('b-go').disabled = $('b-top').disabled = $('b-topme').disabled = $('b-find').disabled = true;
   if (a && !b) {                                          // your log alone is enough for a baseline
@@ -543,8 +552,9 @@ for (const x of ['f-tal', 'f-hands', 'f-time', 'f-comp', 'f-gear']) $(x).onchang
 $('fr').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.id === 'f-more') find(true); else if (b.dataset.vs) versusOne((b.dataset.vs[0] === 'h' ? F.st.hits : F.st.near)[+b.dataset.vs.slice(1)], b); });
 (async () => {
   await loadBaselines(); if (!Api.embedded) loadQueue();
-  try { await Api.finishSignIn(); } catch (e) { say(e.message); }
+  let begun = false; try { begun = await Api.finishSignIn(); } catch (e) { say(e.message); }
   drawAuth();
+  if (begun && !Api.onMain() && await Api.works() === false) return moreSignIn();
   if (Api.embedded) return sample();
   newer();
   for (const i of [0, 1]) $('u-' + i).value = Api.store.get('url' + i) || '';

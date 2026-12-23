@@ -69,6 +69,16 @@ const Api = (() => {
       client_id: clientId, code_challenge: challenge, code_challenge_method: 'S256', state, redirect_uri: redirect(), response_type: 'code'
     }));
   }
+  // A copy made with a client ID built in (see build.mjs) never asks for one.
+  const preset = document.querySelector('meta[name="logduel-client"]')?.content.trim() || '', client = () => store.get('client') || preset;
+  // Whether a fresh sign-in can read data. null: couldn't tell. A brand-new one can be refused for a moment, so it's given a few tries.
+  async function works() {
+    for (let i = 0; i < 5; i++) {
+      try { const r = await data({ method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Bearer ' + token() }, body: '{"query":"{ rateLimitData { limitPerHour } }"}' }); if (r.ok) return true; if (r.status !== 404 && r.status !== 401) return null; } catch { return null; }
+      await new Promise(z => setTimeout(z, 500 * (i + 1)));
+    }
+    return false;
+  }
   async function finishSignIn() {
     const q = new URLSearchParams(location.search), code = q.get('code'), err = q.get('error');
     if (!code && !err) return;
@@ -79,11 +89,12 @@ const Api = (() => {
     if (!saved || saved.state !== q.get('state')) throw new Error('That sign-in came from another tab or an old link. Sign in again.');
     const r = await (authHost() === MAIN ? (p, i) => ways.main(p, i) : send)('/oauth/token', {
       method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ grant_type: 'authorization_code', client_id: store.get('client'), code_verifier: saved.verifier, code, redirect_uri: redirect() }).toString()
+      body: new URLSearchParams({ grant_type: 'authorization_code', client_id: client(), code_verifier: saved.verifier, code, redirect_uri: redirect() }).toString()
     });
     const j = await r.json().catch(() => ({}));
     if (!j.access_token) throw new Error('Warcraft Logs refused the sign-in (' + (j.error || r.status) + '). Check the client ID, and that Public Client is ticked.');
     store.set('token', JSON.stringify({ value: j.access_token, until: Date.now() + ((j.expires_in || 86400) - 60) * 1000 }));
+    return true;
   }
 
   const Q = {
@@ -232,5 +243,5 @@ const Api = (() => {
     return { sum: Base.summarize(p, e.amount), icons: p.icons };
   }
   const peek = async (code, fight, who) => Match.read((await get('Peek', { code, fight })).details, who);
-  return { check, peek, left, world, ranks, topLog, HOST, Q, store, redirect, local, embedded, token, signIn, finishSignIn, signOut: () => store.set('token', null), report, refresh, roster, player };
+  return { preset, client, works, onMain: () => authHost() === MAIN, check, peek, left, world, ranks, topLog, HOST, Q, store, redirect, local, embedded, token, signIn, finishSignIn, signOut: () => store.set('token', null), report, refresh, roster, player };
 })();
