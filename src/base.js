@@ -120,17 +120,27 @@ const Base = (() => {
   const id = (code, fight, name) => `${code}#${fight}#${name}`;
 
   /* Fills base.logs until it holds `target` logs. Safe to stop and call again: anything already saved is kept.
-     io: { ranks(page), log(entry) -> {sum, icons}, left() -> {frac, resetMs}, wait(ms, why), save(), tick(), stopped() } */
+     base.like: { tree, hands } keeps only players with that setup, however far down the rankings they are. base.skip remembers who didn't fit.
+     io: { peek(entry) -> {tree, hands}, have(id) -> a log another baseline already holds, ranks(page), log(entry) -> {sum, icons}, left() -> {frac, resetMs}, wait(ms, why), save(), tick(), stopped() } */
   async function collect(base, io) {
     const had = new Map(base.logs.map(l => [l.id, l])), logs = []; base.failed = 0; base.done = false;
     const limited = async f => { for (;;) { if (io.stopped()) return null; const l = io.left(); if (l && l.frac < .06) { await io.wait(l.resetMs + 3000); continue; } try { return await f(); } catch (e) { if (!e.limited) throw e; await io.wait((io.left()?.resetMs || 600000) + 3000); } } };
-    let fresh = 0, rank = 0;
-    for (let page = 1; page <= 4 && logs.length < base.target; page++) {
+    let fresh = 0, rank = 0, passed = 0; const fits = x => C.sameSetup(base.like, x).ok; if (base.like) base.skip ||= {};
+    for (let page = 1; page <= (base.like ? 20 : 4) && logs.length < base.target; page++) {
       const r = await limited(() => io.ranks(page)); if (!r) return base;
       for (const e of r.rankings) {
         if (logs.length >= base.target) break; rank++;
         const k = id(e.code, e.fight, e.name); let s = had.get(k);
         if (s && !(s.v >= 2)) s = null;                  // saved before talents and weapons were kept, so read it again
+        if (!s && base.like) {
+          if (base.skip[k]) continue; if (io.stopped()) break;
+          const h = io.have?.(k); let x = h;
+          if (!x) { try { const r = await limited(async () => ({ x: await io.peek(e) })); if (!r) break; x = r.x; } catch (err) { if (err.signIn || err.offline) throw err; } }
+          base.looked = rank;
+          if (!x) { base.failed++; continue; }
+          if (!fits(x)) { base.skip[k] = 1; io.tick(); if (++passed % 10 === 0) await io.save(); continue; }
+          if (h) s = { ...h, id: k };
+        }
         if (!s) {
           if (io.stopped()) break;
           try { const x = await limited(() => io.log(e)); if (!x) break; s = { ...x.sum, id: k }; Object.assign(base.icons, x.icons); fresh++; }
@@ -144,7 +154,7 @@ const Base = (() => {
       if (io.stopped()) { await io.save(); return base; }
       if (!r.more) break;
     }
-    base.logs = logs; base.done = true; base.at = Date.now(); await io.save(); io.tick();
+    if (base.like) base.looked = rank; base.logs = logs; base.done = true; base.at = Date.now(); await io.save(); io.tick();
     return base;
   }
   // The top logs with your talents and weapon style. known: how many logs say what they used.

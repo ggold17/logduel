@@ -40,7 +40,7 @@ header button{min-height:44px;background:none;border:1px solid #ffffff55;border-
     <div class="side"><h2>You</h2><label>Your log<input type="text" id="u-0" placeholder="Paste a Forever report link" autocomplete="off"></label><label>Attempt<select id="a-0" disabled></select></label><label>Your character<select id="p-0" disabled></select></label><button class="btn plain" id="b-new" disabled style="justify-self:start">Check for new pulls</button></div>
     <div class="side"><h2>Player to learn from</h2><button class="btn plain" id="b-find" disabled style="justify-self:start">Find one like me</button><label>Their log<input type="text" id="u-1" placeholder="Paste a Forever report link" autocomplete="off"></label><label>Attempt<select id="a-1" disabled></select></label><label>Their character<select id="p-1" disabled></select></label></div>
   </div>
-  <div class="go"><label style="flex:1 1 240px;max-width:420px">Boss<select id="boss" disabled></select></label><button class="btn" id="b-go" disabled style="align-self:end">Compare both logs</button><button class="btn" id="b-top" disabled style="align-self:end">Compare mine with the top 100</button><button class="btn plain" id="b-demo" style="align-self:end">See a sample</button></div>
+  <div class="go"><label style="flex:1 1 240px;max-width:420px">Boss<select id="boss" disabled></select></label><button class="btn" id="b-go" disabled style="align-self:end">Compare both logs</button><button class="btn" id="b-top" disabled style="align-self:end">Compare mine with the top 100</button><button class="btn" id="b-topme" disabled style="align-self:end">Top 100 with my setup</button><button class="btn plain" id="b-demo" style="align-self:end">See a sample</button></div>
   <div id="diag" style="margin-top:12px"><button class="btn plain" id="b-check">Check connection</button><ul class="todo" id="diag-list"></ul></div>
   <p class="soft small" id="tip">To find a similar player or compare with the top 100, you only need your own log. Both links can be the same report if you want to compare two people in one raid.</p>
 </div></section>
@@ -109,7 +109,7 @@ table{border-collapse:collapse;width:100%}th{font-weight:600;color:var(--soft);f
   <p class="soft small" id="f-help"></p><div id="fr" aria-live="polite"></div>
 </div>
 </section>
-<p class="small soft" id="ver">Version BUILD_ID</p>
+<p class="small soft wrap" id="ver">Version BUILD_ID</p>
 </main>
 <div id="pop" hidden></div>
 <script>

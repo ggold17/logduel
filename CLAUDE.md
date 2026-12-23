@@ -18,3 +18,5 @@ The user asked for movement, enemy casts and damage taken to be checked by defau
 
 ## Same setup
 The user wants comparisons only with players on almost the same talents (within 2 to 3 points) and the same weapon style, because a two-hander changes how Survival plays. Core.sameSetup decides; the finder, the top 100 and the comparison header all use it. Real logs list talents as talentTree [{id, rank, nodeID}] with no names. An empty off hand counts as a two-hander.
+
+The user also asked for a top 100 made only of players with their setup. That's a separate baseline (key ends |like, base.like holds the setup) which works down up to 20 ranking pages, checking each player with the cheaper Peek query first.

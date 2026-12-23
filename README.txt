@@ -37,6 +37,7 @@ It searches the rankings for your class and spec on that boss, highest DPS first
 TOP 100 BASELINES
 Paste just your own link, pick the boss, pull and character, then choose Compare mine with the top 100.
 The first time, LogDuel collects the top 100 ranked logs for that spec and boss. Keep it open while it works.
+- Top 100 with my setup keeps going down the rankings until it has 100 players within 3 talent points of you who use the same weapon style. It opens more logs, so it takes longer.
 - It pauses by itself at Warcraft Logs' hourly allowance and carries on afterwards. Everything is saved as it goes.
 - Baselines still waiting in line are remembered if you close LogDuel. Choose Carry on when you're back.
 - Private logs are skipped and the next one down is used. Some specs may have fewer than 100 ranked logs.

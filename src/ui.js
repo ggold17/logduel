@@ -61,7 +61,7 @@ $('diag').hidden = Api.embedded;
 $('b-check').onclick = async () => { const b = $('b-check'), l = $('diag-list'); b.disabled = true; l.innerHTML = '<li><b>Checking…</b></li>'; await Api.check(o => { l.innerHTML = o.map(x => `<li><b>${esc(x.name)}</b><em class="${x.good ? 'pos' : ''}">${x.good ? 'OK' : 'Problem'}</em><span>${esc(x.note)}</span></li>`).join(''); }).then(o => { const d = o.filter(x => /^Data/.test(x.name)); if (d.length && !d.some(x => x.good) && Api.store.get('client')) l.insertAdjacentHTML('beforeend', '<li><b>Try another sign-in</b><span>This uses the same client ID on www.warcraftlogs.com. Then choose Check connection again.</span><button id="b-main">Sign in on main site</button></li>'); }); b.disabled = false; };
 $('diag-list').onclick = e => { if (e.target.id === 'b-main') Api.signIn(Api.store.get('client'), true).catch(x => say(x.message)); };
 function drawBosses() {
-  const [a, b] = S.reps; $('b-go').disabled = $('b-top').disabled = $('b-find').disabled = true;
+  const [a, b] = S.reps; $('b-go').disabled = $('b-top').disabled = $('b-topme').disabled = $('b-find').disabled = true;
   if (a && !b) {                                          // your log alone is enough for a baseline
     fill($('a-1'), []); fill($('p-1'), []); S.roster[1] = [];
     const f = links[0].fight, list = [...new Map(a.fights.filter(x => x.encounterID).map(x => [x.encounterID, x.name]))];
@@ -87,13 +87,13 @@ function drawAttempts() {
 const fightOf = i => S.reps[i].fights.find(f => f.id === +$('a-' + i).value);
 const turn = [0, 0];
 async function drawPlayers(i) {
-  const me = ++turn[i], old = $('p-' + i).value; $('b-go').disabled = true; if (!i) $('b-top').disabled = $('b-find').disabled = true; fill($('p-' + i), []);
+  const me = ++turn[i], old = $('p-' + i).value; $('b-go').disabled = true; if (!i) $('b-top').disabled = $('b-topme').disabled = $('b-find').disabled = true; fill($('p-' + i), []);
   try {
     const list = await Api.roster(links[i].code, fightOf(i), S.reps[i]); if (me !== turn[i]) return;
     S.roster[i] = list; showPlayers(i, old);
     if (!i && S.roster[1].length) showPlayers(1, $('p-1').value);
   } catch (e) { if (me === turn[i]) say(e.message); }
-  $('b-go').disabled = !($('p-0').value && $('p-1').value); $('b-top').disabled = $('b-find').disabled = !$('p-0').value;
+  $('b-go').disabled = !($('p-0').value && $('p-1').value); $('b-top').disabled = $('b-topme').disabled = $('b-find').disabled = !$('p-0').value;
 }
 function showPlayers(i, old) {
   const list = S.roster[i], name = Api.store.get('me'); let pick = (!i && list.find(p => p.id === S.pick.pl)) || list.find(p => p.id === links[i].source) || list.find(p => p.id == old);
@@ -352,21 +352,25 @@ function saveFile(items) {
 }
 
 /* ---------- baselines: collecting ---------- */
-const mk = (boss, bossName, cls, spec, target, sample) => { const key = (sample ? 'sample|' : '') + [boss, cls, spec].join('|'); const b = B.all.get(key) || { key, boss, bossName, cls, spec, metric: Base.metricFor(cls, spec), logs: [], icons: {}, sample: !!sample }; b.target = target; B.all.set(key, b); return b; };
+// like: { tree, hands } makes it a baseline of players with that setup. If your setup changes, whoever still fits is kept.
+const mk = (boss, bossName, cls, spec, target, sample, like) => { const key = (sample ? 'sample|' : '') + [boss, cls, spec].join('|') + (like ? '|like' : ''); const b = B.all.get(key) || { key, boss, bossName, cls, spec, metric: Base.metricFor(cls, spec), logs: [], icons: {}, sample: !!sample }; b.target = target;
+  if (like && !(b.like && Core.talentGap(b.like.tree, like.tree) === 0 && b.like.hands === like.hands)) { b.like = like; b.skip = {}; b.done = false; b.logs = b.logs.filter(l => Core.sameSetup(like, l).ok); }
+  B.all.set(key, b); return b; };
 // The waiting list is remembered, so closing LogDuel never loses baselines that haven't started yet.
-const saveQueue = () => { const l = [...new Set([B.job, ...B.queue, ...(B.paused || [])])].filter(b => b && !b.sample); Api.store.set('queue', l.length ? JSON.stringify(l.map(({ boss, bossName, cls, spec, target }) => ({ boss, bossName, cls, spec, target }))) : null); };
-function loadQueue() { try { const l = JSON.parse(Api.store.get('queue')) || []; if (l.length) B.paused = l.map(q => mk(q.boss, q.bossName, q.cls, q.spec, q.target)); } catch { /* nothing usable was saved */ } }
+const saveQueue = () => { const l = [...new Set([B.job, ...B.queue, ...(B.paused || [])])].filter(b => b && !b.sample); Api.store.set('queue', l.length ? JSON.stringify(l.map(({ boss, bossName, cls, spec, target, like }) => ({ boss, bossName, cls, spec, target, like }))) : null); };
+function loadQueue() { try { const l = JSON.parse(Api.store.get('queue')) || []; if (l.length) B.paused = l.map(q => mk(q.boss, q.bossName, q.cls, q.spec, q.target, false, q.like)); } catch { /* nothing usable was saved */ } }
 function enqueue(list) { for (const b of list) if (B.job !== b && !B.queue.includes(b)) B.queue.push(b); if (!B.job) work(); else { B.paused = (B.paused || []).filter(b => !B.queue.includes(b)); saveQueue(); drawJob(); } }
 async function work() {
   B.stop = false; B.paused = (B.paused || []).filter(b => !B.queue.includes(b));
   while (B.queue.length && !B.stop) {
-    const b = B.job = B.queue.shift(), begun = Api.left()?.spent, had = b.logs.length; B.note = ''; saveQueue(); drawBase();
+    const b = B.job = B.queue.shift(), begun = Api.left()?.spent, had = b.logs.length, wide = B.all.get(b.key.replace(/\|like$/, '')); let drawn = -1; B.note = ''; saveQueue(); drawBase();
     const io = {
+      peek: e => Api.peek(e.code, e.fight, { name: e.name, cls: b.cls, spec: b.spec }), have: k => wide === b ? null : wide?.logs.find(l => l.id === k && l.v >= 2),
       ranks: p => Api.ranks(b, p), log: e => Api.topLog(e, b), left: Api.left, stopped: () => B.stop, save: () => DB.put(b).catch(() => { say('This browser won\'t save baselines, so save them to a file before you close the page.'); }),
       wait: async ms => { const end = Date.now() + ms; while (Date.now() < end && !B.stop) { B.note = `Used this hour's Warcraft Logs allowance. Carrying on at ${new Date(end).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`; drawJob(); await new Promise(r => setTimeout(r, 1000)); } B.note = ''; },
-      tick: () => { const l = Api.left(), n = b.logs.length - had; if (l && begun != null && n >= 3 && l.spent > begun) B.cost = (l.spent - begun) / n; drawJob(); if (!$('base').hidden && B.key === b.key && b.logs.length % 20 === 0) drawBase(); }
+      tick: () => { const l = Api.left(), n = b.logs.length - had; if (l && begun != null && n >= 3 && l.spent > begun) B.cost = (l.spent - begun) / n; drawJob(); if (!$('base').hidden && B.key === b.key && b.logs.length % 20 === 0 && drawn !== b.logs.length) { drawn = b.logs.length; drawBase(); } }
     };
-    try { await Base.collect(b, io); if (!b.logs.length && !B.stop) say(`There are no ranked ${title(b)} logs for ${b.bossName} yet.`); }
+    try { await Base.collect(b, io); if (!b.logs.length && !B.stop) say(b.like ? `No ranked ${title(b)} on ${b.bossName} has your talents and weapon style.` : `There are no ranked ${title(b)} logs for ${b.bossName} yet.`); }
     catch (e) { say(e.message + (b.logs.length ? ` The ${b.logs.length} logs collected so far are saved.` : '')); await DB.put(b).catch(() => {}); if (e.signIn) drawAuth(); if (e.signIn || e.offline) { B.queue.unshift(b); B.stop = true; } }
   }
   if (B.stop) B.paused = [...new Set([...(B.job && !B.job.done && !B.queue.includes(B.job) ? [B.job] : []), ...B.queue, ...B.paused])];
@@ -376,7 +380,7 @@ function drawJob() {
   const b = B.job, l = Api.left(); if ($('base').hidden) return;
   if (!b) { $('bj').innerHTML = B.paused?.length ? `<div class="job"><b>Paused</b><p>${B.paused.length} baseline${B.paused.length > 1 ? 's' : ''} left to collect. Everything so far is saved.</p><button class="btn" data-do="resume">Carry on</button></div>` : ''; return; }
   const need = Math.max(0, b.target - b.logs.length) + B.queue.reduce((n, x) => n + Math.max(0, x.target - x.logs.length), 0), per = B.cost && l ? l.limit * .94 / B.cost : 0;
-  const html = `<div class="job"><b>Collecting ${esc(title(b))} on ${esc(b.bossName)}</b><p>${b.logs.length} of ${b.target} logs${b.failed ? `, ${b.failed} private or unreadable ones skipped` : ''}${B.queue.length ? `. ${B.queue.length} more baseline${B.queue.length > 1 ? 's' : ''} waiting` : ''}.</p><div class="prog"><i style="width:${b.logs.length / b.target * 100}%"></i></div><p>${esc(B.note) || (per ? `Your allowance covers about ${f0(per)} logs an hour${need > per ? `, so all of this needs roughly ${f0(Math.ceil(need / per))} hours` : ''}.` : 'Keep LogDuel open while this runs.')}</p><button class="btn plain" data-do="stop">Pause</button></div>`;
+  const html = `<div class="job"><b>Collecting ${esc(title(b))}s${b.like ? ' with your setup' : ''} on ${esc(b.bossName)}</b><p>${b.logs.length} of ${b.target} logs${b.like ? `, after checking ${f0(b.looked || 0)} ranked players` : ''}${b.failed ? `, ${b.failed} private or unreadable ones skipped` : ''}${B.queue.length ? `. ${B.queue.length} more baseline${B.queue.length > 1 ? 's' : ''} waiting` : ''}.</p><div class="prog"><i style="width:${b.logs.length / b.target * 100}%"></i></div><p>${esc(B.note) || (per ? `Your allowance covers about ${f0(per)} logs an hour${need > per ? `, so all of this needs roughly ${f0(Math.ceil(need / per))} hours` : ''}.` : 'Keep LogDuel open while this runs.')}</p><button class="btn plain" data-do="stop">Pause</button></div>`;
   $('bj').innerHTML = html;
 }
 
@@ -387,15 +391,14 @@ function drawBase() {
   let b = B.all.get(B.key); const ready = b?.logs.length >= Math.min(5, b?.target || 5); if (!b) B.tab = 'all';
   S.icons = { ...b?.icons, ...B.me?.p.icons };
   const me = B.me && b && B.me.p.cls === b.cls && B.me.p.encounterID === b.boss ? B.me.sum : null;
-  // Judge you only against top players who play the way you do, as long as there are enough of them.
-  const like = me?.tree && ready ? Base.alike(b.logs, me) : null, enough = like?.logs.length >= 5, all = b?.logs.length; if (enough && !B.everyone) b = { ...b, logs: like.logs };
-  const mine = enough && !B.everyone, a = ready ? Base.aggregate(b.logs) : null;
-  $('bh').textContent = b && B.tab !== 'all' ? mine ? `${b.logs.length} of the top ${all} ${title(b)}s on ${b.bossName}` : `Top ${b.logs.length || b.target} ${title(b)}s on ${b.bossName}` : 'Top 100 baselines';
+  const like = me?.tree && ready && !b.like ? Base.alike(b.logs, me) : null, a = ready ? Base.aggregate(b.logs) : null;
+  $('bh').textContent = b && B.tab !== 'all' ? `Top ${b.logs.length || b.target} ${title(b)}s${b.like ? ' with your setup' : ''} on ${b.bossName}` : 'Top 100 baselines';
   $('bw').innerHTML = b && B.tab !== 'all' ? `<span class="t">${a ? `${f0(a.amt.med)} ${b.metric.toUpperCase()} is typical, ${clock(a.dur.med)} fights` : 'No logs yet'}</span>${me ? `<span class="y">${esc(me.name)}, ${f0(me.amt)} DPS in ${clock(me.dur)}</span>` : ''}${b.at ? `<span class="soft">Collected ${new Date(b.at).toLocaleDateString([], { month: 'short', day: 'numeric' })}</span>` : ''}${b.sample ? '<span class="soft">Sample data with invented players</span>' : ''}` : '<span>What the best players of each spec cast, use and wear on each boss.</span>';
   $('bt').innerHTML = BT.map(([k, n]) => `<button role="tab" aria-selected="${k === B.tab}" data-bt="${k}">${n}</button>`).join('');
   hide(); drawJob();
-  const pick = !like || B.tab === 'all' ? '' : enough ? `<div class="seg"><button data-every="" aria-pressed="${mine}">Same setup as me (${like.logs.length})</button><button data-every="1" aria-pressed="${!mine}">Everyone (${all})</button></div><p class="soft small">Same setup means within ${Core.SETUP} talent points of yours${me.hands ? ` and using ${Core.HANDS[me.hands]}` : ''}.</p>`
-    : `<p class="soft">${like.known < all / 2 ? 'These logs were collected before LogDuel read talents. Choose Refresh under All baselines to compare with your setup only.' : `Only ${like.logs.length} of these ${all} players share your talents and weapon style, so this shows everyone. Their rotation may differ from yours.`}</p>`;
+  const own = me?.tree && b && B.tab !== 'all', wide = own && B.all.get(b.key.replace(/\|like$/, '')), near = own && B.all.get(b.key.replace(/\|like$/, '') + '|like');
+  const seg = own ? `<div class="seg"><button data-who="like" aria-pressed="${!!b.like}">Top 100 with my setup${near ? ` (${near.logs.length})` : ''}</button><button data-who="wide" aria-pressed="${!b.like}">Top 100 overall${wide ? ` (${wide.logs.length})` : ''}</button></div>` : '';
+  const pick = seg + (b?.like && own ? `<p class="soft small">The best ranked players within ${Core.SETUP} talent points of you${me.hands ? ` who also use ${Core.HANDS[me.hands]}` : ''}, however far down the rankings they are.${b.done && b.logs.length < b.target ? ` Only ${b.logs.length} of the ${f0(b.looked)} ranked players checked fit.` : ''}</p>` : !like || B.tab === 'all' || !like.known ? '' : `<p class="soft small">${like.logs.length} of these ${b.logs.length} players share your talents and weapon style.</p>`);
   $('bv').innerHTML = pick + (B.tab === 'all' ? BV.all() : a ? BV[B.tab](b, a, me) : '<h2>Nothing to show yet</h2><p>The baseline appears here once the first 5 logs are in.</p>');
   if (B.tab === 'all') setupBuilder();
 }
@@ -436,7 +439,7 @@ const BV = {
   },
   all() {
     const list = [...B.all.values()].sort((x, y) => String(x.bossName).localeCompare(y.bossName) || x.cls.localeCompare(y.cls));
-    return `${list.length ? `<h2>Collected so far</h2><ul class="saved">${list.map(b => `<li><span><b>${esc(title(b))}</b> on ${esc(b.bossName)}, ${b.logs.length} of ${b.target} logs${b.at ? `, ${new Date(b.at).toLocaleDateString([], { month: 'short', day: 'numeric' })}` : ''}</span><button class="btn plain" data-open="${esc(b.key)}">Open</button>${b.sample ? '' : `<button class="btn plain" data-again="${esc(b.key)}">${b.done ? 'Refresh' : 'Carry on'}</button><button class="btn plain" data-del="${esc(b.key)}">Remove</button>`}</li>`).join('')}</ul>${Api.embedded || !list.some(b => !b.sample) ? '' : '<button class="btn plain" data-do="save">Save all to a file</button><p class="soft small">Use Open saved file on your other PC to load them there.</p>'}` : ''}
+    return `${list.length ? `<h2>Collected so far</h2><ul class="saved">${list.map(b => `<li><span><b>${esc(title(b))}</b>${b.like ? ` with your setup` : ''} on ${esc(b.bossName)}, ${b.logs.length} of ${b.target} logs${b.at ? `, ${new Date(b.at).toLocaleDateString([], { month: 'short', day: 'numeric' })}` : ''}</span><button class="btn plain" data-open="${esc(b.key)}">Open</button>${b.sample ? '' : `<button class="btn plain" data-again="${esc(b.key)}">${b.done ? 'Refresh' : 'Carry on'}</button><button class="btn plain" data-del="${esc(b.key)}">Remove</button>`}</li>`).join('')}</ul>${Api.embedded || !list.some(b => !b.sample) ? '' : '<button class="btn plain" data-do="save">Save all to a file</button><p class="soft small">Use Open saved file on your other PC to load them there.</p>'}` : ''}
     <h2>Collect a baseline</h2>${Api.embedded ? '<p>This preview can\'t reach Warcraft Logs, so it only has the sample. LogDuel on your PC can collect every class and spec.</p>' : `<div id="bb"><p>${Api.token() ? 'Loading bosses and classes…' : 'Sign in on the Change logs screen first.'}</p></div>`}`;
   }
 };
@@ -459,24 +462,33 @@ async function setupBuilder() {
   for (const x of ['nb', 'ns', 'nn']) $(x).onchange = tell; tell();
   $('nadd').onclick = () => { const l = pick().map(([b, s]) => mk(b.id, b.name, s[0], s[1], +$('nn').value)); if (l.length === 1) { B.key = l[0].key; B.tab = 'goals'; } enqueue(l); drawBase(); };
 }
-async function versusTop() {
-  $('b-top').disabled = true; say('Reading your fight…');
+async function versusTop(like) {
+  $('b-top').disabled = $('b-topme').disabled = true; say('Reading your fight…');
   try {
     const who = S.roster[0].find(p => p.id == $('p-0').value), f = fightOf(0), code = links[0].code, raw = await Api.player(code, S.reps[0], f, who);
-    if (!/^SAMPLE/.test(code)) Api.store.set('me', who.name); say(''); versus(raw, /^SAMPLE/.test(code));
+    if (!/^SAMPLE/.test(code)) Api.store.set('me', who.name); say(''); versus(raw, /^SAMPLE/.test(code), like);
   } catch (e) { say(e.message); if (e.signIn) drawAuth(); }
-  $('b-top').disabled = false;
+  $('b-top').disabled = $('b-topme').disabled = false;
 }
-function versus(raw, isSample) {
-  const p = Core.normalize(raw); B.me = { p, sum: Base.summarize(p) };
+function versus(raw, isSample, like) {
+  const p = Core.normalize(raw); B.me = { p, sum: Base.summarize(p), spec: raw.spec || p.spec, sample: isSample };
+  if (like) return p.tree ? openLike() : say('This log doesn\'t list your talents, so LogDuel can\'t look for players with your setup. Compare with the overall top 100 instead.');
   const spec = raw.spec || p.spec, key = (isSample ? 'sample|' : '') + [p.encounterID, p.cls, spec].join('|'), had = B.all.get(key), b = had || mk(p.encounterID, p.boss, p.cls, spec, 100, isSample);
-  B.everyone = false; B.key = b.key; B.tab = 'goals'; screen('base'); drawBase(); scrollTo(0, 0); if (!b.done && !(B.paused || []).includes(b)) enqueue([b]);
+  B.key = b.key; B.tab = 'goals'; screen('base'); drawBase(); scrollTo(0, 0); if (!b.done && !(B.paused || []).includes(b)) enqueue([b]);
 }
-$('b-top').onclick = versusTop;
+function openLike() {
+  const { p, spec, sample } = B.me, b = mk(p.encounterID, p.boss, p.cls, spec, 100, sample, { tree: p.tree, hands: p.hands });
+  B.key = b.key; B.tab = 'goals'; screen('base'); drawBase(); scrollTo(0, 0); if (!b.done && !(B.paused || []).includes(b)) enqueue([b]);
+}
+function openWide() {
+  const { p, spec, sample } = B.me, b = mk(p.encounterID, p.boss, p.cls, spec, 100, sample);
+  B.key = b.key; screen('base'); drawBase(); if (!b.done && !(B.paused || []).includes(b)) enqueue([b]);
+}
+$('b-top').onclick = () => versusTop(false); $('b-topme').onclick = () => versusTop(true);
 $('b-base').onclick = async () => { if (S.raw && /^SAMPLE/.test(S.raw[0].report.code) && (Api.embedded || !B.key)) return versus(S.raw[0], true); B.tab = B.key ? B.tab : 'all'; screen('base'); drawBase(); };
 $('base').addEventListener('click', async e => {
   const c = e.target.closest('[data-pop]'); if (c) return pop(c.dataset.pop, e); hide(); const x = e.target.closest('button'), d = x?.dataset; if (!d) return;
-  if (d.bt) { B.tab = d.bt; drawBase(); if (x.closest('.todo')) $('bt').scrollIntoView(); } else if (d.every != null) { B.everyone = !!d.every; drawBase(); } else if (d.full != null) { B.full = !!d.full; drawBase(); }
+  if (d.bt) { B.tab = d.bt; drawBase(); if (x.closest('.todo')) $('bt').scrollIntoView(); } else if (d.who) { d.who === 'like' ? openLike() : openWide(); } else if (d.full != null) { B.full = !!d.full; drawBase(); }
   else if (d.open) { B.key = d.open; B.tab = 'goals'; drawBase(); scrollTo(0, 0); } else if (d.again) { const b = B.all.get(d.again); enqueue([b]); drawBase(); }
   else if (d.del) { if (d.sure || (x.textContent = 'Remove for good?', d.sure = 1, false)) { const b = B.all.get(d.del); if (B.job === b) return say('Pause collecting before you remove this one.'); B.all.delete(d.del); await DB.del(d.del); if (B.key === d.del) B.key = null; B.queue = B.queue.filter(q => q !== b); B.paused = (B.paused || []).filter(q => q.key !== d.del); saveQueue(); drawBase(); } }
   else if (d.do === 'stop') { B.stop = true; x.textContent = 'Pausing…'; x.disabled = true; } else if (d.do === 'resume') { const l = B.paused.map(b => B.all.get(b.key) || b); B.paused = null; enqueue(l); } else if (d.do === 'save') saveFile([...B.all.values()].filter(b => !b.sample));

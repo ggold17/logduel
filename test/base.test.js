@@ -32,3 +32,15 @@ test('collector waits when the allowance runs low or the server says so', async 
   await B.collect(b, io({ left: () => ({ frac, resetMs: 1000 }), wait: async ms => { waits.push(ms); frac = .9; }, log: async e => { if (++hit === 3) throw Object.assign(new Error('429'), { limited: true }); return { sum: L({ name: e.name }), icons: {} }; } }));
   assert.equal(b.logs.length, 5); assert.deepEqual(waits, [4000, 4000]);
 });
+
+test('a baseline of one setup: goes further down the rankings, reuses logs, never reads a misfit twice', async () => {
+  const mine = { tree: { 1: 5, 2: 5 }, hands: 'two' }, off = { tree: { 1: 5, 2: 5 }, hands: 'dual' }, far = { tree: { 1: 1, 3: 9 }, hands: 'two' };
+  const kind = i => i % 3 === 0 ? mine : i % 3 === 1 ? off : far, num = e => +e.name.slice(1), peeked = [], read = []; let stop = false;
+  const x = io({ ranks: async p => ({ more: p < 8, rankings: Array.from({ length: 10 }, (_, i) => ({ name: 'p' + ((p - 1) * 10 + i), code: 'c', fight: 1 })) }), stopped: () => stop,
+    peek: async e => { peeked.push(e.name); if (e.name === 'p6') throw new Error('private'); if (peeked.length === 20) stop = true; return kind(num(e)); }, log: async e => { read.push(e.name); return { sum: L({ name: e.name, ...kind(num(e)) }), icons: {} }; }, have: k => k === 'c#1#p0' ? L({ name: 'p0', ...mine }) : k === 'c#1#p1' ? L({ name: 'p1', ...off }) : null });
+  const b = { target: 20, logs: [], icons: {}, like: mine }; await B.collect(b, x); assert.ok(!b.done && b.logs.length > 3); const n = b.logs.length;
+  stop = false; await B.collect(b, x); assert.ok(b.done); assert.equal(b.logs.length, 20); assert.ok(b.logs.every(l => l.hands === 'two' && l.tree[1] === 5)); assert.ok(n < 20);
+  assert.ok(!peeked.includes('p0') && !read.includes('p0') && !peeked.includes('p1')); assert.equal(new Set(read).size, read.length);
+  const again = peeked.filter((v, i) => peeked.indexOf(v) !== i); assert.ok(again.every(n => +n.slice(1) % 3 === 0)); assert.equal(b.logs.at(-1).rank, 61);
+  const c = { target: 100, logs: [], icons: {}, like: mine }; await B.collect(c, x); assert.ok(c.done); assert.equal(c.logs.length, 26); assert.equal(c.looked, 80);
+});
