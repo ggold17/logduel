@@ -93,15 +93,17 @@ table{border-collapse:collapse;width:100%}th{font-weight:600;color:var(--soft);f
 </section>
 <section id="find" hidden>
 <style>
-.fl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) auto;gap:14px;align-items:end;margin:22px 0 6px}
-.hit{border-top:1px solid var(--line);padding:14px 0;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.8fr) minmax(0,1.3fr) minmax(0,1.3fr) auto;gap:6px 22px;align-items:start}.hit b{font-size:18px}.hit strong{display:block}.hit span{color:var(--soft);font-size:14px;display:block}.hit a{color:inherit;font-size:14px}
+.fl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:end;margin:22px 0 6px}
+.hit{border-top:1px solid var(--line);padding:14px 0;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1.2fr) minmax(0,.8fr) minmax(0,1.1fr) minmax(0,1.3fr) auto;gap:6px 20px;align-items:start}.hit b{font-size:18px}.hit strong{display:block}.hit span{color:var(--soft);font-size:14px;display:block}.hit a{color:inherit;font-size:14px}
 @media(max-width:800px){.fl{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.fl .btn{grid-column:1/-1}.hit{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.hit .btn{grid-column:1/-1}}
 @media(max-width:480px){.fl{grid-template-columns:minmax(0,1fr)}}
 </style>
 <div class="top"><div class="wrap"><h1>Find a player like you</h1><div class="who" id="fw"></div></div></div>
 <div class="wrap" style="padding-bottom:70px">
-  <div class="fl"><label>Kill time<select id="f-time"><option value="0.05">Within 5% of mine</option><option value="0.1" selected>Within 10% of mine</option><option value="0.2">Within 20% of mine</option><option value="0">Any</option></select></label>
-  <label>Team comp<select id="f-comp"><option value="close">Very similar</option><option value="similar" selected>Similar</option><option value="">Any</option></select></label>
+  <div class="fl"><label>Talents<select id="f-tal"><option value="0">Exactly mine</option><option value="2">Within 2 points of mine</option><option value="3" selected>Within 3 points of mine</option><option value="6">Within 6 points of mine</option><option value="">Any</option></select></label>
+  <label>Weapon style<select id="f-hands"><option value="same" selected>Same as mine</option><option value="">Any</option></select></label>
+  <label>Kill time<select id="f-time"><option value="0.05">Within 5% of mine</option><option value="0.1" selected>Within 10% of mine</option><option value="0.2">Within 20% of mine</option><option value="0">Any</option></select></label>
+  <label>Team comp<select id="f-comp"><option value="close">Very similar</option><option value="similar">Similar</option><option value="" selected>Any</option></select></label>
   <label>Gear<select id="f-gear"><option value="close">Very similar</option><option value="similar">Similar</option><option value="" selected>Any</option></select></label>
   <button class="btn" id="f-go">Find players</button></div>
   <p class="soft small" id="f-help"></p><div id="fr" aria-live="polite"></div>

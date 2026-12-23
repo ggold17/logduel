@@ -29,3 +29,13 @@ test('search: near misses, and an allowance stop keeps its place', async () => {
   const st = M.fresh(); await assert.rejects(M.search(st, me, { comp: 'close' }, io)); assert.equal(st.queue[0].name, 'R2');
   await M.search(st, me, { comp: 'close' }, io); assert.equal(st.hits.length, 0); assert.equal(st.near.length, 5); assert.equal(st.opened, 20);
 });
+
+test('setup: talents within a few points, and the same weapon style', () => {
+  const T = (o) => Object.entries(o).map(([id, rank]) => ({ id: +id, rank, nodeID: 1 })), C = require('../src/core.js');
+  const mk = (tree, off) => { const d = pd([H], { gear: [...G([15, 8, 60]), { slot: 16, id: off || 0, icon: 'inv_sword_1.jpg' }] }); d.data.playerDetails.dps[0].combatantInfo.talentTree = T(tree); return M.read(d, { id: 1 }); };
+  const a = mk({ 1: 5, 2: 3, 3: 1 }), b = mk({ 1: 5, 2: 4 }), c = mk({ 1: 1, 4: 5, 2: 3 }), d = mk({ 1: 5, 2: 3, 3: 1 }, 77);
+  assert.equal(C.talentGap(a.tree, b.tree), 1); assert.equal(C.talentGap(a.tree, c.tree), 5); assert.equal(a.hands, 'two'); assert.equal(d.hands, 'dual');
+  const o = { talents: 3, hands: 'same' }; assert.ok(M.judge(a, b, o).ok); assert.ok(!M.judge(a, c, o).ok); assert.ok(!M.judge(a, d, o).ok); assert.ok(M.judge(a, d, { talents: 3, hands: '' }).ok); assert.ok(M.judge(a, c, { talents: '', hands: 'same' }).ok);
+  assert.ok(!M.judge(a, info, o).ok); assert.ok(M.judge(info, c, o).ok);
+  assert.equal(C.handsOf([{ slot: 15, id: 1 }, { slot: 16, id: 2, icon: 'inv_shield_03.jpg' }]), 'shield'); assert.equal(C.handsOf([{ slot: 17, id: 1 }]), null);
+});

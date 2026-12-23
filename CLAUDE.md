@@ -15,3 +15,6 @@ The rotation: which spells are cast, in what order, how often, when, and how man
 
 ## Context for every gap
 The user asked for movement, enemy casts and damage taken to be checked by default. api.js loads enemy casts and the raid's damage taken (kept only for the player), core.js turns them into pos, foes and taken, and Rotation.scene and Rotation.conditions explain gaps with them. Positions are in hundredths of a yard, one per cast, so distances are straight-line minimums. Enemy casts and damage taken haven't been seen from the real site yet.
+
+## Same setup
+The user wants comparisons only with players on almost the same talents (within 2 to 3 points) and the same weapon style, because a two-hander changes how Survival plays. Core.sameSetup decides; the finder, the top 100 and the comparison header all use it. Real logs list talents as talentTree [{id, rank, nodeID}] with no names. An empty off hand counts as a two-hander.

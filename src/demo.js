@@ -102,8 +102,11 @@ const Demo = (() => {
   const GEAR = new Proxy(GEAR0, { get(g, code) {
     if (g[code]) return g[code]; const r = rng(+String(code).slice(-3) + 77), top = GEAR0.SAMPLETHEIRS001;
     const alt = { 1: [18205, 'Eskhandar\'s Collar', 71], 10: [18500, 'Tarnished Elven Ring', 61], 13: [18473, 'Royal Seal of Eldre\'Thalas', 62], 15: [12784, 'Arcanite Reaper', 63] };
-    return g[code] = top.map(x => { let y = { ...x }; if (alt[x.slot] && r() < .35) y = { ...y, id: alt[x.slot][0], name: alt[x.slot][1], itemLevel: alt[x.slot][2] }; if (r() < .08) { delete y.permanentEnchant; delete y.permanentEnchantName; } if (r() < .1) { delete y.temporaryEnchant; delete y.temporaryEnchantName; } return y; });
+    const l = top.map(x => { let y = { ...x }; if (alt[x.slot] && r() < .35) y = { ...y, id: alt[x.slot][0], name: alt[x.slot][1], itemLevel: alt[x.slot][2] }; if (r() < .08) { delete y.permanentEnchant; delete y.permanentEnchantName; } if (r() < .1) { delete y.temporaryEnchant; delete y.temporaryEnchantName; } return y; }); if (r() < .2) l.push(G(16, 12940, 'Dal\'Rend\'s Sacred Charge', 63, 'Agility')); return g[code] = l;
   } });
+  // Invented talents: most sample players are a point or two apart, some play another build or use two weapons.
+  const TREE = code => { const r = rng(+String(code).slice(-3) + 401), top = /TOPLOG/.test(code), other = top && r() < .3, n = other ? 6 : code === 'SAMPLETHEIRS001' ? 1 : top ? Math.floor(r() * 4) : 0;
+    return Array.from({ length: 17 }, (_, i) => ({ id: 9000 + i, rank: 3 })).map(t => t.id === 9000 ? { ...t, rank: 7 - n } : t.id === 9001 ? { ...t, rank: 3 + n } : t); };
   function answer(op, v) {
     if (op === 'Ranks') {
       const all = Array.from({ length: 108 }, (_, i) => 'SAMPLETOPLOG' + String(i).padStart(3, '0')).map(code => { const s = side(code), f = FIGHTS(s)[1]; return { name: s.name, class: 'Hunter', spec: 'Survival', amount: total(code, f) / (f.endTime - f.startTime) * 1000, duration: f.endTime - f.startTime, report: { code, fightID: 3 } }; }).sort((a, b) => b.amount - a.amount);
@@ -112,7 +115,7 @@ const Demo = (() => {
     if (op === 'Peek') {                                    // a 40-player raid whose make-up shifts a little from guild to guild
       const s = side(v.code), r = rng(s.seed + 9), P = [['Warrior', 'Fury', 9], ['Warrior', 'Protection', 3], ['Rogue', 'Combat', 5], ['Mage', 'Fire', 5], ['Warlock', 'Destruction', 3], ['Hunter', 'Marksmanship', 2], ['Shaman', 'Restoration', 4], ['Shaman', 'Enhancement', 1], ['Priest', 'Holy', 4], ['Druid', 'Restoration', 2], ['Druid', 'Feral', 1]];
       const mine = v.code === 'SAMPLEYOURS0001', l = P.flatMap(([type, spec, n]) => Array.from({ length: n }, () => [type, spec])).map(x => !mine && r() < .1 + r() * .35 ? P[Math.floor(r() * P.length)].slice(0, 2) : x);
-      return { details: { data: { playerDetails: { dps: [{ id: s.id, name: s.name, type: 'Hunter', specs: [{ spec: 'Survival', count: 1 }], combatantInfo: { gear: GEAR[v.code] } }, ...l.map(([type, spec], i) => ({ id: 100 + i, name: 'Raider ' + i, type, specs: [{ spec, count: 1 }], combatantInfo: [] }))] } } } };
+      return { details: { data: { playerDetails: { dps: [{ id: s.id, name: s.name, type: 'Hunter', specs: [{ spec: 'Survival', count: 1 }], combatantInfo: { gear: GEAR[v.code], talentTree: TREE(v.code) } }, ...l.map(([type, spec], i) => ({ id: 100 + i, name: 'Raider ' + i, type, specs: [{ spec, count: 1 }], combatantInfo: [] }))] } } } };
     }
     const s = side(v.code), fights = FIGHTS(s), f = fights.find(x => x.id === v.fight);
     const others = ROSTER.map(([type, spec, name], i) => ({ id: 30 + i, name, type, spec, k: 1.32 - i * .13 - s.seed / 400 }));
@@ -127,10 +130,10 @@ const Demo = (() => {
     if (op === 'Player') {
       const end = f.endTime, S = x => f.startTime + x, aura = (id, bands) => ({ name: A[id][0], guid: id, type: 1, abilityIcon: A[id][1] + '.jpg', bands: bands.filter(b => b[0] < end).map(([a, b]) => ({ startTime: a, endTime: Math.min(b, end) })) });
       if (!mine) return { details: null, buffs: { data: { auras: [] } }, info: { data: [] }, deaths: { data: [] } };
-      return { details: { data: { playerDetails: { dps: [{ id: s.id, name: s.name, type: 'Hunter', specs: [{ spec: 'Survival', count: 1 }], combatantInfo: { gear: GEAR[v.code] } }] } } },
+      return { details: { data: { playerDetails: { dps: [{ id: s.id, name: s.name, type: 'Hunter', specs: [{ spec: 'Survival', count: 1 }], combatantInfo: { gear: GEAR[v.code], talentTree: TREE(v.code) } }] } } },
         buffs: { data: { auras: [...s.buffs.map(id => aura(id, [[f.startTime, end]])), aura(3045, s.rf.map(x => [S(x), S(x + 15000)])), aura(20572, s.bf.map(x => [S(x), S(x + 15000)])), aura(902, r.exp.map(([a, b]) => [S(a), S(b)]))].filter(a => a.bands.length) } },
         info: { data: [{ timestamp: f.startTime, type: 'combatantinfo', sourceID: s.id, gear: Array.from({ length: 19 }, (_, i) => GEAR[v.code].find(g => g.slot === i) || { id: 0 }).map(({ name, permanentEnchantName, temporaryEnchantName, slot, ...g }) => g),
-          auras: s.buffs.map(id => ({ source: s.id, ability: id, stacks: 1, icon: A[id][1] + '.jpg', name: A[id][0] })), agility: Math.round(388 * s.power), strength: Math.round(142 * s.power), stamina: 241, intellect: 118, critMelee: Math.round(s.crit * 1000) / 10, critRanged: Math.round(s.crit * 1000) / 10 + 1, talents: [{ id: 0, name: 'Beast Mastery' }, { id: 20, name: 'Marksmanship' }, { id: 31, name: 'Survival' }] }] },
+          talentTree: TREE(v.code), auras: s.buffs.map(id => ({ source: s.id, ability: id, stacks: 1, icon: A[id][1] + '.jpg', name: A[id][0] })), agility: Math.round(388 * s.power), strength: Math.round(142 * s.power), stamina: 241, intellect: 118, critMelee: Math.round(s.crit * 1000) / 10, critRanged: Math.round(s.crit * 1000) / 10 + 1, talents: [{ id: 0, name: 'Beast Mastery' }, { id: 20, name: 'Marksmanship' }, { id: 31, name: 'Survival' }] }] },
         deaths: { data: [] } };
     }
     const list = v.type === 'Debuffs' ? r.debuffs : v.type === 'DamageTaken' || v.type === 'Casts' && v.side === 'Enemies' ? [] : !mine ? [] : v.type === 'Casts' ? r.casts : r.damage;

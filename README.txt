@@ -30,7 +30,7 @@ The first tab after comparing. It lists missed casts, weaker spells cast while a
 
 FIND A PLAYER LIKE YOU
 Load your own log and choose Find one like me, or choose Find a similar player from any comparison.
-It searches the rankings for your class and spec on that boss, highest DPS first. Kill time, team comp and gear are each optional.
+It searches the rankings for your class and spec on that boss, highest DPS first. It keeps to players within 3 talent points of you who use the same weapon style, such as a two-hander. You can loosen either one. Kill time, team comp and gear are each optional.
 - Team comp is the share of the raid with matching classes and specs. Logs don't reliably show who was in your 5-player group, so check the Buffs tab after comparing.
 - It stops after 8 matches or 40 opened logs. Keep looking carries on from there.
 

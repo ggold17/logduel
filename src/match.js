@@ -1,5 +1,6 @@
 /* match.js: finds high-ranked players whose fight, team and gear look like yours. No page code. */
 const Match = (() => {
+  const C = typeof Core !== 'undefined' ? Core : require('./core.js');
   const LIMITS = { comp: { similar: .7, close: .85 }, gear: { similar: 3, close: 1.5 } };
   const players = d => { const r = d?.data?.playerDetails || d?.playerDetails || {}, m = new Map(); for (const l of Object.values(r)) if (Array.isArray(l)) for (const p of l) m.set(p.id, p); return [...m.values()]; };
   const specOf = p => p.specs?.[0]?.spec || (typeof p.specs?.[0] === 'string' ? p.specs[0] : '');
@@ -13,7 +14,7 @@ const Match = (() => {
     if (!me) return null;
     const ci = Array.isArray(me.combatantInfo) ? {} : me.combatantInfo || {}, gear = (ci.gear || []).map((g, i) => ({ ...g, slot: g.slot ?? i })).filter(g => g.id > 0 && g.slot !== 3 && g.slot !== 18);
     const lv = gear.filter(g => g.itemLevel > 1);
-    return { id: me.id, name: me.name, classes: all.map(p => p.type), specs: all.map(p => p.type + '|' + specOf(p)), gear, ilvl: lv.length ? lv.reduce((s, g) => s + g.itemLevel, 0) / lv.length : null };
+    return { id: me.id, name: me.name, classes: all.map(p => p.type), specs: all.map(p => p.type + '|' + specOf(p)), tree: C.treeOf(ci.talentTree), hands: C.handsOf(ci.gear), gear, ilvl: lv.length ? lv.reduce((s, g) => s + g.itemLevel, 0) / lv.length : null };
   }
 
   // Half from classes, half from exact specs, so a Fury and an Arms warrior count as partly alike.
@@ -37,7 +38,11 @@ const Match = (() => {
       if (!g || g.ilvl == null) miss += 5;
       else { miss += Math.max(0, Math.abs(g.ilvl) - LIMITS.gear[opt.gear]) / 3; if (opt.gear === 'close') miss += Math.max(0, 1 / 3 - g.same / g.of) * 3; }
     }
-    return { comp: c, diff: compDiff(me, them), gear: g, miss, ok: miss < 1e-9 };
+    // Setup counts most: a different weapon style or talents mean a different rotation. Skipped only when your own log doesn't have it.
+    const s = C.sameSetup(me, them);
+    if (opt.talents != null && opt.talents !== '' && me.tree) miss += s.gap == null ? 5 : Math.max(0, s.gap - opt.talents);
+    if (opt.hands && me.hands && s.hands !== true) miss += 6;
+    return { setup: { ...s, theirs: them.hands }, comp: c, diff: compDiff(me, them), gear: g, miss, ok: miss < 1e-9 };
   }
 
   const fresh = () => ({ page: 0, more: true, queue: [], ranked: 0, inTime: 0, opened: 0, skipped: 0, hits: [], near: [], done: false });

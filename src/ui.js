@@ -135,13 +135,18 @@ function windows() {
   const e = win === 'same' ? Math.min(P.dur, Q.dur) : win === 'full' ? 1e12 : +win * 1000;
   return [[0, Math.min(e, P.dur)], [0, Math.min(e, Q.dur)]];
 }
+// Whether the two of you play the same way, because a different build makes the comparison misleading.
+function setupLine(P, Q) {
+  if (P.cls !== Q.cls || !P.tree && !P.hands) return ''; const s = Core.sameSetup(P, Q), l = [s.gap == null ? '' : s.gap ? `${s.gap} talent point${s.gap > 1 ? 's' : ''} apart` : 'same talents', s.hands == null ? '' : s.hands ? `both use ${Core.HANDS[P.hands]}` : `you use ${Core.HANDS[P.hands]} and ${Q.name} uses ${Core.HANDS[Q.hands]}`].filter(Boolean).join(', '); if (!l) return '';
+  return `<span class="${s.gap > Core.SETUP || s.hands === false ? 'neg' : 'soft'}">${s.gap > Core.SETUP || s.hands === false ? 'Different setup' : s.gap == null || s.hands == null ? 'Setup' : 'Same setup'}: ${esc(l)}.${s.gap > Core.SETUP || s.hands === false ? ' Their rotation may not suit yours.' : ''}</span>`;
+}
 function draw() {
   const { P, Q } = S, [w, v] = windows();
   S.a = Core.measure(P, ...w); S.b = Core.measure(Q, ...v); S.ex = Core.explain(S.a, S.b); S.ad = Core.advise(P, Q, S.a, S.b, S.ex);
   const g = S.a.dps - S.b.dps;
   $('head').textContent = Math.abs(g) < 1 ? `You and ${Q.name} did the same damage` : g < 0 ? `${Q.name} did ${f0(-g)} more DPS than you` : `You did ${f0(g)} more DPS than ${Q.name}`;
   const line = p => `${esc(p.name)}, ${esc(p.spec)} ${esc(p.cls)}, ${p.kill ? 'kill' : 'wipe'} in ${clock(p.dur)}`;
-  $('who').innerHTML = `<strong>${esc(P.boss)}</strong><span class="y">${line(P)}</span><span class="t">${line(Q)}</span>${/^SAMPLE/.test(P.code) ? '<span class="soft">Sample data with invented players</span>' : ''}`;
+  $('who').innerHTML = `<strong>${esc(P.boss)}</strong><span class="y">${line(P)}</span><span class="t">${line(Q)}</span>${setupLine(P, Q)}${/^SAMPLE/.test(P.code) ? '<span class="soft">Sample data with invented players</span>' : ''}`;
   $('tabs').innerHTML = TABS.map(([k, n]) => `<button role="tab" aria-selected="${k === S.tab}" data-tab="${k}">${n}</button>`).join('');
   hide(); try { $('view').innerHTML = VIEWS[S.tab](); } catch (e) { console.error(e); $('view').innerHTML = `<p>${esc(odd(e))} The other tabs may still work.</p>`; return; } if (S.tab === 'summary') chart(); if (S.tab === 'casts' && S.view === 'time') linkScroll();
 }
@@ -379,14 +384,19 @@ function drawJob() {
 const BT = [['goals', 'Your goals'], ['when', 'What and when they cast'], ['buffs', 'Buffs and consumables'], ['gear', 'Gear'], ['all', 'All baselines']];
 function drawBase() {
   if ($('base').hidden) return;
-  const b = B.all.get(B.key), ready = b?.logs.length >= Math.min(5, b?.target || 5); if (!b) B.tab = 'all';
+  let b = B.all.get(B.key); const ready = b?.logs.length >= Math.min(5, b?.target || 5); if (!b) B.tab = 'all';
   S.icons = { ...b?.icons, ...B.me?.p.icons };
-  const me = B.me && b && B.me.p.cls === b.cls && B.me.p.encounterID === b.boss ? B.me.sum : null, a = ready ? Base.aggregate(b.logs) : null;
-  $('bh').textContent = b && B.tab !== 'all' ? `Top ${b.logs.length || b.target} ${title(b)}s on ${b.bossName}` : 'Top 100 baselines';
+  const me = B.me && b && B.me.p.cls === b.cls && B.me.p.encounterID === b.boss ? B.me.sum : null;
+  // Judge you only against top players who play the way you do, as long as there are enough of them.
+  const like = me?.tree && ready ? Base.alike(b.logs, me) : null, enough = like?.logs.length >= 5, all = b?.logs.length; if (enough && !B.everyone) b = { ...b, logs: like.logs };
+  const mine = enough && !B.everyone, a = ready ? Base.aggregate(b.logs) : null;
+  $('bh').textContent = b && B.tab !== 'all' ? mine ? `${b.logs.length} of the top ${all} ${title(b)}s on ${b.bossName}` : `Top ${b.logs.length || b.target} ${title(b)}s on ${b.bossName}` : 'Top 100 baselines';
   $('bw').innerHTML = b && B.tab !== 'all' ? `<span class="t">${a ? `${f0(a.amt.med)} ${b.metric.toUpperCase()} is typical, ${clock(a.dur.med)} fights` : 'No logs yet'}</span>${me ? `<span class="y">${esc(me.name)}, ${f0(me.amt)} DPS in ${clock(me.dur)}</span>` : ''}${b.at ? `<span class="soft">Collected ${new Date(b.at).toLocaleDateString([], { month: 'short', day: 'numeric' })}</span>` : ''}${b.sample ? '<span class="soft">Sample data with invented players</span>' : ''}` : '<span>What the best players of each spec cast, use and wear on each boss.</span>';
   $('bt').innerHTML = BT.map(([k, n]) => `<button role="tab" aria-selected="${k === B.tab}" data-bt="${k}">${n}</button>`).join('');
   hide(); drawJob();
-  $('bv').innerHTML = B.tab === 'all' ? BV.all() : a ? BV[B.tab](b, a, me) : '<h2>Nothing to show yet</h2><p>The baseline appears here once the first 5 logs are in.</p>';
+  const pick = !like || B.tab === 'all' ? '' : enough ? `<div class="seg"><button data-every="" aria-pressed="${mine}">Same setup as me (${like.logs.length})</button><button data-every="1" aria-pressed="${!mine}">Everyone (${all})</button></div><p class="soft small">Same setup means within ${Core.SETUP} talent points of yours${me.hands ? ` and using ${Core.HANDS[me.hands]}` : ''}.</p>`
+    : `<p class="soft">${like.known < all / 2 ? 'These logs were collected before LogDuel read talents. Choose Refresh under All baselines to compare with your setup only.' : `Only ${like.logs.length} of these ${all} players share your talents and weapon style, so this shows everyone. Their rotation may differ from yours.`}</p>`;
+  $('bv').innerHTML = pick + (B.tab === 'all' ? BV.all() : a ? BV[B.tab](b, a, me) : '<h2>Nothing to show yet</h2><p>The baseline appears here once the first 5 logs are in.</p>');
   if (B.tab === 'all') setupBuilder();
 }
 const span = (r, f = f1) => f(r.lo) === f(r.hi) ? f(r.med) : `${f(r.lo)} to ${f(r.hi)}`;
@@ -397,7 +407,7 @@ const BV = {
   goals(b, a, me) {
     const st = (n, g, y) => `<div><span class="soft">${n}</span><strong>${g}</strong>${y != null ? `<span class="y">${y}</span>` : ''}</div>`, g = me && Base.goals(me, a);
     return `<div class="big">${st('Goal DPS'.replace('DPS', b.metric.toUpperCase()), f0(a.amt.med), me && b.metric === 'dps' ? f0(me.amt) : null)}${st('Casts a minute', f1(a.cpm.med), me && f1(me.cpm))}${st('Crit rate, direct hits', pct(a.crit.med), me && pct(me.crit))}${st('Time not casting', '~' + pct(a.idle.med), me && '~' + pct(me.idle))}</div>
-    ${me ? `<div class="cols"><div><h2>What to work on</h2><p class="soft">Judged against the middle half of the top ${a.n}. DPS figures show how much more they get from that ability, not a promise: casting one thing more means casting another less.</p>${g.todo.length ? `<ul class="todo">${g.todo.map(t => `<li><b>${esc(t.title)}</b>${t.impact >= 1 ? `<em>${f0(t.impact)} DPS</em>` : ''}<span>${esc(t.text)}</span><button data-bt="${t.tab}">Show me</button></li>`).join('')}</ul>` : '<p>You\'re inside the usual range on everything measured here.</p>'}</div>
+    ${me ? `<div class="cols"><div><h2>What to work on</h2><p class="soft">Judged against the middle half of these ${a.n} players. DPS figures show how much more they get from that ability, not a promise: casting one thing more means casting another less.</p>${g.todo.length ? `<ul class="todo">${g.todo.map(t => `<li><b>${esc(t.title)}</b>${t.impact >= 1 ? `<em>${f0(t.impact)} DPS</em>` : ''}<span>${esc(t.text)}</span><button data-bt="${t.tab}">Show me</button></li>`).join('')}</ul>` : '<p>You\'re inside the usual range on everything measured here.</p>'}</div>
     <div>${opening(b, me)}${g.ok.length ? `<h2>Already on target</h2><ul class="todo">${g.ok.map(t => `<li><b>${esc(t)}</b></li>`).join('')}</ul>` : ''}</div></div>` : noLog + opening(b, null) + abTable(a, null)}`;
   },
   when(b, a, me) {
@@ -409,7 +419,7 @@ const BV = {
   },
   buffs(b, a, me) {
     const row = (n, share, note, you) => `<div class="has"><span class="ab" style="text-align:left">${icon(n)}${esc(n)}</span><i><u style="width:${share * 100}%"></u></i><span>${pct(share)}</span><span class="${you === 'No' && share >= .5 ? 'neg' : ''}">${you ?? note}</span></div>`;
-    const hd = l => `<div class="has hd"><b>${l}</b><i>Share of the top ${a.n}</i><span class="t" style="justify-self:end">Them</span><span>${me ? '<span class="y">You</span>' : ''}</span></div>`;
+    const hd = l => `<div class="has hd"><b>${l}</b><i>Share of these ${a.n} players</i><span class="t" style="justify-self:end">Them</span><span>${me ? '<span class="y">You</span>' : ''}</span></div>`;
     const E = Object.entries(a.buffs), at = E.filter(([, v]) => v.pull >= .05).sort((x, y) => y[1].pull - x[1].pull), up = E.filter(([, v]) => v.pull < .5 && v.share >= .2).sort((x, y) => y[1].share - x[1].share), y = n => me ? (me.buffs[n]?.pull ? 'Yes' : 'No') : null;
     const temps = a.slots.flatMap(s => s?.temps || []).filter(t => t.share >= .05), mt = new Set(me?.gear.map(g => g.temp));
     return `<h2>Consumables at the pull</h2>${hd('Consumable')}${at.filter(x => x[1].consume).map(([n, v]) => row(n, v.pull, '', y(n))).join('') || '<p>None recorded.</p>'}${temps.length ? `<h3>On the weapon</h3>${temps.map(t => row(t.name, t.share, '', me ? (mt.has(t.name) ? 'Yes' : 'No') : null)).join('')}` : ''}
@@ -419,7 +429,7 @@ const BV = {
   },
   gear(b, a, me) {
     const pc = x => ` <span class="soft">${pct(x.share)}</span>`, any = a.slots.some(Boolean);
-    return `<h2>What they wear</h2><p class="soft">${a.ilvl.med ? `Typical item level ${f1(a.ilvl.med)}${me && Base.ilvl(me) ? `, yours ${f1(Base.ilvl(me))}` : ''}. ` : ''}The percentage is how many of the top ${a.n} use it. Popular isn't always best in slot: it also reflects what has dropped.</p>
+    return `<h2>What they wear</h2><p class="soft">${a.ilvl.med ? `Typical item level ${f1(a.ilvl.med)}${me && Base.ilvl(me) ? `, yours ${f1(Base.ilvl(me))}` : ''}. ` : ''}The percentage is how many of these ${a.n} players use it. Popular isn't always best in slot: it also reflects what has dropped.</p>
     ${any ? `<div class="gp hd"><span></span><span class="t">Most worn</span><span class="t">Enchants</span><span>${me ? '<span class="y">You</span>' : ''}</span></div>` + a.slots.map((s, i) => { if (!s) return ''; const mine = me ? me.gear.filter(g => g.slot === i || (s.pair && g.slot === i + 1)) : [];
       return `<div class="gp"><span>${Core.SLOTS[i].replace(/ 1$/, s.pair ? 's' : '')}</span><div>${s.items.slice(0, s.pair ? 4 : 3).map(x => `<p>${wh(x)}${pc(x)}</p>`).join('')}</div><div data-l="Enchants">${[...s.enchants.slice(0, 2), ...s.temps.slice(0, 1)].map(x => `<p>${esc(x.name)}${pc(x)}</p>`).join('')}</div><div ${me ? 'data-l="You"' : ''}>${mine.map(g => `<p>${wh(g)} <span class="soft">${pct(s.items.find(x => x.id === g.id)?.share || 0)}</span></p>${g.enchant || g.temp ? `<p class="small">${esc([g.enchant, g.temp].filter(Boolean).join(', '))}</p>` : s.enchants[0]?.share >= .5 ? '<p class="small neg">Not enchanted</p>' : ''}`).join('')}</div></div>`; }).join('') : '<p>These logs don\'t include gear.</p>'}
     ${a.talents.length ? `<h2>Talent splits</h2>${a.talents.slice(0, 5).map(t => `<div class="has"><span class="${me?.talents === t.k ? 'y' : ''}">${esc(t.k)}</span><i><u style="width:${t.n / a.n * 100}%"></u></i><span>${pct(t.n / a.n)}</span><span>${me?.talents === t.k ? 'You' : ''}</span></div>`).join('')}` : ''}`;
@@ -436,7 +446,7 @@ function opening(b, me) {
 }
 function abTable(a, me) {
   const E = [...mainAb(a), ...Object.entries(a.ab).filter(([, v]) => v.auto && v.share >= .1)];
-  return `<h2>How often they cast</h2><p class="soft">The ranges cover the middle half of the top ${a.n}, among those who use the ability.</p><div class="scroll"><table><thead><tr><th>Ability</th><th>Who uses it</th><th>A minute</th>${me ? '<th><span class="y">You</span></th>' : ''}<th>First use</th><th>Usual gap</th><th>DPS</th></tr></thead><tbody>${E.map(([k, v]) => { const m = me?.ab[k], r = m ? (m.n ? m.cpm : m.hpm) : 0; return `<tr><td><span class="ab">${icon(k)}${esc(k)}</span></td><td>${pct(v.share)}</td><td>${span(v.cpm)}</td>${me ? `<td class="${Base.behind(m, v) ? 'neg' : ''}">${f1(r)}</td>` : ''}<td>${v.uses[0] ? clock(v.uses[0].med) : '–'}</td><td>${v.gap.med ? f1(v.gap.med / 1000) + ' s' : '–'}</td><td>${v.dps.med ? f0(v.dps.med) : '–'}</td></tr>`; }).join('')}</tbody></table></div>`;
+  return `<h2>How often they cast</h2><p class="soft">The ranges cover the middle half of these ${a.n} players, among those who use the ability.</p><div class="scroll"><table><thead><tr><th>Ability</th><th>Who uses it</th><th>A minute</th>${me ? '<th><span class="y">You</span></th>' : ''}<th>First use</th><th>Usual gap</th><th>DPS</th></tr></thead><tbody>${E.map(([k, v]) => { const m = me?.ab[k], r = m ? (m.n ? m.cpm : m.hpm) : 0; return `<tr><td><span class="ab">${icon(k)}${esc(k)}</span></td><td>${pct(v.share)}</td><td>${span(v.cpm)}</td>${me ? `<td class="${Base.behind(m, v) ? 'neg' : ''}">${f1(r)}</td>` : ''}<td>${v.uses[0] ? clock(v.uses[0].med) : '–'}</td><td>${v.gap.med ? f1(v.gap.med / 1000) + ' s' : '–'}</td><td>${v.dps.med ? f0(v.dps.med) : '–'}</td></tr>`; }).join('')}</tbody></table></div>`;
 }
 async function setupBuilder() {
   if (Api.embedded || !Api.token()) return;
@@ -460,13 +470,13 @@ async function versusTop() {
 function versus(raw, isSample) {
   const p = Core.normalize(raw); B.me = { p, sum: Base.summarize(p) };
   const spec = raw.spec || p.spec, key = (isSample ? 'sample|' : '') + [p.encounterID, p.cls, spec].join('|'), had = B.all.get(key), b = had || mk(p.encounterID, p.boss, p.cls, spec, 100, isSample);
-  B.key = b.key; B.tab = 'goals'; screen('base'); drawBase(); scrollTo(0, 0); if (!b.done && !(B.paused || []).includes(b)) enqueue([b]);
+  B.everyone = false; B.key = b.key; B.tab = 'goals'; screen('base'); drawBase(); scrollTo(0, 0); if (!b.done && !(B.paused || []).includes(b)) enqueue([b]);
 }
 $('b-top').onclick = versusTop;
 $('b-base').onclick = async () => { if (S.raw && /^SAMPLE/.test(S.raw[0].report.code) && (Api.embedded || !B.key)) return versus(S.raw[0], true); B.tab = B.key ? B.tab : 'all'; screen('base'); drawBase(); };
 $('base').addEventListener('click', async e => {
   const c = e.target.closest('[data-pop]'); if (c) return pop(c.dataset.pop, e); hide(); const x = e.target.closest('button'), d = x?.dataset; if (!d) return;
-  if (d.bt) { B.tab = d.bt; drawBase(); if (x.closest('.todo')) $('bt').scrollIntoView(); } else if (d.full != null) { B.full = !!d.full; drawBase(); }
+  if (d.bt) { B.tab = d.bt; drawBase(); if (x.closest('.todo')) $('bt').scrollIntoView(); } else if (d.every != null) { B.everyone = !!d.every; drawBase(); } else if (d.full != null) { B.full = !!d.full; drawBase(); }
   else if (d.open) { B.key = d.open; B.tab = 'goals'; drawBase(); scrollTo(0, 0); } else if (d.again) { const b = B.all.get(d.again); enqueue([b]); drawBase(); }
   else if (d.del) { if (d.sure || (x.textContent = 'Remove for good?', d.sure = 1, false)) { const b = B.all.get(d.del); if (B.job === b) return say('Pause collecting before you remove this one.'); B.all.delete(d.del); await DB.del(d.del); if (B.key === d.del) B.key = null; B.queue = B.queue.filter(q => q !== b); B.paused = (B.paused || []).filter(q => q.key !== d.del); saveQueue(); drawBase(); } }
   else if (d.do === 'stop') { B.stop = true; x.textContent = 'Pausing…'; x.disabled = true; } else if (d.do === 'resume') { const l = B.paused.map(b => B.all.get(b.key) || b); B.paused = null; enqueue(l); } else if (d.do === 'save') saveFile([...B.all.values()].filter(b => !b.sample));
@@ -476,7 +486,8 @@ $('base').addEventListener('pointerover', e => { if (e.pointerType === 'mouse') 
 
 /* ---------- finding a similar player ---------- */
 const F = { me: null, st: null, on: false, stop: false, opt: {}, note: '' };
-const optNow = () => ({ time: +$('f-time').value, comp: $('f-comp').value, gear: $('f-gear').value });
+const optNow = () => ({ time: +$('f-time').value, comp: $('f-comp').value, gear: $('f-gear').value, talents: $('f-tal').value === '' ? '' : +$('f-tal').value, hands: $('f-hands').value });
+const points = n => n == null ? 'Talents not in this log' : n ? `${n} talent point${n > 1 ? 's' : ''} different` : 'Same talents';
 // from: { code, fight, id, name, cls, spec, dps, raw }
 function openFinder(from) {
   if (F.on) F.stop = true;
@@ -485,14 +496,14 @@ function openFinder(from) {
 function drawFinder() {
   const m = F.me, st = F.st, o = optNow(), i = m.info;
   $('fw').innerHTML = `<strong>${esc(m.fight.name)}</strong><span class="y">${esc(m.name)}, ${esc(nice(m.spec))} ${esc(nice(m.cls))}, ${f0(m.dps)} DPS, ${m.fight.kill ? 'kill' : 'wipe'} in ${clock(m.dur)}</span>${/^SAMPLE/.test(m.code) ? '<span class="soft">Sample data with invented players</span>' : ''}`;
-  $('f-help').textContent = [o.time ? `Kills between ${clock(m.dur * (1 - o.time))} and ${clock(m.dur * (1 + o.time))}.` : '', o.comp ? `At least ${pct(Match.LIMITS.comp[o.comp])} the same classes and specs as your raid.` : '', o.gear === 'close' ? 'Item level within 1.5 of yours, and at least a third of the same items.' : o.gear ? 'Item level within 3 of yours.' : '', m.fight.kill ? '' : 'Your pull was a wipe, so its length is not a kill time. Choosing Any may work better.'].filter(Boolean).join(' ');
+  $('f-help').textContent = [o.hands && i?.hands ? `Uses ${Core.HANDS[i.hands]}, like you.` : '', i && !i.tree && o.talents !== '' ? 'Your log doesn\'t list talents, so that setting is ignored.' : '', o.time ? `Kills between ${clock(m.dur * (1 - o.time))} and ${clock(m.dur * (1 + o.time))}.` : '', o.comp ? `At least ${pct(Match.LIMITS.comp[o.comp])} the same classes and specs as your raid.` : '', o.gear === 'close' ? 'Item level within 1.5 of yours, and at least a third of the same items.' : o.gear ? 'Item level within 3 of yours.' : '', m.fight.kill ? '' : 'Your pull was a wipe, so its length is not a kill time. Choosing Any may work better.'].filter(Boolean).join(' ');
   $('f-go').textContent = F.on ? 'Stop' : 'Find players'; if (!st) { $('fr').innerHTML = F.on ? '<p>Reading your fight…</p>' : ''; return; }
   const row = (r, k) => { const dt = (r.dur - m.dur) / 1000, g = r.gear, df = r.diff.slice(0, 3).map(x => `${Math.abs(x.d)} ${x.d > 0 ? 'more' : 'fewer'} ${nice(x.cls)}${Math.abs(x.d) > 1 ? 's' : ''}`).join(', ');
-    return `<div class="hit"><div><b>${esc(r.name)}</b><span>${f0(r.amount)} DPS, ${signed(r.amount - m.dps)} on you</span></div><div><strong>${clock(r.dur)}</strong><span>${Math.abs(dt) < 1 ? 'Same kill time' : `${f0(Math.abs(dt))} s ${dt < 0 ? 'faster' : 'slower'}`}</span></div><div><strong>${pct(r.comp)} same team</strong><span>${esc(df) || 'Same classes'}</span></div><div>${g ? `<strong>${g.same} of ${g.of} items the same</strong><span>${g.ilvl == null ? '' : Math.abs(g.ilvl) < .05 ? 'Same item level' : `Item level ${f1(Math.abs(g.ilvl))} ${g.ilvl > 0 ? 'higher' : 'lower'}`}${g.weapons ? ', same weapons' : g.other.length ? `, uses ${esc(g.other.join(' and '))}` : ''}</span>` : '<span>No gear in this log</span>'}</div><button class="btn" data-vs="${k}">Compare</button></div>`; };
+    return `<div class="hit"><div><b>${esc(r.name)}</b><span>${f0(r.amount)} DPS, ${signed(r.amount - m.dps)} on you</span></div><div><strong>${points(r.setup.gap)}</strong><span>${r.setup.theirs ? `Uses ${Core.HANDS[r.setup.theirs]}${r.setup.hands === false ? ', unlike you' : ''}` : 'No weapon in this log'}</span></div><div><strong>${clock(r.dur)}</strong><span>${Math.abs(dt) < 1 ? 'Same kill time' : `${f0(Math.abs(dt))} s ${dt < 0 ? 'faster' : 'slower'}`}</span></div><div><strong>${pct(r.comp)} same team</strong><span>${esc(df) || 'Same classes'}</span></div><div>${g ? `<strong>${g.same} of ${g.of} items the same</strong><span>${g.ilvl == null ? '' : Math.abs(g.ilvl) < .05 ? 'Same item level' : `Item level ${f1(Math.abs(g.ilvl))} ${g.ilvl > 0 ? 'higher' : 'lower'}`}${g.weapons ? ', same weapons' : g.other.length ? `, uses ${esc(g.other.join(' and '))}` : ''}</span>` : '<span>No gear in this log</span>'}</div><button class="btn" data-vs="${k}">Compare</button></div>`; };
   const looked = `Checked ${f0(st.ranked)} ranked players. ${f0(st.inTime)} had a kill time in range, and ${f0(st.opened)} of those logs were opened${st.skipped ? ` (${st.skipped} private or unreadable)` : ''}.`;
   $('fr').innerHTML = `${F.note ? `<p class="job">${esc(F.note)}</p>` : ''}${st.hits.length ? `<h2>${st.hits.length} match${st.hits.length > 1 ? 'es' : ''}, highest DPS first</h2>` : F.on ? '<h2>Looking…</h2>' : '<h2>No one fits all of that</h2>'}<p class="soft">${looked}</p>${st.hits.map((r, k) => row(r, 'h' + k)).join('')}
     ${!F.on && st.hits.length < 3 && st.near.length ? `<h2>Closest ones outside your limits</h2>${st.near.map((r, k) => row(r, 'n' + k)).join('')}` : ''}
-    ${!F.on && !st.done ? '<div class="go"><button class="btn plain" id="f-more">Keep looking</button></div>' : ''}${!F.on && st.done && !st.hits.length ? '<p>That\'s everyone in the rankings. Try a wider kill time or a looser team or gear setting.</p>' : ''}`;
+    ${!F.on && !st.done ? '<div class="go"><button class="btn plain" id="f-more">Keep looking</button></div>' : ''}${!F.on && st.done && !st.hits.length ? '<p>That\'s everyone in the rankings. Try a wider kill time, or loosen one of the other settings.</p>' : ''}`;
 }
 async function find(again) {
   if (F.on) { F.stop = true; return; }
@@ -516,7 +527,7 @@ async function versusOne(r, btn) {
 $('b-find').onclick = () => { const w = S.roster[0].find(p => p.id == $('p-0').value); openFinder({ code: links[0].code, fight: fightOf(0), id: w.id, name: w.name, cls: w.cls, spec: w.spec, dps: w.dps }); };
 $('b-like').onclick = () => { const r = S.raw[0]; openFinder({ code: links[0] && S.reps[0]?.code === r.report.code ? links[0].code : r.report.code, fight: r.fight, id: r.playerId, name: S.P.name, cls: S.P.cls, spec: r.spec || S.P.spec, dps: Core.measure(S.P, 0, S.P.dur).dps, raw: r }); };
 $('f-go').onclick = () => find(false);
-for (const x of ['f-time', 'f-comp', 'f-gear']) $(x).onchange = () => { if (F.on) F.stop = true; drawFinder(); };
+for (const x of ['f-tal', 'f-hands', 'f-time', 'f-comp', 'f-gear']) $(x).onchange = () => { if (F.on) F.stop = true; drawFinder(); };
 $('fr').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.id === 'f-more') find(true); else if (b.dataset.vs) versusOne((b.dataset.vs[0] === 'h' ? F.st.hits : F.st.near)[+b.dataset.vs.slice(1)], b); });
 (async () => {
   await loadBaselines(); if (!Api.embedded) loadQueue();

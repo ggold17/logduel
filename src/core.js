@@ -60,6 +60,22 @@ const Core = (() => {
     return null;
   }
 
+  /* Setup: talents and what's in each hand. Forever lists talents as [{id, rank}] with no names.
+     Logs don't say whether a weapon is two-handed, so a main hand weapon with an empty off hand counts as one. */
+  const SETUP = 3;                                       // up to this many talent points apart still counts as the same setup
+  const treeOf = l => { const o = {}; for (const t of Array.isArray(l) ? l : []) if (t?.id > 0 && (t.rank ?? 1) > 0) o[t.id] = (o[t.id] || 0) + (t.rank ?? 1); return Object.keys(o).length ? o : null; };
+  function talentGap(a, b) {                             // points you'd have to move to get from one to the other
+    if (!a || !b) return null; let more = 0, less = 0;
+    for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) { const d = (b[k] || 0) - (a[k] || 0); if (d > 0) more += d; else less -= d; }
+    return Math.max(more, less);
+  }
+  function handsOf(l) {
+    const at = s => (l || []).find((g, i) => g && (g.slot ?? i) === s && g.id > 0), off = at(16);
+    if (!at(15)) return null; if (!off) return 'two'; return /shield/i.test(off.icon || '') ? 'shield' : /misc|book|orb|offhand|lantern/i.test(off.icon || '') ? 'held' : 'dual';
+  }
+  const HANDS = { two: 'a two-handed weapon', dual: 'two weapons', shield: 'a shield', held: 'an off-hand item' };
+  function sameSetup(a, b, limit = SETUP) { const gap = talentGap(a.tree, b.tree), hands = a.hands && b.hands ? a.hands === b.hands : null; return { gap, hands, ok: gap != null && gap <= limit && hands !== false }; }
+
   function normalize(raw) {
     const { report, fight, playerId } = raw;
     const start = fight.startTime, dur = fight.endTime - start;
@@ -177,7 +193,7 @@ const Core = (() => {
     return {
       code: report.code, title: report.title, date: report.startTime + start, fightId: fight.id, boss: fight.name, encounterID: fight.encounterID, kill: !!fight.kill, dur,
       playerId, name: player.name, cls: player.subType || det.type || '', spec,
-      pos, foePos, foes, taken, targets: raw.damage.map(e => ({ t: T(e.timestamp), id: e.targetID, n: e.targetInstance || 0, boss: actors.get(e.targetID)?.subType === 'Boss' })), casts, stopped, dmg, buffs, pull: [...pull], debuffs, gear, stats, icons, phases,
+      pos, foePos, foes, taken, targets: raw.damage.map(e => ({ t: T(e.timestamp), id: e.targetID, n: e.targetInstance || 0, boss: actors.get(e.targetID)?.subType === 'Boss' })), tree: treeOf(info.talentTree) || treeOf(ci.talentTree), hands: handsOf(info.gear) || handsOf(ci.gear), casts, stopped, dmg, buffs, pull: [...pull], debuffs, gear, stats, icons, phases,
       talents: (info.talents || ci.talents || []).map(t => ({ name: t.name, id: t.id ?? t.guid })),
       deaths: raw.deaths.filter(e => e.targetID === playerId && (!e.type || e.type === 'death')).map(e => T(e.timestamp))
     };
@@ -351,6 +367,6 @@ const Core = (() => {
     return { todo, good, notes, ilvl: [la, lb] };
   }
 
-  return { SLOTS, base, isOffGcd, parseUrl, sharedEncounters, bestAttempt, findDetails, normalize, measure, explain, critLuck, align, advise, union, length, clip, median, clock, f0, f1, pct };
+  return { SETUP, HANDS, treeOf, talentGap, handsOf, sameSetup, SLOTS, base, isOffGcd, parseUrl, sharedEncounters, bestAttempt, findDetails, normalize, measure, explain, critLuck, align, advise, union, length, clip, median, clock, f0, f1, pct };
 })();
 if (typeof module !== 'undefined') module.exports = Core;

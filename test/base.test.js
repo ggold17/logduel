@@ -1,6 +1,6 @@
 const test = require('node:test'), assert = require('node:assert'), C = require('../src/core.js'), D = require('../src/demo.js'), B = require('../src/base.js');
 const near = (a, b, e = 1e-6) => assert.ok(Math.abs(a - b) <= e, a + ' vs ' + b);
-const L = (o = {}) => ({ name: 'a', code: 'c', fight: 1, dur: 100000, amt: 100, cpm: 10, idle: .1, crit: .2, swaps: 0, ab: {}, buffs: {}, seq: [], gear: [], talents: null, ...o });
+const L = (o = {}) => ({ v: 2, name: 'a', code: 'c', fight: 1, dur: 100000, amt: 100, cpm: 10, idle: .1, crit: .2, swaps: 0, ab: {}, buffs: {}, seq: [], gear: [], talents: null, ...o });
 const ab = (n, cpm, dps = 0, first = 1000) => ({ n, cpm, hpm: cpm, first, gap: 5000, dps, auto: false });
 test('ranges and shares', () => {
   const b = B.aggregate([1, 2, 3, 4, 5].map(i => L({ ab: i < 5 ? { Zap: ab(i, i, 10) } : {}, seq: Array.from({ length: i < 5 ? i : 0 }, (_, k) => ['Zap', k * 1000]) })));

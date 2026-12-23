@@ -15,7 +15,7 @@ const Base = (() => {
     const buffs = {};
     for (const [n, v] of Object.entries(m.buffs)) buffs[n] = { up: round(v.up, 3), pull: v.pull, n: v.count };
     return {
-      name: p.name, code: p.code, fight: p.fightId, dur: p.dur, amt: amount ?? m.dps, cpm: round(m.castsPerMin), idle: round(m.idleShare, 3), crit: round(m.crit, 3), swaps: round(m.swaps, 1),
+      v: 2, tree: p.tree, hands: p.hands, name: p.name, code: p.code, fight: p.fightId, dur: p.dur, amt: amount ?? m.dps, cpm: round(m.castsPerMin), idle: round(m.idleShare, 3), crit: round(m.crit, 3), swaps: round(m.swaps, 1),
       ab, buffs, seq: m.own.map(c => [c.key, Math.round(c.begin)]),
       gear: p.gear.filter(Boolean).map(g => ({ slot: g.slot, id: g.id, name: g.name, ilvl: g.ilvl, enchant: g.enchant, temp: g.temp })),
       talents: p.talents.length === 3 && p.talents.every(t => t.id <= 61) ? p.talents.map(t => t.id).join(' / ') : null
@@ -130,6 +130,7 @@ const Base = (() => {
       for (const e of r.rankings) {
         if (logs.length >= base.target) break; rank++;
         const k = id(e.code, e.fight, e.name); let s = had.get(k);
+        if (s && !(s.v >= 2)) s = null;                  // saved before talents and weapons were kept, so read it again
         if (!s) {
           if (io.stopped()) break;
           try { const x = await limited(() => io.log(e)); if (!x) break; s = { ...x.sum, id: k }; Object.assign(base.icons, x.icons); fresh++; }
@@ -146,8 +147,10 @@ const Base = (() => {
     base.logs = logs; base.done = true; base.at = Date.now(); await io.save(); io.tick();
     return base;
   }
+  // The top logs with your talents and weapon style. known: how many logs say what they used.
+  const alike = (logs, me) => ({ logs: logs.filter(l => C.sameSetup(me, l).ok), known: logs.filter(l => l.tree).length });
   // True when your number for an ability is clearly under the usual range. Rare cooldowns are judged by uses, not by rate.
   const behind = (m, v) => v.share >= .5 && (!v.auto && v.n.med <= 6 ? (m?.n || 0) < Math.floor(v.n.lo) : (m ? (m.n ? m.cpm : m.hpm) : 0) < v.cpm.lo * .95);
-  return { behind, summarize, aggregate, heat, opener, goals, collect, metricFor, isConsume, range, ilvl };
+  return { alike, behind, summarize, aggregate, heat, opener, goals, collect, metricFor, isConsume, range, ilvl };
 })();
 if (typeof module !== 'undefined') module.exports = Base;
