@@ -1,5 +1,5 @@
 const test = require('node:test'), assert = require('node:assert'), C = require('../src/core.js'), R = require('../src/rotation.js');
-const ID = { Melee: 1, 'Auto Shot': 75, Big: 10, Fill: 11, Bolt: 12, Dot: 13, 'Raptor Strike': 14, 'Mongoose Bite': 15, Mark: 16 };
+const ID = { Melee: 1, 'Auto Shot': 75, Big: 10, Fill: 11, Bolt: 12, Dot: 13, 'Raptor Strike': 14, 'Mongoose Bite': 15, Mark: 16, 'Heroic Strike': 17, 'Raptor Strike (Rank 8)': 18 };
 // casts: [name, start, bar, damage]
 const mk = (casts, o = {}) => { const S = 1000, ev = (type, t, id, x = {}) => ({ type, timestamp: S + t, sourceID: 5, targetID: 9, abilityGameID: id, ...x });
   return C.normalize({ report: { code: 'X', startTime: 0, phases: [], masterData: { abilities: Object.entries(ID).map(([name, gameID]) => ({ gameID, name })), actors: [{ id: 5, name: 'Me', type: 'Player', subType: o.cls || 'Hunter' }, { id: 9, name: 'Boss', type: 'NPC', subType: 'Boss' }] } },
@@ -26,13 +26,19 @@ test('reactive abilities are never called ready', () => { const l = good().map((
 test('nothing is counted after you die, or while away', () => { assert.deepEqual(run(good(30000), { deaths: [30000] }).list, []); const r = run(good().filter(c => c[1] < 12000 || c[1] >= 36000)); assert.ok(!r.list.some(x => x.kind === 'gap')); near(r.away, 24000); });
 test('energy classes are not priced', () => { const r = run(good().filter(c => c[1] < 12000 || c[1] >= 15000), { cls: 'Rogue' }); assert.equal(r.t.cost, 0); assert.ok(r.energy && r.t.n('gap') > 0); });
 test('off the global cooldown: late presses', () => {
-  const rs = [0, 6000, 12000, 18000, 24000, 34000, 40000, 46000].map(t => ['Raptor Strike', t + 10, 0, 700]), r = run([...good(), ...rs]), l = r.list.filter(x => x.kind === 'late');
+  const rs = [0, 6000, 12000, 18000, 24000, 34000, 40000, 46000].map(t => ['Heroic Strike', t + 10, 0, 700]), r = run([...good(), ...rs]), l = r.list.filter(x => x.kind === 'late');
   assert.equal(l.length, 1); near(l[0].len, 3850, 5); assert.ok(!r.list.some(x => x.kind === 'gap'));
 });
 test('auto shots held up by a cast bar', () => {
   const autos = []; for (let t = 0, i = 0; t < 58000; i++) { autos.push(['Auto Shot', t, 0, 200]); t += i === 4 ? 4500 : 3000; }
   const l = good().filter(c => c[1] < 14000 || c[1] >= 16500); const r = run([...l, ['Bolt', 14000, 2400, 300], ...autos]), a = r.list.filter(x => x.kind === 'auto');
   assert.equal(a.length, 1); assert.equal(a[0].by, 'Bolt'); near(a[0].cost, 100);
+});
+test('real Hunter log: Raptor Strike is free, stepping in is not a mistake, long Auto Shot gaps count', () => {
+  const rs = [0, 6000, 12000, 18000, 24000, 34000, 40000, 46000].map(t => ['Raptor Strike (Rank 8)', t + 10, 0, 700]), autos = [];
+  for (let t = 0, i = 0; t < 58000; i++) { autos.push(['Auto Shot', t, 0, 200]); t += i === 4 ? 4700 : i === 9 ? 12000 : 2600; }
+  const r = run([...good(), ...rs, ...autos]), a = r.list.filter(x => x.kind === 'auto');
+  assert.ok(!r.list.some(x => x.kind === 'gap' || x.kind === 'late')); assert.equal(a.length, 1); near(a[0].len, 9400, 5);
 });
 test('cooldowns that share a timer do not blame each other', () => {
   const s = []; for (let t = 0, i = 0; t < 120000; t += 6000, i++) s.push([i % 2 ? 'A' : 'B', t]); assert.deepEqual(R.sharing([s], { A: 6000, B: 6000 }), { A: ['B'], B: ['A'] });

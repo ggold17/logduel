@@ -5,6 +5,8 @@ const Rotation = (() => {
   const ON_SWING = new Set(['Raptor Strike', 'Heroic Strike', 'Cleave', 'Maul']);           // these replace a white hit
   // These need something to happen first, and the log doesn't say when they lit up, so they're never called "ready".
   const REACTIVE = new Set(['Mongoose Bite', 'Counterattack', 'Overpower', 'Revenge', 'Riposte', 'Execute', 'Hammer of Wrath', 'Kill Shot', 'Victory Rush', 'Conflagrate', 'Swiftmend']);
+  const MELEE = new Set(['Raptor Strike', 'Mongoose Bite', 'Wing Clip', 'Counterattack']);   // a Hunter has to step in for these, so waiting for one isn't a slow press
+  const base = C.base;
   const AWAY = 10000;                                    // longer than this and you were probably forced to stop
   const q = (s, p) => s[Math.floor((s.length - 1) * p)], sorted = a => [...a].sort((x, y) => x - y), sum = a => a.reduce((x, y) => x + y, 0);
   const resource = p => p.cls === 'Rogue' || p.cls === 'Warrior' || (p.cls === 'Druid' && /feral|guardian/i.test(p.spec));
@@ -16,7 +18,7 @@ const Rotation = (() => {
     const on = own.filter(c => !C.isOffGcd(c.key)).map(c => ({ ...c }));
     on.forEach((c, i) => {
       c.end = Math.max(c.begin + gcd, c.t);
-      if (CHANNEL.has(c.key)) { const stop = Math.min(on[i + 1]?.begin ?? p.dur, c.t + 10000); for (const e of p.dmg) if (e.key === c.key && e.t > c.end && e.t <= stop) c.end = e.t; }
+      if (CHANNEL.has(base(c.key))) { const stop = Math.min(on[i + 1]?.begin ?? p.dur, c.t + 10000); for (const e of p.dmg) if (e.key === c.key && e.t > c.end && e.t <= stop) c.end = e.t; }
       c.occ = c.end - c.begin;
     });
     return { gcd, own, on, off: own.filter(c => C.isOffGcd(c.key)) };
@@ -63,7 +65,7 @@ const Rotation = (() => {
       for (const k of new Set(T[i].own.map(c => c.key))) {
         const n = T[i].own.filter(c => c.key === k), d = sum(p.dmg.filter(e => e.key === k && !e.pet).map(e => e.amt));
         const on = T[i].on.filter(c => c.key === k);
-        out[k] = { n: n.length, v: Math.max(0, d / n.length - (ON_SWING.has(k) ? wh : 0)), occ: on.length ? C.median(on.map(c => c.occ)) : 0 };
+        out[k] = { n: n.length, v: Math.max(0, d / n.length - (ON_SWING.has(base(k)) ? wh : 0)), occ: on.length ? C.median(on.map(c => c.occ)) : 0 };
       }
       return out;
     };
@@ -75,7 +77,7 @@ const Rotation = (() => {
       const mine = val[i], out = {};
       for (const [k, x] of Object.entries(mine)) {
         const y = val[1 - i][k], v = x.n < 3 && y?.n >= 3 && P.cls === Q.cls ? y.v : x.v, every = Math.max(cd[k] || 0, dot[k] || 0);
-        const situational = REACTIVE.has(k) || !!wait[k] && (wait[k].w > Math.max(3500, .5 * cd[k]) || wait[k].first > .35);
+        const situational = REACTIVE.has(base(k)) || P.cls === 'Hunter' && MELEE.has(base(k)) || !!wait[k] && (wait[k].w > Math.max(3500, .5 * cd[k]) || wait[k].first > .35);
         out[k] = { ...x, v, every, cd: cd[k] || 0, dot: dot[k] || 0, known: cd[k] != null || !!dot[k], situational, share: share[k] || [], offGcd: !x.occ };
       }
       const fill = Math.max(0, ...Object.values(out).filter(x => x.known && !x.every && x.n >= 3 && x.occ).map(x => x.v / x.occ));
@@ -135,7 +137,7 @@ const Rotation = (() => {
       const hits = p.dmg.filter(e => e.key === k && !e.pet); let s = p.casts.filter(c => c.key === k && !c.pet).map(c => c.t); if (s.length < 5) s = hits.map(e => e.t);
       if (s.length < 5 || !hits.length || (k === 'Melee' && !energy && p.cls !== 'Paladin' && p.cls !== 'Shaman')) continue;
       const g = s.slice(1).map((x, i) => x - s[i]), m = C.median(g), avg = sum(hits.map(e => e.amt)) / hits.length;
-      g.forEach((x, i) => { const d = x - m; if (d < m * .35 || d > m * 2) return; const due = s[i] + m, by = on.find(c => c.t - c.begin > 400 && c.begin < due && c.t > due) || null; out.push({ kind: 'auto', t: due, key: k, by: by?.key || null, len: d, cost: d / m * avg }); });
+      g.forEach((x, i) => { const d = x - m; if (d < m * .35 || d > AWAY) return; if (k === 'Auto Shot' && d < m * 1.5 && own.some(c => MELEE.has(base(c.key)) && c.t > s[i] - 200 && c.t < s[i + 1])) return; const due = s[i] + m, by = on.find(c => c.t - c.begin > 400 && c.begin < due && c.t > due) || null; out.push({ kind: 'auto', t: due, key: k, by: by?.key || null, len: d, cost: d / m * avg }); });
     }
 
     // How well each cooldown was used.

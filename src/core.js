@@ -9,7 +9,8 @@ const Core = (() => {
     'Stoneform', 'Cold Blood', 'Adrenaline Rush', 'Nature\'s Swiftness', 'Presence of Mind', 'Arcane Power', 'Combustion',
     'Elemental Mastery', 'Inner Focus', 'Death Wish', 'Bloodrage', 'Recklessness', 'Readiness', 'Healthstone', 'Kick', 'Pummel',
     'Counterspell', 'Feign Death', 'Tiger\'s Fury', 'Divine Favor']);
-  const isOffGcd = n => OFF_GCD.has(n) || /potion|rune|trinket|gem$/i.test(n);
+  const base = n => String(n).replace(/ \(Rank \d+\)$/, '');      // Forever puts the rank in the name
+  const isOffGcd = n => OFF_GCD.has(base(n)) || /potion|rune|trinket|gem$/i.test(n);
   const SLOTS = ['Head', 'Neck', 'Shoulders', 'Shirt', 'Chest', 'Waist', 'Legs', 'Feet', 'Wrists', 'Hands',
     'Ring 1', 'Ring 2', 'Trinket 1', 'Trinket 2', 'Back', 'Main hand', 'Off hand', 'Ranged', 'Tabard'];
 
@@ -343,6 +344,6 @@ const Core = (() => {
     return { todo, good, notes, ilvl: [la, lb] };
   }
 
-  return { SLOTS, isOffGcd, parseUrl, sharedEncounters, bestAttempt, findDetails, normalize, measure, explain, critLuck, align, advise, union, length, clip, median, clock, f0, f1, pct };
+  return { SLOTS, base, isOffGcd, parseUrl, sharedEncounters, bestAttempt, findDetails, normalize, measure, explain, critLuck, align, advise, union, length, clip, median, clock, f0, f1, pct };
 })();
 if (typeof module !== 'undefined') module.exports = Core;
