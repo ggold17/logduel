@@ -106,7 +106,9 @@ const Demo = (() => {
   } });
   // Invented talents: most sample players are a point or two apart, some play another build or use two weapons.
   const TREE = code => { const r = rng(+String(code).slice(-3) + 401), top = /TOPLOG/.test(code), other = top && r() < .3, n = other ? 6 : code === 'SAMPLETHEIRS001' ? 1 : top ? Math.floor(r() * 4) : 0;
-    return Array.from({ length: 17 }, (_, i) => ({ id: 9000 + i, rank: 3 })).map(t => t.id === 9000 ? { ...t, rank: 7 - n } : t.id === 9001 ? { ...t, rank: 3 + n } : t); };
+    // Talent numbers as logs give them: a real weaving build, with n points moved from Lightning Reflexes and Survivalist to Barrage and Ranged Weapon Specialization.
+    const a = Math.min(n, 5), b = Math.min(n, 3), build = { 129675: 5, 137868: 3, 129672: 5, 129670: 1, 129671: 1, 129668: 1, 129666: 4, 129660: 5, 129657: 2, 129656: 3 - (n - a), 129655: 2, 129651: 3, 137853: 5, 129647: 2, 129649: 2, 137852: 1, 137851: 5 - a, 129648: 1, 129665: b, 129662: n - b };
+    return Object.entries(build).filter(([, r]) => r).map(([id, rank]) => ({ id: +id, rank })); };
   function answer(op, v) {
     if (op === 'Ranks') {
       const all = Array.from({ length: 108 }, (_, i) => 'SAMPLETOPLOG' + String(i).padStart(3, '0')).map(code => { const s = side(code), f = FIGHTS(s)[1]; return { name: s.name, class: 'Hunter', spec: 'Survival', amount: total(code, f) / (f.endTime - f.startTime) * 1000, duration: f.endTime - f.startTime, report: { code, fightID: 3 } }; }).sort((a, b) => b.amount - a.amount);

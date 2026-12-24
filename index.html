@@ -113,7 +113,7 @@ table{border-collapse:collapse;width:100%}th{font-weight:600;color:var(--soft);f
   <p class="soft small" id="f-help"></p><div id="fr" aria-live="polite"></div>
 </div>
 </section>
-<p class="small soft wrap" id="ver">Version 3827827</p>
+<p class="small soft wrap" id="ver">Version 14225ee</p>
 </main>
 <div id="pop" hidden></div>
 <script>
@@ -1264,7 +1264,9 @@ const Demo = (() => {
   } });
   // Invented talents: most sample players are a point or two apart, some play another build or use two weapons.
   const TREE = code => { const r = rng(+String(code).slice(-3) + 401), top = /TOPLOG/.test(code), other = top && r() < .3, n = other ? 6 : code === 'SAMPLETHEIRS001' ? 1 : top ? Math.floor(r() * 4) : 0;
-    return Array.from({ length: 17 }, (_, i) => ({ id: 9000 + i, rank: 3 })).map(t => t.id === 9000 ? { ...t, rank: 7 - n } : t.id === 9001 ? { ...t, rank: 3 + n } : t); };
+    // Talent numbers as logs give them: a real weaving build, with n points moved from Lightning Reflexes and Survivalist to Barrage and Ranged Weapon Specialization.
+    const a = Math.min(n, 5), b = Math.min(n, 3), build = { 129675: 5, 137868: 3, 129672: 5, 129670: 1, 129671: 1, 129668: 1, 129666: 4, 129660: 5, 129657: 2, 129656: 3 - (n - a), 129655: 2, 129651: 3, 137853: 5, 129647: 2, 129649: 2, 137852: 1, 137851: 5 - a, 129648: 1, 129665: b, 129662: n - b };
+    return Object.entries(build).filter(([, r]) => r).map(([id, rank]) => ({ id: +id, rank })); };
   function answer(op, v) {
     if (op === 'Ranks') {
       const all = Array.from({ length: 108 }, (_, i) => 'SAMPLETOPLOG' + String(i).padStart(3, '0')).map(code => { const s = side(code), f = FIGHTS(s)[1]; return { name: s.name, class: 'Hunter', spec: 'Survival', amount: total(code, f) / (f.endTime - f.startTime) * 1000, duration: f.endTime - f.startTime, report: { code, fightID: 3 } }; }).sort((a, b) => b.amount - a.amount);
@@ -1820,8 +1822,8 @@ const VIEWS = {
     const lost = [t[0], t[1]].flatMap(v => v?.unknown || []);
     return `<h2>What each spell should hit for</h2>${x ? `<p class="soft">A normal hit before armor, worked out from the tooltip, your weapon, ${f0(x.rap)} ranged attack power and your talents, next to what the log shows. A real hit well below the estimate usually means a missing buff, the wrong tracking or no Hunter's Mark.</p><p><span class="y">You</span> &nbsp; <span class="t">${esc(Q.name)}</span></p>
     <div class="scroll"><table class="spells"><thead><tr><th>Spell</th><th>Before talents</th><th>Talents</th><th>Should hit</th><th>Did hit</th><th>Damage a cast</th><th>Mana paid</th><th>Damage per mana</th></tr></thead><tbody>${rows.map(k => { const a = x.rows[k], b = y?.rows[k] || {}; return `<tr><td><b>${esc(k)}</b><br><small class="soft">${esc(Hunter.SPELLS[k].tip)}</small></td><td>${two(n(a.base), n(b.base))}</td><td>${two('×' + a.mult.toFixed(2), b.mult ? '×' + b.mult.toFixed(2) : '–')}</td><td>${two(n(a.should), n(b.should))}</td><td>${two(n(a.did), n(b.did))}</td><td>${two(n(a.each), n(b.each))}</td><td>${two(n(a.mana), n(b.mana))}</td><td>${two(d(a.perMana), d(b.perMana))}</td></tr>`; }).join('')}</tbody></table></div>
-    <p class="soft small">Serpent Sting and Immolation Trap show one tick. Multi-Shot shows one target, but damage a cast counts everything it hit, after armor and with crits. Auto Shot and Raptor Strike set the ammo and melee attack power the others use, so those two match closely by design. Raptor Strike's damage includes the normal swing it replaces. Volley's share of attack power isn't known well enough to predict.</p>` : '<p>This log doesn\'t hold the attack power and weapon needed to work this out.</p>'}
-    <h2>Talents</h2>${t[0] ? `<p class="soft">Rows in bold differ between you and ${esc(Q.name)}.</p><div class="scroll"><table class="spells"><thead><tr><th>Talent</th><th>Points</th><th>Helps</th></tr></thead><tbody>${all.map(v => { const a = t[0].has(v.name), b = t[1]?.has(v.name) ?? 0, f = Hunter.FOR[v.name]; return `<tr><td>${a !== b ? `<b>${esc(v.name)}</b>` : esc(v.name)}<br><small class="soft">${esc(v.tree)}. ${esc(Hunter.textOf(v.name, a || b))}</small></td><td>${two(`${a}/${v.max}`, t[1] ? `${b}/${v.max}` : '–')}</td><td>${KIND[f] || 'Not raid damage'}</td></tr>`; }).join('')}</tbody></table></div>${lost.length ? `<p class="soft">${plus(lost.length, 'talent')} in these logs isn't in LogDuel's list, so it's left out here.</p>` : ''}` : '<p>This log doesn\'t include talents.</p>'}`;
+    <p class="soft small">Serpent Sting and Immolation Trap show one tick. Multi-Shot shows one target, but damage a cast counts everything it hit, after armor and with crits. Auto Shot and Raptor Strike set the ammo and melee attack power the others use, so those two match closely by design. Raptor Strike's damage includes the normal swing it replaces. Volley's share of attack power isn't known well enough to predict.</p>` : /^SAMPLE/.test(P.code) ? '<p>The sample is made up, so there are no real spell numbers to check. Compare a real log to see them here.</p>' : '<p>This log doesn\'t hold the attack power and weapon needed to work this out.</p>'}
+    <h2>Talents</h2>${t[0] ? `<p class="soft">Rows in bold differ between you and ${esc(Q.name)}.</p><div class="scroll"><table class="spells"><thead><tr><th>Talent</th><th>Points</th><th>Helps</th></tr></thead><tbody>${all.map(v => { const a = t[0].has(v.name), b = t[1]?.has(v.name) ?? 0, f = Hunter.FOR[v.name]; return `<tr><td>${a !== b ? `<b>${esc(v.name)}</b>` : esc(v.name)}<br><small class="soft">${esc(v.tree)}. ${esc(Hunter.textOf(v.name, a || b))}</small></td><td>${two(`${a}/${v.max}`, t[1] ? `${b}/${v.max}` : '–')}</td><td>${KIND[f] || 'Not raid damage'}</td></tr>`; }).join('')}</tbody></table></div>${lost.length ? `<p class="soft">${lost.length > 1 ? `${lost.length} talents in these logs aren't` : 'One talent in these logs isn\'t'} in LogDuel's list, so ${lost.length > 1 ? 'they\'re' : 'it\'s'} left out here.</p>` : ''}` : '<p>This log doesn\'t include talents.</p>'}`;
   },
   buffs() {
     const { a, b, Q } = S, E = { up: 0, count: 0, bands: [], share: null };
