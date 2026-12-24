@@ -6,8 +6,8 @@ const Core = (() => {
   const AUTO_NAMES = new Set(['Melee', 'Attack', 'Auto Shot', 'Shoot']);
   // Abilities that do not use the global cooldown (or queue on the next swing). Used only for the idle-time estimate.
   const OFF_GCD = new Set(['Raptor Strike', 'Heroic Strike', 'Cleave', 'Maul', 'Rapid Fire', 'Blood Fury', 'Berserking',
-    'Stoneform', 'Cold Blood', 'Adrenaline Rush', 'Nature\'s Swiftness', 'Presence of Mind', 'Arcane Power', 'Combustion',
-    'Elemental Mastery', 'Inner Focus', 'Death Wish', 'Bloodrage', 'Recklessness', 'Readiness', 'Healthstone', 'Kick', 'Pummel',
+    'Stoneform', 'Cold Blood', 'Premeditation', 'Vanish', 'Stealth', 'Sprint', 'Evasion', 'Riposte', 'Thistle Tea', 'Restore Energy', 'Nature\'s Swiftness', 'Presence of Mind', 'Arcane Power', 'Combustion',
+    'Elemental Mastery', 'Inner Focus', 'Death Wish', 'Bloodrage', 'Recklessness', 'Readiness', 'Healthstone', 'Pummel',
     'Counterspell', 'Feign Death', 'Tiger\'s Fury', 'Divine Favor']);
   const base = n => String(n).replace(/ \(Rank \d+\)$/, '');      // Forever puts the rank in the name
   const isOffGcd = n => OFF_GCD.has(base(n)) || /potion|rune|trinket|gem$/i.test(n);
@@ -103,12 +103,14 @@ const Core = (() => {
       if (e.type !== 'cast') continue;
       const b = pending.get(a.key); pending.delete(a.key);
       const t = T(e.timestamp);
-      const mana = (e.classResources || []).find(r => r.type === 0 && r.max > 0);
+      const mana = (e.classResources || []).find(r => r.type === 0 && r.max > 0), mine = !a.pet && (e.resourceActor ?? 1) === 1, pool = mine && (e.classResources || []).find(r => r.type === 3 && r.max > 0), pts = mine && (e.classResources || []).find(r => r.type === 4), tenth = pool?.max > 300 ? 10 : 1;
       casts.push({
         t, begin: b != null && t - b < 12000 ? b : t, key: a.key, id: a.id, pet: a.pet,
         auto: AUTO_IDS.has(a.id) || AUTO_NAMES.has(a.name),
         target: e.targetID != null && e.targetID > 0 ? actors.get(e.targetID)?.name || null : null,
-        mana: mana && !a.pet && (e.resourceActor ?? 1) === 1 ? mana.amount / mana.max : null, ap: !a.pet && (e.resourceActor ?? 1) === 1 && e.attackPower || null
+        mana: mana && !a.pet && (e.resourceActor ?? 1) === 1 ? mana.amount / mana.max : null, ap: !a.pet && (e.resourceActor ?? 1) === 1 && e.attackPower || null,
+        // Energy and combo points just before the cast. Points are only logged on finishers.
+        ...(pool ? { energy: { now: pool.amount / tenth, max: pool.max / tenth } } : {}), ...(pts ? { cp: pts.amount } : {})
       });
     }
     const dmg = raw.damage.filter(e => e.type === 'damage' && !e.targetIsFriendly).map(e => {
@@ -200,7 +202,10 @@ const Core = (() => {
   }
 
   /* ---- numbers for one player in one time window ---- */
+  const gcdOf = p => p.cls === 'Rogue' || p.cls === 'Druid' && /feral/i.test(p.spec) && p.buffs['Cat Form'] ? 1000 : 1500;
+  const onEnergy = p => gcdOf(p) === 1000;               // these players wait for energy, so a pause between casts isn't a mistake by itself
   function measure(p, a, b) {
+    const GCD = gcdOf(p);
     b = Math.min(b, p.dur); const span = Math.max(1, b - a), min = span / 60000, sec = span / 1000;
     const inW = e => e.t >= a && e.t <= b;
     const abilities = {};
@@ -223,8 +228,8 @@ const Core = (() => {
       x.next = top ? { key: top[0], share: top[1] / sum(Object.values(next)) } : null;
     }
     // Idle estimate: time not covered by a 1.5 s global cooldown or a cast bar.
-    const busy = union(own.filter(c => !isOffGcd(c.key)).map(c => [Math.max(a, c.begin), Math.min(b, Math.max(c.begin + 1500, c.t))]));
-    const holes = []; let at = a; for (const [x, y] of [...busy, [b, b]]) { if (x - at >= 1500) holes.push([at, x]); at = Math.max(at, y); }
+    const busy = union(own.filter(c => !isOffGcd(c.key)).map(c => [Math.max(a, c.begin), Math.min(b, Math.max(c.begin + GCD, c.t))]));
+    const holes = []; let at = a; for (const [x, y] of [...busy, [b, b]]) { if (x - at >= GCD) holes.push([at, x]); at = Math.max(at, y); }
     const idle = span - length(busy);
 
     const buffs = {};
@@ -350,7 +355,7 @@ const Core = (() => {
     if (bare.length) add(todo, { tab: 'gear', title: 'Enchant your ' + bare.join(', '), text: `${who} has an enchant there and you don't.` });
     const stone = [15, 16].filter(i => Q.gear[i]?.temp && P.gear[i] && !P.gear[i].temp);
     if (stone.length) add(todo, { tab: 'gear', title: 'Put a stone or oil on your weapon', text: `${who} had ${Q.gear[stone[0]].temp}.` });
-    if (you.idleShare - them.idleShare > 0.04) add(todo, { tab: 'casts', title: 'Close the gaps between casts', text: `You pressed nothing for about ${pct(you.idleShare)} of the time, ${who} about ${pct(them.idleShare)}.` + (you.holes[0] ? ` Your longest gap was ${f1((you.holes[0][1] - you.holes[0][0]) / 1000)} s at ${clock(you.holes[0][0])}.` : '') });
+    if (you.idleShare - them.idleShare > 0.04 && !onEnergy(P)) add(todo, { tab: 'casts', title: 'Close the gaps between casts', text: `You pressed nothing for about ${pct(you.idleShare)} of the time, ${who} about ${pct(them.idleShare)}.` + (you.holes[0] ? ` Your longest gap was ${f1((you.holes[0][1] - you.holes[0][0]) / 1000)} s at ${clock(you.holes[0][0])}.` : '') });
     if (you.deaths.length && !them.deaths.length) add(todo, { tab: 'casts', title: 'Stay alive', text: `You died at ${you.deaths.map(clock).join(' and ')}. ${who} didn't die.` });
     const ranks = Object.keys(you.abilities).filter(k => { const x = you.abilities[k], y = them.abilities[k]; return y && !x.auto && !x.pet && x.landed && y.landed && ![...x.ids].some(i => y.ids.has(i)); });
     if (ranks.length) add(todo, { tab: 'damage', title: 'Check your spell ranks', text: `Your ${ranks.join(', ')} ${ranks.length > 1 ? 'have different spell IDs' : 'has a different spell ID'} from theirs. That often means a different rank.` });
@@ -367,6 +372,6 @@ const Core = (() => {
     return { todo, good, notes, ilvl: [la, lb] };
   }
 
-  return { SETUP, HANDS, treeOf, talentGap, handsOf, sameSetup, SLOTS, base, isOffGcd, parseUrl, sharedEncounters, bestAttempt, findDetails, normalize, measure, explain, critLuck, align, advise, union, length, clip, median, clock, f0, f1, pct };
+  return { gcdOf, onEnergy, SETUP, HANDS, treeOf, talentGap, handsOf, sameSetup, SLOTS, base, isOffGcd, parseUrl, sharedEncounters, bestAttempt, findDetails, normalize, measure, explain, critLuck, align, advise, union, length, clip, median, clock, f0, f1, pct };
 })();
 if (typeof module !== 'undefined') module.exports = Core;

@@ -5,6 +5,8 @@ const Base = (() => {
   const range = a => ({ lo: q(a, .25), med: q(a, .5), hi: q(a, .75) });
   const CONSUME = /elixir|flask|potion|well fed|juju|scroll of|weightstone|sharpening|mana oil|wizard oil|mageblood|firewater|r\.o\.i\.d\.s|ground scorpok|cerebral cortex|lung juice|gizzard|dumpling|spirit of zanza|swiftness of zanza|sheen of zanza|increased (stamina|agility|strength|intellect|spirit)|food|arcane elixir|greater armor|winterfall|dark rune|demonic rune|bandage|healthstone|sapper|dynamite|grenade/i;
   const isConsume = n => CONSUME.test(n);
+  const classes = () => typeof Classes !== 'undefined' ? Classes : require('./classes.js');
+  const playOf = l => l.play || l.weave || null, modOf = l => classes().of(l) || (l.weave ? classes().ALL.Hunter : null);      // weave: the name used on 24 December 2026, when only Hunters had this
   const round = (n, d = 2) => n == null ? null : +n.toFixed(d);
 
   // Keep only what a baseline needs, so 100 logs take well under a megabyte.
@@ -12,11 +14,11 @@ const Base = (() => {
     const m = C.measure(p, 0, p.dur), ab = {};
     for (const [k, x] of Object.entries(m.abilities)) if (!x.pet && !/^Pet: /.test(k))
       ab[k] = { n: x.casts.length, cpm: round(x.cpm), hpm: round(x.attempts / m.min), first: x.first, gap: x.gap, dps: round(x.dps, 1), auto: !!x.auto };
-    const H = typeof Hunter !== 'undefined' ? Hunter : require('./hunter.js'), weave = H.slim(H.weave(p)), buffs = {};
+    const mod = classes().of(p), play = mod ? mod.slim(mod.play(p)) : null, buffs = {};
     for (const [n, v] of Object.entries(m.buffs)) buffs[n] = { up: round(v.up, 3), pull: v.pull, n: v.count };
     return {
       v: 2, tree: p.tree, hands: p.hands, name: p.name, code: p.code, fight: p.fightId, dur: p.dur, amt: amount ?? m.dps, cpm: round(m.castsPerMin), idle: round(m.idleShare, 3), crit: round(m.crit, 3), swaps: round(m.swaps, 1),
-      ...(weave ? { weave } : {}), ab, buffs, seq: m.own.map(c => [c.key, Math.round(c.begin)]),
+      ...(play ? { play } : {}), cls: p.cls, ab, buffs, seq: m.own.map(c => [c.key, Math.round(c.begin)]),
       gear: p.gear.filter(Boolean).map(g => ({ slot: g.slot, id: g.id, name: g.name, ilvl: g.ilvl, enchant: g.enchant, temp: g.temp })),
       talents: p.talents.length === 3 && p.talents.every(t => t.id <= 61) ? p.talents.map(t => t.id).join(' / ') : null
     };
@@ -29,7 +31,7 @@ const Base = (() => {
     const N = logs.length; if (!N) return null;
     const out = { n: N, amt: range(logs.map(l => l.amt)), dur: range(logs.map(l => l.dur)), cpm: range(logs.map(l => l.cpm)), idle: range(logs.map(l => l.idle)), crit: range(logs.map(l => l.crit)),
       swaps: range(logs.map(l => l.swaps)), ilvl: range(logs.map(ilvl).filter(Boolean)), ab: {}, buffs: {}, slots: [], talents: tally(logs.filter(l => l.talents).map(l => ({ k: l.talents }))) };
-    const wv = logs.map(l => l.weave).filter(Boolean); if (wv.length >= 5) { out.weave = { n: wv.length }; for (const k of ['tpm', 'wait', 'early', 'slow', 'bare', 'multi']) out.weave[k] = range(wv.map(w => w[k]).filter(v => v != null)); }
+    const mod = modOf(logs.find(playOf) || {}), pl = logs.map(playOf).filter(Boolean); if (mod && pl.length >= 5) { out.play = { n: pl.length, cls: mod.cls }; for (const { k } of mod.rows) out.play[k] = range(pl.map(w => w[k]).filter(v => v != null)); }
     for (const k of new Set(logs.flatMap(l => Object.keys(l.ab)))) {
       const u = logs.map(l => l.ab[k]).filter(x => x && (x.n || x.auto)); if (!u.length) continue;
       const times = logs.map(l => l.seq.filter(s => s[0] === k).map(s => s[1])).filter(t => t.length), uses = [];
@@ -110,14 +112,9 @@ const Base = (() => {
       if (s.temps.reduce((a, x) => a + x.n, 0) / s.n >= .5 && g.some(x => !x.temp)) todo.push({ tab: 'gear', title: `Put a stone or oil on your ${slot}`, text: `Most popular: ${s.temps[0].name} (${pct(s.temps[0].share)}).` });
     });
     if (bare.length) todo.push({ tab: 'gear', title: 'Enchant your ' + bare.map(x => x[0]).join(', '), text: 'Most popular choices. ' + bare.map(x => x[1]).join(', ') + '.' });
-    if (y.idle > b.idle.hi + .03) todo.push({ tab: 'when', title: 'Leave fewer gaps between casts', text: `Goal: about ${pct(b.idle.med)} of the fight not casting. You: about ${pct(y.idle)}.` });
-    if (b.weave && y.weave) {
-      const w = b.weave, m = y.weave, sec = v => f1(v / 1000) + ' s', put = (title, text) => todo.push({ tab: 'when', title, text });
-      if (w.tpm.med && m.tpm < w.tpm.lo * .95) put('Weave into melee more often', `Goal: ${f1(w.tpm.med)} trips a minute. You: ${f1(m.tpm)}.`);
-      if (w.wait.med && m.wait > w.wait.hi + 100) put('Swing sooner after Auto Shot', `Goal: ${sec(w.wait.med)}. You: ${sec(m.wait)}.`);
-      if (w.early.med != null && m.early > w.early.hi + .05) put('Shoot before you walk in', `You left a shot ready on ${pct(m.early)} of your trips. They do on ${pct(w.early.med)}.`);
-      if (w.multi.med != null && m.multi != null && m.multi < w.multi.lo - .05) put('Swap some Aimed Shots for Multi-Shot', `Multi-Shot is ${pct(w.multi.med)} of their Aimed Shot and Multi-Shot casts, and ${pct(m.multi)} of yours. The shorter cast lets them walk in sooner.`);
-    }
+    if (y.idle > b.idle.hi + .03 && y.cls !== 'Rogue') todo.push({ tab: 'when', title: 'Leave fewer gaps between casts', text: `Goal: about ${pct(b.idle.med)} of the fight not casting. You: about ${pct(y.idle)}.` });
+    const mine = playOf(y), mod = modOf(y);
+    if (b.play && mine && mod?.cls === b.play.cls) for (const r of mod.rows) { const g = b.play[r.k], m = mine[r.k]; if (r.aim && g?.med != null && m != null && r.aim.off(m, g)) todo.push({ tab: 'when', title: r.aim.title, text: r.aim.say(m, g) }); }
     todo.sort((x, z) => (z.impact || 0) - (x.impact || 0));
     return { todo, ok };
   }
@@ -169,6 +166,6 @@ const Base = (() => {
   const alike = (logs, me) => ({ logs: logs.filter(l => C.sameSetup(me, l).ok), known: logs.filter(l => l.tree).length });
   // True when your number for an ability is clearly under the usual range. Rare cooldowns are judged by uses, not by rate.
   const behind = (m, v) => v.share >= .5 && (!v.auto && v.n.med <= 6 ? (m?.n || 0) < Math.floor(v.n.lo) : (m ? (m.n ? m.cpm : m.hpm) : 0) < v.cpm.lo * .95);
-  return { alike, behind, summarize, aggregate, heat, opener, goals, collect, metricFor, isConsume, range, ilvl };
+  return { playOf, modOf, alike, behind, summarize, aggregate, heat, opener, goals, collect, metricFor, isConsume, range, ilvl };
 })();
 if (typeof module !== 'undefined') module.exports = Base;

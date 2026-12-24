@@ -1,7 +1,7 @@
 /* hunter.js: what each Hunter spell should hit for, which talents a player has, and how well they weave. No page code.
    Formulas come from the WoWSims Forever project and were checked against a real raid log (see CLAUDE.md). */
 const Hunter = (() => {
-  const D = typeof HunterData !== 'undefined' ? HunterData : require('./hunter-data.js'), C = typeof Core !== 'undefined' ? Core : require('./core.js');
+  const D = typeof HunterData !== 'undefined' ? HunterData : require('./hunter-data.js'), C = typeof Core !== 'undefined' ? Core : require('./core.js'), TA = typeof Talents !== 'undefined' ? Talents : require('./talents.js'), W = typeof Weapons !== 'undefined' ? Weapons : require('./weapons.js');
   const sum = a => a.reduce((x, y) => x + y, 0), avg = a => a.length ? sum(a) / a.length : 0, med = a => a.length ? C.median(a) : null, base = C.base;
 
   /* Every damage spell at the top rank a trainer teaches. flat: damage from the tooltip. ap: share of ranged attack power.
@@ -22,27 +22,19 @@ const Hunter = (() => {
   };
 
   /* ---- talents ---- */
-  const T = new Map(D.TALENTS.map(([name, tree, max, text]) => [name, { name, tree: { B: 'Beast Mastery', M: 'Marksmanship', S: 'Survival' }[tree], max, text }]));
+  const TL = TA.from(D, { B: 'Beast Mastery', M: 'Marksmanship', S: 'Survival' }), { T, IDS, textOf } = TL, talents = TL.read;
   // What each talent is for. Anything not listed here doesn't change your damage in a raid without a pet.
   const FOR = {
     'Lethal Attacks': 'damage', 'Improved Stings': 'damage', 'Careful Aim': 'damage', 'Lone Wolf': 'damage', 'Mortal Shots': 'damage', 'Barrage': 'damage', 'Ranged Weapon Specialization': 'damage', 'Trueshot Aura': 'damage', 'Sniper Shot': 'damage', 'Deadly Aspects': 'damage', 'Summon Hawk': 'damage',
     'Improved Tracking': 'damage', 'Savage Strikes': 'damage', 'Clever Traps': 'damage', 'Surefooted': 'damage', "Predator's Edge": 'damage', 'Expose Prey': 'damage', 'Strider Kick': 'damage', 'Lightning Reflexes': 'damage', 'Lacerating Strikes': 'damage', 'Survival Tactics': 'damage', 'Focused Fire': 'pet', 'Unleashed Fury': 'pet', 'Ferocity': 'pet', 'Frenzy': 'pet', 'Bestial Wrath': 'pet',
     'Improved Arcane Shot': 'cooldown', 'Rapid Killing': 'cooldown', "Survivalist's Discipline": 'cooldown', 'Efficiency': 'mana', 'Resourcefulness': 'mana', 'Rapid Recuperation': 'mana', 'Bestial Discipline': 'mana'
   };
-  const IDS = D.IDS || {};
-  function talents(tree) {
-    if (!tree) return null; const pts = {}, unknown = []; let total = 0;
-    for (const [id, n] of Object.entries(tree)) { total += n; const t = T.get(IDS[id]); if (t) pts[t.name] = Math.min(t.max, (pts[t.name] || 0) + n); else unknown.push([+id, n]); }
-    return { pts, unknown, total, has: n => pts[n] || 0 };
-  }
-  const textOf = (name, n) => { const t = T.get(name); return t.text[Math.min(Math.max(n, 1), t.text.length) - 1]; };
 
   /* ---- what a spell should hit for ---- */
-  const AP_OFF = 88;                                     // the logged attack power also counts 14 x the main hand's damage a second, and this much more. Measured, not explained.
-  const NORM = { shotN: 2.8, swingN: 3.3 };
+  const NORM = { shotN: 2.8 };
   function sheet(p) {
-    const ap = p.casts.filter(c => c.ap && !c.pet).map(c => c.ap), mh = D.WEAPONS[p.gear[15]?.id], rw = D.WEAPONS[p.gear[17]?.id], t = talents(p.tree); if (!ap.length || !mh) return null;
-    const rap = med(ap) - 14 * (mh[0] + mh[1]) / 2 / mh[2] - AP_OFF, has = n => t?.has(n) || 0;
+    const ap = p.casts.filter(c => c.ap && !c.pet).map(c => c.ap), mh = W[p.gear[15]?.id], rw = W[p.gear[17]?.id], t = talents(p.tree); if (!ap.length || !mh) return null;
+    const rap = med(ap) - TA.fromWeapon(mh), has = n => t?.has(n) || 0;
     const lone = p.buffs['Lone Wolf'] ? 1.15 : 1, track = 1 + has('Improved Tracking') / 100, all = lone * track * (1 + (p.cls === 'Hunter' && p.buffs['Focused Fire'] ? .02 : 0));
     const by = {}; for (const e of p.dmg) if (e.raw > 0 && !e.pet && !e.miss) { const k = base(e.key), s = SPELLS[k]; if (s && !!e.tick === !!s.tick) (by[k] ||= []).push(e.raw); }
     const did = k => by[k]?.length >= 3 ? med(by[k]) : null;
@@ -53,7 +45,7 @@ const Hunter = (() => {
     const rs = did('Raptor Strike'), map = rs ? Math.max(0, (rs / mult('Raptor Strike', SPELLS['Raptor Strike']) - 70 - (mh[0] + mh[1]) / 2) / mh[2] * 14) : null;
     const weapon = w => {
       if (!w) return 0; if (w[1] === 'h') { if (!rw || ammo == null) return null; const sp = NORM[w] || rw[2]; return (rw[0] + rw[1]) / 2 + scope + sp * (ammo + rap / 14); }
-      return map == null ? null : (mh[0] + mh[1]) / 2 + (NORM[w] || mh[2]) * map / 14;
+      return map == null ? null : (mh[0] + mh[1]) / 2 + (w === 'swingN' ? TA.NORM[mh[3]] : mh[2]) * map / 14;
     };
     const mana = (k, s) => s.mana * (1 - (s.kind === 'trap' ? 0 : .03 * has('Efficiency')) - (s.kind === 'ranged' ? 0 : .3 * has('Resourcefulness')));
     const rows = {};
@@ -67,7 +59,7 @@ const Hunter = (() => {
 
   /* ---- hits that missed the tracking bonus: tracked hits land 5% harder ---- */
   function tracking(p, s) {
-    if (!s || !(s.track > 1) || !(s.lone > 1)) return null; const mh = D.WEAPONS[p.gear[15].id], off = 14 * (mh[0] + mh[1]) / 2 / mh[2] + AP_OFF, st = [1, 1.06, 1.13, 1.2][s.talents.has('Improved Stings')], by = {}; let k = 0, ap = null;
+    if (!s || !(s.track > 1) || !(s.lone > 1)) return null; const off = TA.fromWeapon(W[p.gear[15].id]), st = [1, 1.06, 1.13, 1.2][s.talents.has('Improved Stings')], by = {}; let k = 0, ap = null;
     const casts = p.casts.filter(c => c.ap && !c.pet);
     for (const e of p.dmg) { while (k < casts.length && casts[k].t <= e.t + 50) ap = casts[k++].ap; const n = base(e.key); if (!ap || !(e.raw > 0) || e.pet || n !== 'Arcane Shot' && !(n === 'Serpent Sting' && e.tick && !/Rank 9/.test(e.key))) continue;
       const r = e.raw / ((n === 'Arcane Shot' ? 196 + .105 * (ap - off) : (100 + .05 * (ap - off)) * st) * s.lone), x = by[e.target] ||= { n: 0, not: 0 }; x.n++; if (r < 1 + (s.track - 1) * .3) x.not++; }
@@ -116,6 +108,22 @@ const Hunter = (() => {
     }
     return out.sort((x, y) => (y.dps ?? -1) - (x.dps ?? -1));
   }
-  return { SPELLS, FOR, IDS, T, talents, textOf, sheet, tracking, weave, weaves, slim, advice, BEST, AP_OFF };
+  /* ---- how the page shows it ---- */
+  const secs = v => (v / 1000).toFixed(1) + ' s', of = (a, b) => b ? `${a} of ${b}` : null, one = v => v.toFixed(1), pct = C.pct;
+  // show: a player's own numbers, added up. fmt: the same number for a top 100. aim: what to say when it falls outside the top players' range.
+  const rows = [
+    { k: 'tpm', name: 'Trips into melee a minute', why: 'More trips mean more Raptor Strikes, as long as your shots don\'t wait.', show: w => one(w.trips / w.min), fmt: one, aim: { off: (m, r) => m < r.lo * .95, title: 'Weave into melee more often', say: (m, r) => `Goal: ${one(r.med)} trips a minute. You: ${one(m)}.` } },
+    { k: 'wait', name: 'Auto Shot to melee swing', why: `About ${BEST / 1000} s is possible. Your swing restarts the Auto Shot timer.`, show: w => w.wait == null ? null : secs(w.wait), fmt: secs, aim: { off: (m, r) => m > r.hi + 100, title: 'Swing sooner after Auto Shot', say: (m, r) => `Goal: ${secs(r.med)}. You: ${secs(m)}.` } },
+    { k: 'early', name: 'Trips with a shot still ready', why: 'Shoot first, then walk in while the shots are on cooldown.', show: w => of(w.early, w.trips), fmt: pct, aim: { off: (m, r) => m > r.hi + .05, title: 'Shoot before you walk in', say: (m, r) => `You left a shot ready on ${pct(m)} of your trips. They do on ${pct(r.med)}.` } },
+    { k: 'slow', name: 'Aimed Shots with Raptor Strike ready', why: 'Multi-Shot lets you walk in sooner. They share a cooldown.', show: w => of(w.slow, w.aimed), fmt: pct },
+    { k: 'bare', name: 'Trips where only a swing was used', why: 'Mongoose Bite, a trap or Wing Clip would have fitted in.', show: w => of(w.bare, w.trips), fmt: pct },
+    { k: 'multi', name: 'Multi-Shot instead of Aimed Shot', why: 'Multi-Shot\'s share of the two. The shorter cast lets you walk in sooner.', show: w => w.multi + w.aimed ? pct(w.multi / (w.multi + w.aimed)) : null, fmt: pct, aim: { off: (m, r) => m < r.lo - .05, title: 'Swap some Aimed Shots for Multi-Shot', say: (m, r) => `Multi-Shot is ${pct(r.med)} of their Aimed Shot and Multi-Shot casts, and ${pct(m)} of yours. The shorter cast lets them walk in sooner.` } }
+  ];
+  const log = w => ({ title: 'Every trip into melee', head: ['Time', 'After Auto Shot', 'Shots left ready', 'Used in melee'], rows: w.trips.map(t => [C.clock(t.a), { t: t.wait == null ? '–' : secs(t.wait), bad: t.wait > BEST + 700 }, { t: t.up.length ? t.up.join(', ') : 'None', bad: !!t.up.length }, [...new Set(t.did)].join(', ')]) });
+  return { cls: 'Hunter', tab: 'Weaving', cost: 'Mana', only: 'You didn\'t step into melee often enough in this fight to judge your weaving.',
+    intro: 'Shoot from about 13 yards. Walk in as soon as Auto Shot fires, once your shots are on cooldown. Swing, then walk straight back out. This covers the whole fight, and walking time isn\'t counted as a missed cast.',
+    sheetNote: s => `your weapon, ${C.f0(s.rap)} ranged attack power and your talents`, sheetHint: 'the wrong tracking or no Hunter\'s Mark',
+    footnote: 'Serpent Sting and Immolation Trap show one tick. Multi-Shot shows one target, but damage a cast counts everything it hit, after armor and with crits. Auto Shot and Raptor Strike set the ammo and melee attack power the others use, so those two match closely by design. Raptor Strike\'s damage includes the normal swing it replaces. Volley\'s share of attack power isn\'t known well enough to predict.',
+    SPELLS, FOR, IDS, T, talents, textOf, sheet, tracking, weave, weaves, play: weave, add: weaves, rows, log, slim, advice, BEST };
 })();
 if (typeof module !== 'undefined') module.exports = Hunter;

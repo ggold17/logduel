@@ -20,10 +20,10 @@ test('losing Trueshot Aura while alive means it was someone else\'s', () => {
   const p = (bands, tree = { 129668: 1 }) => player({ tree, casts: [cast('Arcane Shot (Rank 8)', 1000)], buffs: { 'Trueshot Aura (Rank 5)': { bands } } }), said = q => H.advice(q, H.sheet(q), null).some(t => /own Trueshot/.test(t.title));
   assert.ok(said(p([[0, 20000]]))); assert.ok(!said(p([[0, 60000]]))); assert.ok(!said(p([[0, 20000]], { 129666: 5 })));
 });
-test('a top 100 compares weaving', () => {
+test("a top 100 compares weaving, and still reads baselines saved under the old name", () => {
   const Base = require('../src/base.js'), log = (tpm, multi) => ({ weave: { tpm, wait: 1500, early: .1, slow: .2, bare: 0, multi }, amt: 900, dur: 60000, cpm: 30, idle: .1, crit: .3, swaps: 1, ab: {}, buffs: {}, seq: [], gear: [] });
-  const a = Base.aggregate([4, 4.5, 5, 5, 5.5, 6].map(x => log(x, .8))); assert.equal(a.weave.n, 6); assert.equal(a.weave.tpm.med, 5);
+  const a = Base.aggregate([4, 4.5, 5, 5, 5.5, 6].map(x => log(x, .8))); assert.equal(a.play.n, 6); assert.equal(a.play.cls, "Hunter"); assert.equal(a.play.tpm.med, 5);
   const g = Base.goals({ ...log(2, .3), weave: { tpm: 2, wait: 2500, early: .5, slow: .5, bare: .3, multi: .3 } }, a).todo.map(t => t.title);
   for (const t of ['Weave into melee more often', 'Swing sooner after Auto Shot', 'Shoot before you walk in', 'Swap some Aimed Shots for Multi-Shot']) assert.ok(g.includes(t), t);
-  assert.equal(Base.aggregate([1, 2].map(x => log(x, .8))).weave, undefined);
+  assert.equal(Base.aggregate([1, 2].map(x => log(x, .8))).play, undefined);
 });

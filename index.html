@@ -57,7 +57,7 @@ header button{min-height:44px;background:none;border:1px solid #ffffff55;border-
 .why{margin:10px 0}.why div{display:grid;grid-template-columns:minmax(0,9.5em) minmax(0,1fr) 4em;gap:10px;align-items:center;min-height:38px}.why i{display:block;height:18px;position:relative;background:linear-gradient(var(--line),var(--line)) center/1px 100% no-repeat}.why u{position:absolute;top:0;bottom:0;background:var(--them);border-radius:4px 0 0 4px;right:50%}.why u.up{background:var(--you);border-radius:0 4px 4px 0;right:auto;left:50%}.why span:last-child{text-align:right;font-weight:600}
 svg text{fill:var(--soft);font-size:13px}.chart{position:relative;margin:10px 0}.chart svg{display:block;width:100%;height:240px}
 #pop{position:fixed;z-index:20;pointer-events:none;background:var(--ink);color:var(--bg);padding:7px 10px;border-radius:6px;font-size:14px;line-height:1.35;max-width:250px}
-table{border-collapse:collapse;width:100%}th{font-weight:600;color:var(--soft);font-size:14px;text-align:right;padding:6px 8px;white-space:nowrap}td{border-top:1px solid var(--line);padding:7px 8px;text-align:right;vertical-align:middle}th:first-child,td:first-child{text-align:left;padding-left:0}.spells td:first-child{min-width:230px;max-width:460px;white-space:normal}.two{display:grid;gap:0;justify-items:end}
+table{border-collapse:collapse;width:100%}th{font-weight:600;color:var(--soft);font-size:14px;text-align:right;padding:6px 8px;white-space:nowrap}td{border-top:1px solid var(--line);padding:7px 8px;text-align:right;vertical-align:middle}th:first-child,td:first-child{text-align:left;padding-left:0}.spells td:first-child{min-width:200px;max-width:460px;white-space:normal;padding-right:14px}.spells td:not(:first-child) .two{width:max-content;margin-left:auto}.two{display:grid;gap:0;justify-items:end}
 .ab{display:flex;gap:9px;align-items:center;font-weight:600}.ic{width:28px;height:28px;flex:none;border-radius:4px;background:var(--field);display:grid;place-items:center;font:700 13px/1 "Barlow Condensed",sans-serif;color:var(--ink);overflow:hidden;position:relative}.ic img{position:absolute;inset:0;width:100%;height:100%}
 .neg{color:light-dark(#b43f0c,#f08a57);font-weight:600}.pos{color:light-dark(#1459ae,#7fb4f2);font-weight:600}
 @media(max-width:800px){.cols{grid-template-columns:minmax(0,1fr)}.big{grid-template-columns:repeat(2,minmax(0,1fr))}.bar{position:static}}
@@ -113,7 +113,7 @@ table{border-collapse:collapse;width:100%}th{font-weight:600;color:var(--soft);f
   <p class="soft small" id="f-help"></p><div id="fr" aria-live="polite"></div>
 </div>
 </section>
-<p class="small soft wrap" id="ver">Version 14225ee</p>
+<p class="small soft wrap" id="ver">Version f91cf6c</p>
 </main>
 <div id="pop" hidden></div>
 <script>
@@ -125,8 +125,8 @@ const Core = (() => {
   const AUTO_NAMES = new Set(['Melee', 'Attack', 'Auto Shot', 'Shoot']);
   // Abilities that do not use the global cooldown (or queue on the next swing). Used only for the idle-time estimate.
   const OFF_GCD = new Set(['Raptor Strike', 'Heroic Strike', 'Cleave', 'Maul', 'Rapid Fire', 'Blood Fury', 'Berserking',
-    'Stoneform', 'Cold Blood', 'Adrenaline Rush', 'Nature\'s Swiftness', 'Presence of Mind', 'Arcane Power', 'Combustion',
-    'Elemental Mastery', 'Inner Focus', 'Death Wish', 'Bloodrage', 'Recklessness', 'Readiness', 'Healthstone', 'Kick', 'Pummel',
+    'Stoneform', 'Cold Blood', 'Premeditation', 'Vanish', 'Stealth', 'Sprint', 'Evasion', 'Riposte', 'Thistle Tea', 'Restore Energy', 'Nature\'s Swiftness', 'Presence of Mind', 'Arcane Power', 'Combustion',
+    'Elemental Mastery', 'Inner Focus', 'Death Wish', 'Bloodrage', 'Recklessness', 'Readiness', 'Healthstone', 'Pummel',
     'Counterspell', 'Feign Death', 'Tiger\'s Fury', 'Divine Favor']);
   const base = n => String(n).replace(/ \(Rank \d+\)$/, '');      // Forever puts the rank in the name
   const isOffGcd = n => OFF_GCD.has(base(n)) || /potion|rune|trinket|gem$/i.test(n);
@@ -222,12 +222,14 @@ const Core = (() => {
       if (e.type !== 'cast') continue;
       const b = pending.get(a.key); pending.delete(a.key);
       const t = T(e.timestamp);
-      const mana = (e.classResources || []).find(r => r.type === 0 && r.max > 0);
+      const mana = (e.classResources || []).find(r => r.type === 0 && r.max > 0), mine = !a.pet && (e.resourceActor ?? 1) === 1, pool = mine && (e.classResources || []).find(r => r.type === 3 && r.max > 0), pts = mine && (e.classResources || []).find(r => r.type === 4), tenth = pool?.max > 300 ? 10 : 1;
       casts.push({
         t, begin: b != null && t - b < 12000 ? b : t, key: a.key, id: a.id, pet: a.pet,
         auto: AUTO_IDS.has(a.id) || AUTO_NAMES.has(a.name),
         target: e.targetID != null && e.targetID > 0 ? actors.get(e.targetID)?.name || null : null,
-        mana: mana && !a.pet && (e.resourceActor ?? 1) === 1 ? mana.amount / mana.max : null, ap: !a.pet && (e.resourceActor ?? 1) === 1 && e.attackPower || null
+        mana: mana && !a.pet && (e.resourceActor ?? 1) === 1 ? mana.amount / mana.max : null, ap: !a.pet && (e.resourceActor ?? 1) === 1 && e.attackPower || null,
+        // Energy and combo points just before the cast. Points are only logged on finishers.
+        ...(pool ? { energy: { now: pool.amount / tenth, max: pool.max / tenth } } : {}), ...(pts ? { cp: pts.amount } : {})
       });
     }
     const dmg = raw.damage.filter(e => e.type === 'damage' && !e.targetIsFriendly).map(e => {
@@ -319,7 +321,10 @@ const Core = (() => {
   }
 
   /* ---- numbers for one player in one time window ---- */
+  const gcdOf = p => p.cls === 'Rogue' || p.cls === 'Druid' && /feral/i.test(p.spec) && p.buffs['Cat Form'] ? 1000 : 1500;
+  const onEnergy = p => gcdOf(p) === 1000;               // these players wait for energy, so a pause between casts isn't a mistake by itself
   function measure(p, a, b) {
+    const GCD = gcdOf(p);
     b = Math.min(b, p.dur); const span = Math.max(1, b - a), min = span / 60000, sec = span / 1000;
     const inW = e => e.t >= a && e.t <= b;
     const abilities = {};
@@ -342,8 +347,8 @@ const Core = (() => {
       x.next = top ? { key: top[0], share: top[1] / sum(Object.values(next)) } : null;
     }
     // Idle estimate: time not covered by a 1.5 s global cooldown or a cast bar.
-    const busy = union(own.filter(c => !isOffGcd(c.key)).map(c => [Math.max(a, c.begin), Math.min(b, Math.max(c.begin + 1500, c.t))]));
-    const holes = []; let at = a; for (const [x, y] of [...busy, [b, b]]) { if (x - at >= 1500) holes.push([at, x]); at = Math.max(at, y); }
+    const busy = union(own.filter(c => !isOffGcd(c.key)).map(c => [Math.max(a, c.begin), Math.min(b, Math.max(c.begin + GCD, c.t))]));
+    const holes = []; let at = a; for (const [x, y] of [...busy, [b, b]]) { if (x - at >= GCD) holes.push([at, x]); at = Math.max(at, y); }
     const idle = span - length(busy);
 
     const buffs = {};
@@ -469,7 +474,7 @@ const Core = (() => {
     if (bare.length) add(todo, { tab: 'gear', title: 'Enchant your ' + bare.join(', '), text: `${who} has an enchant there and you don't.` });
     const stone = [15, 16].filter(i => Q.gear[i]?.temp && P.gear[i] && !P.gear[i].temp);
     if (stone.length) add(todo, { tab: 'gear', title: 'Put a stone or oil on your weapon', text: `${who} had ${Q.gear[stone[0]].temp}.` });
-    if (you.idleShare - them.idleShare > 0.04) add(todo, { tab: 'casts', title: 'Close the gaps between casts', text: `You pressed nothing for about ${pct(you.idleShare)} of the time, ${who} about ${pct(them.idleShare)}.` + (you.holes[0] ? ` Your longest gap was ${f1((you.holes[0][1] - you.holes[0][0]) / 1000)} s at ${clock(you.holes[0][0])}.` : '') });
+    if (you.idleShare - them.idleShare > 0.04 && !onEnergy(P)) add(todo, { tab: 'casts', title: 'Close the gaps between casts', text: `You pressed nothing for about ${pct(you.idleShare)} of the time, ${who} about ${pct(them.idleShare)}.` + (you.holes[0] ? ` Your longest gap was ${f1((you.holes[0][1] - you.holes[0][0]) / 1000)} s at ${clock(you.holes[0][0])}.` : '') });
     if (you.deaths.length && !them.deaths.length) add(todo, { tab: 'casts', title: 'Stay alive', text: `You died at ${you.deaths.map(clock).join(' and ')}. ${who} didn't die.` });
     const ranks = Object.keys(you.abilities).filter(k => { const x = you.abilities[k], y = them.abilities[k]; return y && !x.auto && !x.pet && x.landed && y.landed && ![...x.ids].some(i => y.ids.has(i)); });
     if (ranks.length) add(todo, { tab: 'damage', title: 'Check your spell ranks', text: `Your ${ranks.join(', ')} ${ranks.length > 1 ? 'have different spell IDs' : 'has a different spell ID'} from theirs. That often means a different rank.` });
@@ -486,7 +491,7 @@ const Core = (() => {
     return { todo, good, notes, ilvl: [la, lb] };
   }
 
-  return { SETUP, HANDS, treeOf, talentGap, handsOf, sameSetup, SLOTS, base, isOffGcd, parseUrl, sharedEncounters, bestAttempt, findDetails, normalize, measure, explain, critLuck, align, advise, union, length, clip, median, clock, f0, f1, pct };
+  return { gcdOf, onEnergy, SETUP, HANDS, treeOf, talentGap, handsOf, sameSetup, SLOTS, base, isOffGcd, parseUrl, sharedEncounters, bestAttempt, findDetails, normalize, measure, explain, critLuck, align, advise, union, length, clip, median, clock, f0, f1, pct };
 })();
 if (typeof module !== 'undefined') module.exports = Core;
 
@@ -497,6 +502,8 @@ const Base = (() => {
   const range = a => ({ lo: q(a, .25), med: q(a, .5), hi: q(a, .75) });
   const CONSUME = /elixir|flask|potion|well fed|juju|scroll of|weightstone|sharpening|mana oil|wizard oil|mageblood|firewater|r\.o\.i\.d\.s|ground scorpok|cerebral cortex|lung juice|gizzard|dumpling|spirit of zanza|swiftness of zanza|sheen of zanza|increased (stamina|agility|strength|intellect|spirit)|food|arcane elixir|greater armor|winterfall|dark rune|demonic rune|bandage|healthstone|sapper|dynamite|grenade/i;
   const isConsume = n => CONSUME.test(n);
+  const classes = () => typeof Classes !== 'undefined' ? Classes : require('./classes.js');
+  const playOf = l => l.play || l.weave || null, modOf = l => classes().of(l) || (l.weave ? classes().ALL.Hunter : null);      // weave: the name used on 24 December 2026, when only Hunters had this
   const round = (n, d = 2) => n == null ? null : +n.toFixed(d);
 
   // Keep only what a baseline needs, so 100 logs take well under a megabyte.
@@ -504,11 +511,11 @@ const Base = (() => {
     const m = C.measure(p, 0, p.dur), ab = {};
     for (const [k, x] of Object.entries(m.abilities)) if (!x.pet && !/^Pet: /.test(k))
       ab[k] = { n: x.casts.length, cpm: round(x.cpm), hpm: round(x.attempts / m.min), first: x.first, gap: x.gap, dps: round(x.dps, 1), auto: !!x.auto };
-    const H = typeof Hunter !== 'undefined' ? Hunter : require('./hunter.js'), weave = H.slim(H.weave(p)), buffs = {};
+    const mod = classes().of(p), play = mod ? mod.slim(mod.play(p)) : null, buffs = {};
     for (const [n, v] of Object.entries(m.buffs)) buffs[n] = { up: round(v.up, 3), pull: v.pull, n: v.count };
     return {
       v: 2, tree: p.tree, hands: p.hands, name: p.name, code: p.code, fight: p.fightId, dur: p.dur, amt: amount ?? m.dps, cpm: round(m.castsPerMin), idle: round(m.idleShare, 3), crit: round(m.crit, 3), swaps: round(m.swaps, 1),
-      ...(weave ? { weave } : {}), ab, buffs, seq: m.own.map(c => [c.key, Math.round(c.begin)]),
+      ...(play ? { play } : {}), cls: p.cls, ab, buffs, seq: m.own.map(c => [c.key, Math.round(c.begin)]),
       gear: p.gear.filter(Boolean).map(g => ({ slot: g.slot, id: g.id, name: g.name, ilvl: g.ilvl, enchant: g.enchant, temp: g.temp })),
       talents: p.talents.length === 3 && p.talents.every(t => t.id <= 61) ? p.talents.map(t => t.id).join(' / ') : null
     };
@@ -521,7 +528,7 @@ const Base = (() => {
     const N = logs.length; if (!N) return null;
     const out = { n: N, amt: range(logs.map(l => l.amt)), dur: range(logs.map(l => l.dur)), cpm: range(logs.map(l => l.cpm)), idle: range(logs.map(l => l.idle)), crit: range(logs.map(l => l.crit)),
       swaps: range(logs.map(l => l.swaps)), ilvl: range(logs.map(ilvl).filter(Boolean)), ab: {}, buffs: {}, slots: [], talents: tally(logs.filter(l => l.talents).map(l => ({ k: l.talents }))) };
-    const wv = logs.map(l => l.weave).filter(Boolean); if (wv.length >= 5) { out.weave = { n: wv.length }; for (const k of ['tpm', 'wait', 'early', 'slow', 'bare', 'multi']) out.weave[k] = range(wv.map(w => w[k]).filter(v => v != null)); }
+    const mod = modOf(logs.find(playOf) || {}), pl = logs.map(playOf).filter(Boolean); if (mod && pl.length >= 5) { out.play = { n: pl.length, cls: mod.cls }; for (const { k } of mod.rows) out.play[k] = range(pl.map(w => w[k]).filter(v => v != null)); }
     for (const k of new Set(logs.flatMap(l => Object.keys(l.ab)))) {
       const u = logs.map(l => l.ab[k]).filter(x => x && (x.n || x.auto)); if (!u.length) continue;
       const times = logs.map(l => l.seq.filter(s => s[0] === k).map(s => s[1])).filter(t => t.length), uses = [];
@@ -602,14 +609,9 @@ const Base = (() => {
       if (s.temps.reduce((a, x) => a + x.n, 0) / s.n >= .5 && g.some(x => !x.temp)) todo.push({ tab: 'gear', title: `Put a stone or oil on your ${slot}`, text: `Most popular: ${s.temps[0].name} (${pct(s.temps[0].share)}).` });
     });
     if (bare.length) todo.push({ tab: 'gear', title: 'Enchant your ' + bare.map(x => x[0]).join(', '), text: 'Most popular choices. ' + bare.map(x => x[1]).join(', ') + '.' });
-    if (y.idle > b.idle.hi + .03) todo.push({ tab: 'when', title: 'Leave fewer gaps between casts', text: `Goal: about ${pct(b.idle.med)} of the fight not casting. You: about ${pct(y.idle)}.` });
-    if (b.weave && y.weave) {
-      const w = b.weave, m = y.weave, sec = v => f1(v / 1000) + ' s', put = (title, text) => todo.push({ tab: 'when', title, text });
-      if (w.tpm.med && m.tpm < w.tpm.lo * .95) put('Weave into melee more often', `Goal: ${f1(w.tpm.med)} trips a minute. You: ${f1(m.tpm)}.`);
-      if (w.wait.med && m.wait > w.wait.hi + 100) put('Swing sooner after Auto Shot', `Goal: ${sec(w.wait.med)}. You: ${sec(m.wait)}.`);
-      if (w.early.med != null && m.early > w.early.hi + .05) put('Shoot before you walk in', `You left a shot ready on ${pct(m.early)} of your trips. They do on ${pct(w.early.med)}.`);
-      if (w.multi.med != null && m.multi != null && m.multi < w.multi.lo - .05) put('Swap some Aimed Shots for Multi-Shot', `Multi-Shot is ${pct(w.multi.med)} of their Aimed Shot and Multi-Shot casts, and ${pct(m.multi)} of yours. The shorter cast lets them walk in sooner.`);
-    }
+    if (y.idle > b.idle.hi + .03 && y.cls !== 'Rogue') todo.push({ tab: 'when', title: 'Leave fewer gaps between casts', text: `Goal: about ${pct(b.idle.med)} of the fight not casting. You: about ${pct(y.idle)}.` });
+    const mine = playOf(y), mod = modOf(y);
+    if (b.play && mine && mod?.cls === b.play.cls) for (const r of mod.rows) { const g = b.play[r.k], m = mine[r.k]; if (r.aim && g?.med != null && m != null && r.aim.off(m, g)) todo.push({ tab: 'when', title: r.aim.title, text: r.aim.say(m, g) }); }
     todo.sort((x, z) => (z.impact || 0) - (x.impact || 0));
     return { todo, ok };
   }
@@ -661,7 +663,7 @@ const Base = (() => {
   const alike = (logs, me) => ({ logs: logs.filter(l => C.sameSetup(me, l).ok), known: logs.filter(l => l.tree).length });
   // True when your number for an ability is clearly under the usual range. Rare cooldowns are judged by uses, not by rate.
   const behind = (m, v) => v.share >= .5 && (!v.auto && v.n.med <= 6 ? (m?.n || 0) < Math.floor(v.n.lo) : (m ? (m.n ? m.cpm : m.hpm) : 0) < v.cpm.lo * .95);
-  return { alike, behind, summarize, aggregate, heat, opener, goals, collect, metricFor, isConsume, range, ilvl };
+  return { playOf, modOf, alike, behind, summarize, aggregate, heat, opener, goals, collect, metricFor, isConsume, range, ilvl };
 })();
 if (typeof module !== 'undefined') module.exports = Base;
 
@@ -750,10 +752,23 @@ const Rotation = (() => {
   const MELEE = new Set(['Raptor Strike', 'Mongoose Bite', 'Wing Clip', 'Counterattack', 'Strider Kick']);   // a Hunter has to step in for these, so waiting for one isn't a slow press
   const base = C.base;
   const WALK = 1100;                                    // from shooting range to melee, 8 yards, takes about this long
+  const classes = () => typeof Classes !== 'undefined' ? Classes : require('./classes.js');      // looked up late, because the class files use this one
   const AWAY = 10000;                                    // longer than this and you were probably forced to stop
   const q = (s, p) => s[Math.floor((s.length - 1) * p)], sorted = a => [...a].sort((x, y) => x - y), sum = a => a.reduce((x, y) => x + y, 0);
   const resource = p => p.cls === 'Rogue' || p.cls === 'Warrior' || (p.cls === 'Druid' && /feral|guardian/i.test(p.spec));
-  const gcdOf = p => p.cls === 'Rogue' || (p.cls === 'Druid' && /feral/i.test(p.spec) && p.buffs['Cat Form']) ? 1000 : 1500;
+  const gcdOf = C.gcdOf;
+
+  /* Time spent at full energy, where 10 energy a second goes to waste (20 with Adrenaline Rush). kit.cost and kit.back say what each ability takes and gives back.
+     Energy arrives 20 at a time, so half a step is allowed for. */
+  function full(p, kit) {
+    const l = p.casts.filter(c => !c.pet && c.energy).sort((x, y) => x.t - y.t), fast = C.union(Object.entries(p.buffs).filter(([k]) => base(k) === 'Adrenaline Rush').flatMap(([, b]) => b.bands)), out = [];
+    for (let i = 1; i < l.length; i++) {
+      const a = l[i - 1], b = l[i], dt = b.t - a.t, max = b.energy.max; if (dt <= 0 || dt > AWAY || b.energy.now < max - .5) continue;
+      const left = Math.min(max, Math.max(0, a.energy.now - (kit.cost(base(a.key)) || 0) + kit.back(base(a.key)))), came = (dt + C.length(C.clip(fast, a.t, b.t))) / 100, lost = left + came - max - 10; if (lost <= 0) continue;
+      const len = Math.min(dt, lost / came * dt); out.push({ t: b.t - len, len, lost });
+    }
+    return out;
+  }
 
   // Your own casts, with how long each one kept you busy.
   function timeline(p) {
@@ -797,7 +812,9 @@ const Rotation = (() => {
     const T = [timeline(P), timeline(Q)], sides = [P, Q], gcd = T[0].gcd;
     const bars = new Set(T.flatMap(t => t.own).filter(c => c.t - c.begin > 300).map(c => c.key));
     const seqs = [...T.map(t => t.own.map(c => [c.key, c.begin, c.t])), ...extra.map(s => s.filter(c => !bars.has(c[0])))];
-    const cd = cooldowns(seqs, gcd), dot = {};
+    const cd = cooldowns(seqs, gcd), dot = {}, m = classes().both(P, Q);
+    // A class with its own review knows its cooldowns, so they aren't guessed.
+    if (m?.cooldown) for (const k of new Set(T.flatMap(t => t.own.map(c => c.key)))) { const v = sides.map(p => m.cooldown(base(k), p)).filter(x => x != null); if (v.length) cd[k] = Math.min(...v); }
     for (const p of sides) for (const [k, d] of Object.entries(p.debuffs)) {
       const n = p.dmg.filter(e => e.key === k), len = sorted(d.own.filter(b => b[1] < p.dur - 50).map(b => b[1] - b[0]));
       if (len.length >= 3 && n.length && n.filter(e => e.tick).length / n.length > .6) dot[k] = Math.min(dot[k] || 1e9, q(len, .25));
@@ -832,7 +849,7 @@ const Rotation = (() => {
   }
 
   function review(p, t, facts, fill) {
-    const { on, off, own, gcd } = t, out = [], cast = {}, energy = resource(p);
+    const { on, off, own, gcd } = t, out = [], cast = {}, energy = resource(p), pool = energy && own.some(c => c.energy) ? classes().of(p)?.pool?.(p) : null;
     for (const c of own) (cast[c.key] ||= []).push(c);
     const lastBefore = (k, s) => { let r = null; for (const c of cast[k] || []) if (c.t <= s) r = c.t; else break; return r; };
     const readyAt = (k, s) => { let r = 0; for (const x of [k, ...facts[k].share]) { const l = lastBefore(x, s); if (l != null) r = Math.max(r, l + (x === k ? facts[k].every : facts[x].cd) + 150); } return r; };
@@ -852,11 +869,19 @@ const Rotation = (() => {
       if (gap > 0) {
         if (gap >= AWAY || (c.last && gap > 4000)) away += gap;
         else { empty += gap;
+          if (pool) { /* judged below by how long the energy bar was full */ } else
           if (gap < 1000) { if (gap > 100) out.push({ kind: 'small', t: at, len: gap, cost: gap * price(at) }); }
           else { const up = onCds.filter(k => isUp(k, at + 300)).sort((x, y) => facts[y].v - facts[x].v).slice(0, 3), stop = (p.stopped || []).find(x => x.begin >= at - 50 && x.begin < c.begin), m = manaAt(at);
             out.push({ kind: 'gap', t: at, len: gap, cost: gap * price(at + 300), up, stopped: stop?.key || null, lowMana: m != null && m < .1, missed: Math.max(1, Math.round(gap / gcd)) }); } }
       }
       at = Math.max(at, c.end); if (at >= dead) break;
+    }
+
+    // 1b. Energy classes: waiting for energy costs nothing, a full bar does. Priced at what your energy usually buys.
+    if (pool) {
+      const paid = own.filter(c => pool.cost(base(c.key)) > 0), spent = sum(paid.map(c => pool.cost(base(c.key)))), keys = new Set(paid.map(c => c.key)), worth = spent ? sum(p.dmg.filter(e => !e.pet && keys.has(e.key)).map(e => e.amt)) / spent : 0;
+      const b = C.median(paid.filter(c => pool.builder(base(c.key))).map(c => pool.cost(base(c.key)))) || 45;
+      for (const x of full(p, pool)) if (x.t < dead) out.push({ kind: 'cap', ...x, cost: x.lost * worth, builds: x.lost / b });
     }
 
     // 2. A weaker choice. Casting Y first makes X wait for Y, and the other way round, so the dearer wait should go first.
@@ -896,18 +921,18 @@ const Rotation = (() => {
       const x = facts[k], end = Math.min(p.dur, dead), l = cast[k].filter(c => c.t <= end); let idle = 0, prev = 0; for (const c of l) { idle += Math.max(0, c.t - prev); prev = c.t + x.cd; } idle += Math.max(0, end - prev);
       return { key: k, n: l.length, most: Math.max(l.length, Math.floor(end / x.cd) + 1), cd: x.cd, idle, situational: x.situational, v: x.v };
     });
-    return { list: out.sort((x, y) => y.cost - x.cost), use, away, empty, quiet, energy, gcd, casts: on.length };
+    return { list: out.sort((x, y) => y.cost - x.cost), use, away, empty, quiet, energy, pool: !!pool, gcd, casts: on.length };
   }
 
   // Mistakes inside one part of the fight, added up by kind.
   function totals(r, a, b) {
-    const list = r.list.filter(x => x.t >= a && x.t <= b), by = { gap: 0, small: 0, choice: 0, late: 0, early: 0, waste: 0, auto: 0 }; for (const x of list) by[x.kind] += x.cost;
-    return { list, by, cost: sum(Object.values(by)), missed: sum(list.filter(x => x.kind === 'gap' && !x.lowMana).map(x => x.missed)), n: k => list.filter(x => x.kind === k).length };
+    const list = r.list.filter(x => x.t >= a && x.t <= b), by = { gap: 0, cap: 0, small: 0, choice: 0, late: 0, early: 0, waste: 0, auto: 0 }; for (const x of list) by[x.kind] += x.cost;
+    return { list, by, cost: sum(Object.values(by)), missed: r.pool ? Math.round(sum(list.filter(x => x.kind === 'cap').map(x => x.builds))) : sum(list.filter(x => x.kind === 'gap' && !x.lowMana).map(x => x.missed)), n: k => list.filter(x => x.kind === k).length };
   }
   // The same mistake made many times is one habit.
   function habits(list) {
     const m = new Map();
-    for (const x of list) { const id = x.kind === 'gap' ? (x.lowMana ? 'mana' : 'gap') : x.kind === 'small' ? 'small' : [x.kind, x.key, x.x, x.by].join('|'), h = m.get(id) || { ...x, id, cost: 0, n: 0, at: [], total: 0, missedAll: 0 }; h.cost += x.cost; h.n++; h.at.push(x.t); h.total += x.len || 0; h.missedAll += x.missed || 0; h.ran = (h.ran || 0) + (x.ticks || 0); h.could = (h.could || 0) + (x.full || 0); m.set(id, h); }
+    for (const x of list) { const id = x.kind === 'gap' ? (x.lowMana ? 'mana' : 'gap') : x.kind === 'small' ? 'small' : [x.kind, x.key, x.x, x.by].join('|'), h = m.get(id) || { ...x, id, cost: 0, n: 0, at: [], total: 0, missedAll: 0 }; h.cost += x.cost; h.n++; h.at.push(x.t); h.total += x.len || 0; h.missedAll += x.missed || 0; h.lostAll = (h.lostAll || 0) + (x.lost || 0); h.buildsAll = (h.buildsAll || 0) + (x.builds || 0); h.ran = (h.ran || 0) + (x.ticks || 0); h.could = (h.could || 0) + (x.full || 0); m.set(id, h); }
     return [...m.values()].map(h => ({ ...h, at: sorted(h.at) })).sort((x, y) => y.cost - x.cost);
   }
   // What was going on between a and b: how far you moved, what the enemies cast and what hit you.
@@ -934,12 +959,35 @@ const Rotation = (() => {
     return { yards: (p.pos || []).length ? moved(p, Math.max(a, p.pos[0].t), b) : null, took: p.taken ? sum(t.map(x => x.amt)) : null, hits, foes, known: !!p.foes };
   }
   function both(P, Q, extra) { const k = kit(P, Q, extra); return { a: review(P, k.T[0], k.facts[0], k.fill[0]), b: review(Q, k.T[1], k.facts[1], k.fill[1]), facts: k.facts, cd: k.cd, dot: k.dot, share: k.share }; }
-  return { both, scene, conditions, totals, habits, cooldowns, sharing, timeline };
+  return { full, both, scene, conditions, totals, habits, cooldowns, sharing, timeline };
 })();
 if (typeof module !== 'undefined') module.exports = Rotation;
 
-/* hunter-data.js: Hunter talents and weapon numbers. Made from the WoWSims Forever project's game data (github.com/wowsims/forever, MIT licence), 24 December 2026.
-   TALENTS: [name, tree, most points, what each point does]. IDS: the talent numbers logs use (build 1.60.1.71619). WEAPONS: item ID: [lowest hit, highest hit, speed], item level 45 and up. */
+/* talents.js: reads a log's talent numbers into names. Every class with a data file uses it. No page code. */
+const Talents = {
+  from({ TALENTS, IDS }, trees) {
+    const T = new Map(TALENTS.map(([name, tree, max, text]) => [name, { name, tree: trees[tree], max, text }]));
+    // tree: {talent number: points}. unknown holds the numbers that aren't in the list.
+    function read(tree) {
+      if (!tree) return null; const pts = {}, unknown = []; let total = 0;
+      for (const [id, n] of Object.entries(tree)) { total += n; const t = T.get(IDS[id]); if (t) pts[t.name] = Math.min(t.max, (pts[t.name] || 0) + n); else unknown.push([+id, n]); }
+      return { pts, unknown, total, has: n => pts[n] || 0 };
+    }
+    return { T, IDS, read, textOf: (name, n) => { const t = T.get(name); return t.text[Math.min(Math.max(n, 1), t.text.length) - 1]; } };
+  },
+  // The share of the logged attack power that comes from the main hand: 14 x its average hit / its normalised speed. The rule and the dagger and one-hand speeds come from the WoWSims Forever evidence note EV-0086. The others are Classic's, checked against a real Hunter log.
+  NORM: { 0: 2.8, 1: 2.4, 2: 3.3, D: 1.7 },
+  fromWeapon(w, flat = 0) { return Math.floor(14 * ((w[0] + w[1]) / 2 + flat) / Talents.NORM[w[3]]); }
+};
+if (typeof module !== 'undefined') module.exports = Talents;
+
+/* weapons.js: Made from the WoWSims Forever project's game data (github.com/wowsims/forever, MIT licence, see THIRD-PARTY.txt), 24 December 2026.
+   item ID: [lowest hit, highest hit, speed, kind], item level 45 and up. kind: 0 ranged, 1 one-handed, 2 two-handed, 'D' dagger. */
+const Weapons = {"647":[155,233,3.6,2],"754":[53,99,2.4,1],"809":[70,130,2.7,1],"810":[58,108,2.1,1],"811":[78,146,2.7,1],"812":[94,142,3.1,2],"871":[37,69,1.5,1],"943":[89,134,2.4,2],"944":[109,164,3.2,2],"1263":[158,238,3.5,2],"1604":[118,178,3.6,2],"1607":[141,213,3.8,2],"1608":[53,99,2.7,1],"1639":[85,128,2.8,2],"1680":[97,146,3.4,2],"1720":[109,165,3.4,2],"1721":[60,112,2.4,1],"1728":[96,178,2.9,1],"1994":[34,64,1.8,1],"2099":[66,124,2.9,0],"2100":[52,98,2.7,0],"2163":[49,91,1.8,"D"],"2164":[42,80,1.8,"D"],"2243":[33,62,1.6,1],"2244":[80,149,2.8,1],"2291":[136,205,3.6,2],"2801":[96,145,2,2],"2815":[40,75,1.9,1],"2824":[57,107,2.7,0],"2915":[151,227,3.8,2],"3208":[104,157,3.5,2],"4088":[29,55,1.5,"D"],"4089":[36,67,2.3,0],"4090":[37,69,1.7,1],"4091":[42,78,1.9,"D"],"4134":[48,73,2.3,2],"4987":[46,87,2.5,1],"5267":[43,81,1.5,"D"],"5616":[35,66,1.6,"D"],"6622":[81,151,2.8,1],"6660":[33,62,1.3,"D"],"7943":[46,87,2.5,1],"7944":[34,63,1.7,1],"7945":[49,93,2.6,1],"7946":[32,61,1.6,1],"7947":[36,67,1.7,"D"],"7954":[53,99,2.4,1],"7959":[128,193,3.7,2],"7960":[122,184,3.4,2],"7961":[36,68,1.6,1],"8190":[38,71,1.5,1],"8199":[90,136,3.1,2],"8708":[54,101,2.1,1],"9359":[49,91,2.3,1],"9372":[108,163,2.6,2],"9379":[39,74,1.7,1],"9412":[44,84,2.6,0],"9413":[126,190,3.7,2],"9416":[88,133,2.7,2],"9418":[133,200,3.9,2],"9419":[32,60,2.2,1],"9423":[79,119,2.5,2],"9465":[38,71,1.8,1],"9467":[40,76,1.8,"D"],"9475":[99,149,2.9,2],"9477":[118,178,3.4,2],"9478":[63,117,2.7,1],"9480":[100,151,3,2],"9481":[109,164,3.2,2],"9482":[56,85,2.3,2],"9511":[39,73,1.8,1],"9527":[59,90,2.7,2],"9639":[63,117,2.7,1],"9651":[59,111,2.7,1],"9683":[85,128,3.7,2],"9684":[51,95,2.4,1],"9686":[55,103,2.6,1],"10623":[47,88,2.1,1],"10624":[36,67,2.1,0],"10625":[32,60,1.4,"D"],"10626":[128,193,3.7,2],"10627":[112,168,3.4,2],"10628":[94,141,2.8,2],"10652":[88,133,2.8,2],"10696":[50,93,2,1],"10697":[37,70,1.5,"D"],"10698":[104,157,2.8,2],"10703":[35,66,1.9,"D"],"10744":[40,75,1.9,1],"10750":[40,75,1.6,"D"],"10797":[54,101,2.2,1],"10799":[106,159,3,2],"10803":[52,98,2.1,1],"10804":[47,89,1.9,1],"10805":[55,103,2.2,1],"10826":[68,103,3.1,2],"10828":[38,72,1.5,"D"],"10837":[62,116,2.4,1],"10838":[60,112,2.4,1],"10844":[94,142,3.4,2],"10847":[72,135,2.5,1],"11086":[44,83,1.9,1],"11120":[64,120,2.8,1],"11307":[43,80,2.8,0],"11308":[32,59,2,0],"11603":[33,62,1.4,1],"11607":[101,153,2.6,2],"11608":[140,211,3.7,2],"11628":[34,64,1.8,0],"11629":[44,82,2.3,0],"11635":[35,65,1.4,"D"],"11684":[73,136,2.4,1],"11702":[61,114,2.4,1],"11744":[38,72,1.5,1],"11750":[79,119,2.9,2],"11784":[39,73,2.4,1],"11786":[123,185,3.2,2],"11803":[123,185,3.2,2],"11805":[51,96,2,1],"11809":[127,191,3.3,2],"11816":[100,150,2.6,2],"11817":[67,125,2.6,1],"11856":[33,63,1.8,"D"],"11857":[65,99,3.1,2],"11863":[30,57,1.4,1],"11864":[87,131,2.7,2],"11902":[46,87,1.8,1],"11906":[48,90,2.1,1],"11907":[112,169,3.3,2],"11920":[57,106,2.2,1],"11921":[105,159,2.7,2],"11922":[26,49,1.5,"D"],"11923":[47,88,2.7,1],"11931":[149,225,3.7,2],"11932":[99,149,3.3,2],"11964":[36,68,1.6,1],"12000":[82,123,2.4,2],"12061":[60,112,2.4,1],"12062":[35,65,1.4,"D"],"12243":[108,162,2.9,2],"12463":[99,149,2.7,2],"12469":[82,124,2.5,2],"12527":[66,124,2.7,1],"12528":[122,184,3.4,2],"12531":[42,80,1.8,"D"],"12532":[97,146,3.4,2],"12535":[47,89,1.9,1],"12582":[49,93,1.8,"D"],"12583":[151,227,3.5,2],"12584":[138,207,2.9,1],"12590":[54,101,1.7,"D"],"12592":[166,250,3.5,2],"12621":[76,142,2.8,1],"12651":[77,117,3.2,0],"12653":[46,87,2.2,0],"12709":[37,70,1.3,"D"],"12764":[116,175,3.6,2],"12769":[100,151,2.7,2],"12772":[100,151,3,2],"12773":[43,81,1.9,1],"12774":[53,100,2.1,1],"12775":[121,183,3.5,2],"12776":[135,203,3.5,2],"12777":[62,116,2.4,1],"12781":[65,123,2.5,1],"12782":[131,197,3.3,2],"12783":[55,102,1.9,"D"],"12784":[153,256,3.8,2],"12790":[146,220,3.4,2],"12791":[51,95,2,"D"],"12792":[60,113,2.5,1],"12794":[46,86,1.6,1],"12795":[35,67,1.3,1],"12796":[163,246,3.8,2],"12797":[81,151,2.8,1],"12798":[69,129,2.4,1],"12802":[131,197,3.2,2],"12939":[52,97,1.8,1],"12940":[81,151,2.8,1],"12969":[155,233,3.6,2],"13000":[140,210,3.3,2],"13003":[123,185,3.2,2],"13006":[80,149,2.8,1],"13014":[46,87,1.9,1],"13015":[53,99,1.9,1],"13018":[127,191,3.8,2],"13021":[34,64,2,0],"13022":[53,100,2.7,0],"13023":[40,76,1.8,0],"13026":[57,107,2.7,1],"13027":[66,124,2.7,1],"13028":[59,110,2.1,1],"13035":[57,107,2.5,1],"13036":[71,132,2.7,1],"13039":[52,79,2.6,0],"13040":[71,108,3.1,0],"13043":[112,169,3.3,2],"13044":[121,182,3.1,2],"13046":[107,162,3.1,2],"13047":[147,221,3.7,2],"13052":[108,162,3,2],"13053":[115,173,2.8,2],"13055":[94,141,2.8,2],"13056":[108,162,2.8,2],"13059":[118,178,3.3,2],"13060":[90,136,2.2,2],"13139":[49,92,2.7,0],"13146":[48,89,2.3,0],"13161":[65,98,2.1,2],"13163":[140,210,3.3,2],"13167":[135,204,3.3,2],"13182":[55,103,2.1,1],"13183":[52,98,1.9,1],"13198":[49,93,1.8,1],"13204":[49,93,1.8,1],"13218":[45,84,1.6,"D"],"13246":[62,117,2.2,1],"13249":[94,142,3,2],"13262":[179,269,3,2],"13285":[159,239,4,2],"13286":[77,144,2.9,1],"13348":[163,246,3.8,2],"13349":[46,86,2.4,1],"13360":[29,54,1.5,"D"],"13361":[72,135,2.5,1],"13368":[40,74,1.4,"D"],"13372":[160,241,3.9,2],"13380":[63,118,2.9,0],"13393":[158,238,3.8,2],"13399":[51,96,1.8,1],"13401":[49,93,1.8,1],"13408":[42,78,1.6,1],"13474":[34,64,1.9,0],"13505":[171,257,3.6,2],"13937":[100,151,2.9,2],"13952":[16,65,2,1],"13953":[45,85,1.6,1],"13964":[30,57,1.6,"D"],"13982":[142,214,3.3,2],"13983":[144,217,3.4,2],"13984":[43,81,1.5,"D"],"14024":[39,73,1.4,"D"],"14487":[68,127,2.4,1],"14531":[137,206,3.4,2],"14541":[87,132,2.1,2],"14555":[41,77,1.3,"D"],"14576":[73,137,2.7,1],"15215":[46,87,2.5,1],"15216":[34,63,1.6,1],"15217":[45,84,2,1],"15218":[54,102,2.3,1],"15219":[39,73,1.6,1],"15220":[57,106,2.2,1],"15221":[59,111,2.2,1],"15227":[49,91,2.4,1],"15228":[62,115,2.8,1],"15229":[48,90,2.1,1],"15235":[42,78,2.1,1],"15236":[47,89,2.2,1],"15237":[59,111,2.6,1],"15238":[55,104,2.3,1],"15239":[51,95,2,1],"15240":[61,115,2.3,1],"15245":[33,62,1.6,"D"],"15246":[46,87,1.8,"D"],"15247":[45,85,1.7,"D"],"15252":[112,169,3.7,2],"15253":[113,170,3.5,2],"15254":[110,166,3.3,2],"15255":[120,181,3.4,2],"15256":[139,209,3.8,2],"15257":[84,127,2.2,2],"15258":[109,164,2.7,2],"15262":[97,146,3.4,2],"15263":[83,126,2.7,2],"15264":[107,162,3.1,2],"15265":[100,151,2.8,2],"15266":[125,188,3.3,2],"15267":[133,200,3.4,2],"15270":[91,137,3.2,2],"15271":[132,198,3.8,2],"15272":[91,138,2.5,2],"15273":[109,165,2.8,2],"15274":[84,126,2.6,2],"15275":[120,181,3.6,2],"15276":[122,184,3.4,2],"15278":[97,146,2.6,2],"15287":[32,60,2.2,0],"15288":[51,96,2.6,0],"15289":[48,91,2.3,0],"15291":[44,84,2.7,0],"15294":[48,90,2.8,0],"15295":[41,77,2.3,0],"15296":[35,65,1.7,0],"15323":[37,70,2.3,0],"15324":[45,85,2.5,0],"15325":[43,80,2.2,0],"15418":[133,201,3.1,2],"15705":[62,115,2.6,1],"15706":[35,66,1.5,"D"],"15782":[55,103,2.2,1],"15783":[42,79,1.7,"D"],"15800":[50,95,2.1,1],"15801":[33,63,2.1,1],"15806":[50,94,1.8,1],"15814":[50,93,2,1],"15853":[63,118,2.3,1],"15854":[73,110,2.4,2],"15862":[49,92,2.2,1],"15863":[24,45,1.6,1],"15995":[42,79,2.5,0],"16004":[53,100,2.7,0],"16007":[65,122,3,0],"16039":[133,200,3.3,2],"16345":[138,207,2.9,1],"16622":[52,97,2.8,0],"16769":[54,101,2.5,1],"16992":[52,98,2.7,0],"16996":[55,104,2.5,0],"17002":[61,114,2.4,1],"17003":[68,128,2.7,1],"17004":[70,106,2.5,2],"17015":[71,134,2.4,1],"17016":[71,134,2.4,1],"17055":[46,86,1.9,1],"17068":[104,195,2.9,1],"17073":[175,263,3.5,2],"17075":[93,175,2.6,1],"17142":[52,61,1.1,"D"],"17182":[223,372,3.7,2],"17193":[188,283,3.7,2],"17223":[147,221,3.1,2],"17705":[66,124,2.7,1],"17710":[26,50,1.6,"D"],"17717":[48,89,2.5,0],"17719":[36,67,2.2,1],"17730":[117,176,3.2,2],"17738":[43,81,1.8,1],"17743":[103,156,3.8,2],"17752":[39,74,1.7,"D"],"17753":[53,100,2.8,0],"17766":[126,190,3.4,2],"17780":[21,57,1.5,"D"],"17943":[44,83,1.8,1],"18044":[71,132,2.7,1],"18048":[44,82,2.4,1],"18082":[67,101,2.7,2],"18202":[54,101,1.5,1],"18203":[54,101,1.5,1],"18282":[64,120,2.5,0],"18310":[65,121,2.4,1],"18311":[82,124,2.8,2],"18321":[41,78,2.3,1],"18323":[50,93,2.4,0],"18324":[123,185,3.1,2],"18347":[53,99,1.9,1],"18348":[82,124,2,1],"18353":[93,140,3,2],"18372":[26,50,1.4,"D"],"18376":[62,117,2.2,1],"18388":[73,111,2.9,0],"18392":[37,69,1.3,"D"],"18396":[38,71,2,1],"18410":[99,149,2.8,2],"18420":[129,194,3,2],"18460":[48,91,2.5,0],"18462":[45,84,1.8,1],"18463":[60,112,2.4,1],"18481":[119,179,3.2,2],"18482":[61,62,2.2,0],"18484":[67,125,2.4,1],"18491":[26,49,1.5,"D"],"18498":[52,98,1.9,1],"18502":[123,185,2.9,2],"18520":[138,207,3.2,2],"18531":[135,204,3.2,2],"18534":[86,130,2.7,2],"18538":[128,193,2.7,2],"18608":[89,155,3,2],"18609":[134,222,3,2],"18671":[71,134,2.6,1],"18680":[61,114,2.8,0],"18683":[70,131,2.5,1],"18713":[89,166,2.9,0],"18715":[187,282,3.2,2],"18717":[86,130,2.7,2],"18725":[137,206,3.4,2],"18729":[70,71,2.3,0],"18737":[48,90,1.7,1],"18738":[82,124,3.3,0],"18755":[57,108,2.6,0],"18758":[51,96,1.8,"D"],"18759":[131,197,3.1,2],"18827":[138,207,2.9,1],"18828":[138,207,2.9,1],"18830":[235,353,3.8,2],"18831":[235,353,3.8,2],"18833":[66,100,1.8,0],"18835":[66,100,1.8,0],"18836":[107,162,2.9,0],"18837":[107,162,2.9,0],"18838":[95,143,2,"D"],"18840":[95,143,2,"D"],"18843":[138,207,2.9,1],"18844":[138,207,2.9,1],"18847":[138,207,2.9,1],"18848":[138,207,2.9,1],"18855":[107,162,2.9,0],"18860":[107,162,2.9,0],"18865":[138,207,2.9,1],"18866":[138,207,2.9,1],"18867":[235,353,3.8,2],"18868":[235,353,3.8,2],"18869":[235,353,3.8,2],"18871":[235,353,3.8,2],"18873":[131,225,3,2],"18874":[138,207,3,2],"18876":[235,353,3.8,2],"18877":[235,353,3.8,2],"19019":[44,115,1.9,1],"19022":[93,140,3,2],"19040":[46,86,2.3,1],"19099":[53,100,1.8,"D"],"19100":[53,100,1.8,"D"],"19101":[102,154,3.1,2],"19102":[102,154,3.1,2],"19103":[80,150,2.7,1],"19104":[80,150,2.7,1],"19106":[155,233,3.6,2],"19107":[85,128,3.3,0],"19114":[41,77,2.5,0],"19166":[53,100,1.6,"D"],"19167":[105,158,2.1,2],"19168":[65,121,1.8,1],"19169":[187,282,3.5,2],"19170":[90,168,2.5,1],"19323":[152,255,3.6,2],"19324":[54,102,1.8,"D"],"19542":[49,92,1.7,"D"],"19543":[41,78,1.7,"D"],"19546":[49,92,1.7,"D"],"19547":[41,78,1.7,"D"],"19550":[78,146,2.7,1],"19551":[66,124,2.7,1],"19554":[78,146,2.7,1],"19555":[66,124,2.7,1],"19558":[54,101,2.4,0],"19559":[46,86,2.4,0],"19562":[54,101,2.4,0],"19563":[46,86,2.4,0],"19566":[125,188,2.9,2],"19567":[106,160,2.9,2],"19570":[125,188,2.9,2],"19571":[106,160,2.9,2],"19808":[46,87,2.5,1],"19884":[122,184,3.3,2],"20035":[21,39,1.3,"D"],"20069":[114,172,3.4,2],"20070":[34,64,1.7,"D"],"20083":[111,168,3.1,2],"20214":[34,64,1.7,"D"],"20220":[114,172,3.4,2],"20504":[118,178,3.3,2],"20522":[108,162,3,2],"20536":[88,133,3.3,2],"20556":[67,101,2.5,2],"20580":[69,130,1.9,1],"20646":[44,82,2.3,0],"20647":[29,55,1.8,"D"],"20648":[72,135,2.5,1],"20723":[70,130,2.7,1],"20724":[97,146,3.4,2],"21126":[83,156,1.8,"D"],"21134":[242,364,3.5,2],"21188":[175,263,3.5,2],"21242":[110,205,2.6,1],"21244":[72,134,1.7,"D"],"21268":[89,166,2.1,1],"21272":[86,160,2.6,0],"21273":[140,211,3,2],"21275":[140,211,3,2],"21392":[75,141,2.1,1],"21395":[83,154,2.3,1],"21398":[33,83,2.4,1],"21401":[86,161,2.4,1],"21404":[65,121,1.8,"D"],"21407":[36,90,2.6,1],"21410":[65,121,2.7,1],"21413":[32,80,2.3,1],"21416":[39,86,1.5,"D"],"21520":[84,157,2.1,1],"21521":[59,110,2.2,1],"21522":[68,127,1.7,"D"],"21523":[48,90,1.8,"D"],"21616":[87,163,2.7,0],"21622":[63,119,2.3,1],"21650":[114,213,2.8,1],"21839":[55,104,1.8,1],"22208":[135,203,3.4,2],"22266":[31,59,1.8,"D"],"22314":[150,226,3.6,2],"22315":[50,94,2.7,1],"22317":[42,78,1.5,1],"22318":[63,118,2.9,0],"22322":[45,84,1.6,1],"22332":[28,53,1.5,1],"22333":[66,99,2.1,2],"22335":[67,101,2.1,2],"22347":[85,128,3.2,0],"22348":[169,254,3.8,2],"22377":[53,100,1.8,"D"],"22378":[83,156,2.8,1],"22379":[29,56,1.5,"D"],"22380":[35,67,1.8,1],"22383":[39,73,1.8,1],"22384":[89,167,2.8,1],"22394":[66,99,2.1,2],"22404":[73,136,2.6,1],"22406":[65,98,2.1,2],"22458":[99,149,3.7,2],"22589":[130,243,2.9,2],"22630":[130,243,2.9,2],"22631":[130,243,2.9,2],"22632":[130,243,2.9,2],"22656":[71,132,3,0],"22688":[28,53,1.4,"D"],"23451":[55,103,2,"D"],"23454":[92,138,2.9,1],"23455":[235,353,3.8,2],"23456":[85,129,1.8,1],"23464":[92,138,2.9,1],"23465":[235,353,3.8,2],"23466":[55,103,2,"D"],"23467":[85,129,1.8,1],"23557":[103,192,3,0],"24071":[82,82,1.8,"D"],"24222":[47,88,1.8,"D"],"208222":[145,218,3.7,2],"211940":[165,247,3.7,2],"221518":[124,187,3.4,2],"227935":[39,74,2.2,1],"228162":[57,107,1.6,"D"],"228166":[131,198,3.3,2],"249453":[62,93,2.4,2],"249454":[62,93,2.4,2],"250609":[48,90,2.6,1],"250610":[105,158,3.8,2],"250611":[35,66,1.8,"D"],"250612":[98,148,3.3,2],"250613":[136,205,3.6,2],"250614":[61,114,2.4,1],"250615":[133,200,3.4,2],"250616":[42,80,1.8,"D"],"250617":[155,233,3.6,2],"250618":[78,146,2.7,1],"250619":[138,207,3.2,2],"259891":[47,87,3,0],"260166":[106,160,3.3,2],"260172":[39,73,1.8,"D"],"260180":[39,73,1.8,"D"],"260186":[112,169,3.3,2],"260207":[63,95,2.5,2],"260209":[64,120,2.8,1],"260213":[60,112,2.4,1],"260214":[69,104,2.5,2],"260215":[126,190,3.4,2],"266151":[109,165,3,2],"266152":[119,180,3,2],"266153":[124,186,3,2],"269027":[90,168,2.5,1],"270088":[27,51,2.2,1],"270092":[35,66,1.9,1],"270107":[44,82,2.7,0],"270108":[83,126,2.7,2],"271924":[133,201,3.1,2],"271925":[113,171,3.1,2],"271928":[27,50,1.4,"D"],"271929":[23,43,1.4,"D"],"271936":[81,151,2.8,1],"271937":[69,128,2.8,1],"272079":[133,201,3.1,2],"272080":[113,171,3.1,2],"272083":[27,50,1.4,"D"],"272084":[23,43,1.4,"D"],"272091":[81,151,2.8,1],"272092":[69,128,2.8,1],"272452":[115,173,2.9,1],"272592":[115,173,2.9,1],"272593":[196,295,3.8,2],"272594":[55,84,1.8,0],"272595":[90,135,2.9,0],"272596":[79,120,2,"D"],"272597":[115,173,2.9,1],"272598":[115,173,2.9,1],"272599":[90,135,2.9,0],"272600":[115,173,2.9,1],"272601":[196,295,3.8,2],"272602":[196,295,3.8,2],"272603":[115,173,3,2],"272604":[196,295,3.8,2],"272681":[67,125,2.9,1],"272682":[196,295,3.8,2],"272683":[46,86,2,"D"],"272684":[71,108,1.8,1],"272693":[115,173,2.9,1],"272839":[115,173,2.9,1],"272840":[196,295,3.8,2],"272841":[55,84,1.8,0],"272842":[90,135,2.9,0],"272843":[79,120,2,"D"],"272844":[115,173,2.9,1],"272845":[115,173,2.9,1],"272846":[90,135,2.9,0],"272847":[115,173,2.9,1],"272848":[196,295,3.8,2],"272849":[196,295,3.8,2],"272850":[115,173,3,2],"272851":[196,295,3.8,2],"272856":[46,86,2,"D"],"272857":[67,125,2.9,1],"272858":[196,295,3.8,2],"272859":[71,108,1.8,1],"274265":[66,124,2.8,1],"274270":[109,165,3.1,2],"274271":[42,80,1.8,"D"],"274383":[41,77,1.7,"D"],"274419":[127,191,3.2,2],"274420":[94,142,3.2,2],"274431":[72,108,3,2],"274432":[81,122,3.2,2],"274517":[65,122,2.8,1],"274646":[44,84,2.6,0],"274647":[23,44,1.6,"D"],"274654":[112,168,3.4,2],"274658":[34,63,2.3,1],"274753":[40,75,1.9,"D"],"274998":[25,48,1.8,"D"],"275001":[114,171,3.6,2],"275007":[57,107,2.6,1],"275008":[57,107,2.6,1],"275011":[99,150,3.5,2],"275040":[45,68,2.7,0],"275291":[88,133,3.3,2],"275293":[32,60,2,1],"275296":[56,105,3,0],"275439":[52,97,2.8,0],"275441":[52,97,2.8,0],"275645":[124,187,3.4,2],"275647":[26,49,1.6,"D"],"275648":[84,127,3.1,2],"275698":[40,75,2.5,1],"275700":[43,81,1.8,1],"275701":[115,173,3.2,2],"275729":[127,191,3.6,2],"275742":[124,187,3.4,2],"275824":[117,176,3.5,2],"275836":[28,53,1.8,"D"],"276069":[99,149,3.3,2],"276203":[104,157,3.3,2],"276332":[57,86,2.7,0],"276335":[126,190,3.4,2],"276338":[59,111,2.5,1],"276397":[113,170,3.7,2],"276398":[63,118,2.3,1],"276403":[148,222,3.6,2],"276404":[44,82,2.4,1],"276419":[66,123,2.4,1],"276632":[39,74,2,1],"276732":[115,173,3.2,2],"276738":[42,79,1.7,"D"],"276786":[90,168,2.5,1],"276902":[49,92,2.8,0],"276903":[37,69,1.7,"D"],"277243":[53,99,2.5,1],"277244":[51,95,2.4,1],"277245":[55,103,2.6,1],"277248":[24,45,1.7,"D"],"277250":[104,157,3.3,2],"277254":[46,87,2.8,0],"278202":[171,258,3.2,2],"278209":[62,116,2.6,1],"278217":[198,298,3.7,2],"278218":[90,168,2.5,1],"278219":[81,152,2.9,0],"278220":[75,141,2.1,1],"278221":[53,98,2.2,1],"278222":[68,128,1.9,1],"278223":[40,76,1.7,"D"],"278224":[93,175,2.6,1],"278227":[97,181,2.7,1],"278228":[128,193,2.4,2],"278229":[123,186,3.1,2],"278427":[187,282,3.5,2],"278447":[79,148,2.2,1],"278454":[40,76,1.7,"D"],"278461":[57,107,1.6,"D"],"278477":[145,218,2.7,2],"278478":[187,282,3.5,2],"278551":[55,103,2.3,1],"278555":[97,181,2.7,1],"278614":[193,290,3.6,2],"278661":[182,274,3.4,2],"278664":[131,198,3.3,2],"278665":[65,121,1.8,1],"278666":[76,141,2.7,0],"278668":[57,107,2.4,1],"278669":[177,266,3.3,2],"278670":[65,121,1.8,"D"],"278671":[127,192,3.2,2],"278678":[204,306,3.8,2],"278957":[99,150,3.1,0],"278985":[57,107,2.4,1],"278991":[159,239,3.4,2],"279259":[79,148,2.4,1],"279260":[162,244,3.3,2],"279261":[76,142,2.3,1],"279273":[64,120,2.5,0],"279474":[43,81,1.7,"D"],"279480":[112,168,3.4,2],"279513":[37,70,1.8,"D"],"279852":[57,107,2.6,1],"279853":[80,121,3.3,2],"279908":[71,133,2.5,1],"279910":[140,210,3.3,2],"280012":[52,97,1.8,1],"280018":[142,214,3.3,2],"280020":[70,130,3.1,0],"280021":[49,92,1.7,"D"],"280022":[63,119,2.2,1],"280023":[102,154,3.2,2],"280029":[69,129,2.4,1],"280056":[145,219,3.6,2],"280059":[148,222,3.6,2],"280068":[73,136,2.6,1],"280077":[38,72,2.2,1],"280080":[121,182,3.1,2],"280082":[104,157,3.6,2],"280083":[57,107,2.8,0],"280085":[42,78,1.6,"D"],"280206":[193,290,3.6,2],"280207":[72,134,2,1],"281586":[44,82,2.4,1],"281587":[63,118,2.3,1],"281588":[135,204,3.3,2],"281628":[48,90,2,1],"281648":[123,185,3.6,2],"281665":[54,101,2.5,1],"282007":[76,114,3,2],"282010":[37,69,1.7,"D"],"282014":[46,69,2,2],"282023":[57,107,2.5,1],"282029":[51,95,2.7,0],"282070":[136,205,3.6,2],"282085":[148,223,3.5,2],"282632":[114,171,3.6,2],"284042":[32,67,1.5,1],"284046":[25,48,1.3,"D"],"284050":[41,77,2.5,0],"284063":[102,154,3.7,2],"284101":[77,143,2.7,1],"284157":[64,121,2.5,1],"284230":[57,107,2.6,1],"284257":[145,219,3.6,2],"284283":[37,70,2.6,"D"],"284850":[68,103,3.1,2],"284859":[49,74,2.7,0],"285043":[35,66,1.8,"D"],"286408":[135,203,3.4,2],"286430":[40,75,1.9,1],"286613":[45,85,1.6,"D"],"286641":[125,188,3.6,2],"286645":[132,198,3.8,2],"287015":[125,188,3.8,2],"287025":[66,100,2.4,2],"287026":[54,102,2.8,0],"287034":[33,62,1.8,"D"],"287045":[73,136,2.6,1],"287046":[142,213,3.4,2],"290333":[47,87,3,0]};
+if (typeof module !== 'undefined') module.exports = Weapons;
+
+/* hunter-data.js: Made from the WoWSims Forever project's game data (github.com/wowsims/forever, MIT licence, see THIRD-PARTY.txt), 24 December 2026.
+   TALENTS: [name, tree, most points, what each point does]. IDS: the talent numbers logs use (build 1.60.1.71619). */
 const HunterData = {
   TALENTS: [
     ["Deadly Aspects", "B", 5, ["While Aspect of the Hawk is active, Auto Shot has a 2% chance of increasing ranged attack speed by 30% for 12 sec. While Aspect of the Beast is active, all melee auto attacks have a 2% chance of increasing melee attack speed by 30% for 12 sec.", "While Aspect of the Hawk is active, Auto Shot has a 4% chance of increasing ranged attack speed by 30% for 12 sec. While Aspect of the Beast is active, all melee auto attacks have a 4% chance of increasing melee attack speed by 30% for 12 sec.", "While Aspect of the Hawk is active, Auto Shot has a 6% chance of increasing ranged attack speed by 30% for 12 sec. While Aspect of the Beast is active, all melee auto attacks have a 6% chance of increasing melee attack speed by 30% for 12 sec.", "While Aspect of the Hawk is active, Auto Shot has a 8% chance of increasing ranged attack speed by 30% for 12 sec. While Aspect of the Beast is active, all melee auto attacks have a 8% chance of increasing melee attack speed by 30% for 12 sec.", "While Aspect of the Hawk is active, Auto Shot has a 10% chance of increasing ranged attack speed by 30% for 12 sec. While Aspect of the Beast is active, all melee auto attacks have a 10% chance of increasing melee attack speed by 30% for 12 sec."]],
@@ -993,15 +1041,14 @@ const HunterData = {
     ["Lightning Reflexes", "S", 5, ["Increases your Agility by 3%.", "Increases your Agility by 6%.", "Increases your Agility by 9%.", "Increases your Agility by 12%.", "Increases your Agility by 15%."]],
     ["Lacerating Strikes", "S", 1, ["Your Mongoose Bite also causes the target to Bleed for damage equal to 40% of the damage done by Mongoose Bite over 21 sec"]]
   ],
-  IDS: {"129621":"Deadly Aspects","129622":"Bestial Wrath","129623":"Frenzy","129624":"Bestial Discipline","129625":"Intimidation","129626":"Spirit Bond","129627":"Summon Hawk","129628":"Ferocity","129629":"Improved Mend Pet","129630":"Unleashed Fury","129631":"Bestial Swiftness","129632":"Pathfinding","129633":"Improved Revive Pet","129634":"Pathfinding","129635":"Improved Aspect of the Monkey","129636":"Focused Fire","129637":"Endurance Training","129645":"Strider Kick","129646":"Lightning Reflexes","129647":"Resourcefulness","129648":"Lacerating Strikes","129649":"Expose Prey","129650":"Deterrence","129651":"Surefooted","129652":"Survival Tactics","129653":"Counterattack","129654":"Improved Wing Clip","129655":"Clever Traps","129656":"Survivalist","129657":"Savage Strikes","129658":"Entrapment","129659":"Deflection","129660":"Improved Tracking","129661":"Sniper Shot","129662":"Ranged Weapon Specialization","129663":"Rapid Recuperation","129664":"Scatter Shot","129665":"Barrage","129666":"Mortal Shots","129668":"Trueshot Aura","129669":"Rapid Killing","129670":"Improved Arcane Shot","129671":"Lone Wolf","129672":"Careful Aim","129673":"Efficiency","129675":"Lethal Attacks","129676":"Improved Concussive Shot","129677":"Hawk Eye","137851":"Lightning Reflexes","137852":"Survivalist's Discipline","137853":"Predator's Edge","137859":"Improved Stings","137868":"Improved Stings"},
-  WEAPONS: {"647":[155,233,3.6],"754":[53,99,2.4],"809":[70,130,2.7],"810":[58,108,2.1],"811":[78,146,2.7],"812":[94,142,3.1],"871":[37,69,1.5],"943":[89,134,2.4],"944":[109,164,3.2],"1263":[158,238,3.5],"1604":[118,178,3.6],"1607":[141,213,3.8],"1608":[53,99,2.7],"1639":[85,128,2.8],"1680":[97,146,3.4],"1720":[109,165,3.4],"1721":[60,112,2.4],"1728":[96,178,2.9],"1994":[34,64,1.8],"2099":[66,124,2.9],"2100":[52,98,2.7],"2163":[49,91,1.8],"2164":[42,80,1.8],"2243":[33,62,1.6],"2244":[80,149,2.8],"2291":[136,205,3.6],"2801":[96,145,2],"2815":[40,75,1.9],"2824":[57,107,2.7],"2915":[151,227,3.8],"3208":[104,157,3.5],"4088":[29,55,1.5],"4089":[36,67,2.3],"4090":[37,69,1.7],"4091":[42,78,1.9],"4134":[48,73,2.3],"4987":[46,87,2.5],"5267":[43,81,1.5],"5616":[35,66,1.6],"6622":[81,151,2.8],"6660":[33,62,1.3],"7943":[46,87,2.5],"7944":[34,63,1.7],"7945":[49,93,2.6],"7946":[32,61,1.6],"7947":[36,67,1.7],"7954":[53,99,2.4],"7959":[128,193,3.7],"7960":[122,184,3.4],"7961":[36,68,1.6],"8190":[38,71,1.5],"8199":[90,136,3.1],"8708":[54,101,2.1],"9359":[49,91,2.3],"9372":[108,163,2.6],"9379":[39,74,1.7],"9412":[44,84,2.6],"9413":[126,190,3.7],"9416":[88,133,2.7],"9418":[133,200,3.9],"9419":[32,60,2.2],"9423":[79,119,2.5],"9465":[38,71,1.8],"9467":[40,76,1.8],"9475":[99,149,2.9],"9477":[118,178,3.4],"9478":[63,117,2.7],"9480":[100,151,3],"9481":[109,164,3.2],"9482":[56,85,2.3],"9511":[39,73,1.8],"9527":[59,90,2.7],"9639":[63,117,2.7],"9651":[59,111,2.7],"9683":[85,128,3.7],"9684":[51,95,2.4],"9686":[55,103,2.6],"10623":[47,88,2.1],"10624":[36,67,2.1],"10625":[32,60,1.4],"10626":[128,193,3.7],"10627":[112,168,3.4],"10628":[94,141,2.8],"10652":[88,133,2.8],"10696":[50,93,2],"10697":[37,70,1.5],"10698":[104,157,2.8],"10703":[35,66,1.9],"10744":[40,75,1.9],"10750":[40,75,1.6],"10797":[54,101,2.2],"10799":[106,159,3],"10803":[52,98,2.1],"10804":[47,89,1.9],"10805":[55,103,2.2],"10826":[68,103,3.1],"10828":[38,72,1.5],"10837":[62,116,2.4],"10838":[60,112,2.4],"10844":[94,142,3.4],"10847":[72,135,2.5],"11086":[44,83,1.9],"11120":[64,120,2.8],"11307":[43,80,2.8],"11308":[32,59,2],"11603":[33,62,1.4],"11607":[101,153,2.6],"11608":[140,211,3.7],"11628":[34,64,1.8],"11629":[44,82,2.3],"11635":[35,65,1.4],"11684":[73,136,2.4],"11702":[61,114,2.4],"11744":[38,72,1.5],"11750":[79,119,2.9],"11784":[39,73,2.4],"11786":[123,185,3.2],"11803":[123,185,3.2],"11805":[51,96,2],"11809":[127,191,3.3],"11816":[100,150,2.6],"11817":[67,125,2.6],"11856":[33,63,1.8],"11857":[65,99,3.1],"11863":[30,57,1.4],"11864":[87,131,2.7],"11902":[46,87,1.8],"11906":[48,90,2.1],"11907":[112,169,3.3],"11920":[57,106,2.2],"11921":[105,159,2.7],"11922":[26,49,1.5],"11923":[47,88,2.7],"11931":[149,225,3.7],"11932":[99,149,3.3],"11964":[36,68,1.6],"12000":[82,123,2.4],"12061":[60,112,2.4],"12062":[35,65,1.4],"12243":[108,162,2.9],"12463":[99,149,2.7],"12469":[82,124,2.5],"12527":[66,124,2.7],"12528":[122,184,3.4],"12531":[42,80,1.8],"12532":[97,146,3.4],"12535":[47,89,1.9],"12582":[49,93,1.8],"12583":[151,227,3.5],"12584":[138,207,2.9],"12590":[54,101,1.7],"12592":[166,250,3.5],"12621":[76,142,2.8],"12651":[77,117,3.2],"12653":[46,87,2.2],"12709":[37,70,1.3],"12764":[116,175,3.6],"12769":[100,151,2.7],"12772":[100,151,3],"12773":[43,81,1.9],"12774":[53,100,2.1],"12775":[121,183,3.5],"12776":[135,203,3.5],"12777":[62,116,2.4],"12781":[65,123,2.5],"12782":[131,197,3.3],"12783":[55,102,1.9],"12784":[153,256,3.8],"12790":[146,220,3.4],"12791":[51,95,2],"12792":[60,113,2.5],"12794":[46,86,1.6],"12795":[35,67,1.3],"12796":[163,246,3.8],"12797":[81,151,2.8],"12798":[69,129,2.4],"12802":[131,197,3.2],"12939":[52,97,1.8],"12940":[81,151,2.8],"12969":[155,233,3.6],"13000":[140,210,3.3],"13003":[123,185,3.2],"13006":[80,149,2.8],"13014":[46,87,1.9],"13015":[53,99,1.9],"13018":[127,191,3.8],"13021":[34,64,2],"13022":[53,100,2.7],"13023":[40,76,1.8],"13026":[57,107,2.7],"13027":[66,124,2.7],"13028":[59,110,2.1],"13035":[57,107,2.5],"13036":[71,132,2.7],"13039":[52,79,2.6],"13040":[71,108,3.1],"13043":[112,169,3.3],"13044":[121,182,3.1],"13046":[107,162,3.1],"13047":[147,221,3.7],"13052":[108,162,3],"13053":[115,173,2.8],"13055":[94,141,2.8],"13056":[108,162,2.8],"13059":[118,178,3.3],"13060":[90,136,2.2],"13139":[49,92,2.7],"13146":[48,89,2.3],"13161":[65,98,2.1],"13163":[140,210,3.3],"13167":[135,204,3.3],"13182":[55,103,2.1],"13183":[52,98,1.9],"13198":[49,93,1.8],"13204":[49,93,1.8],"13218":[45,84,1.6],"13246":[62,117,2.2],"13249":[94,142,3],"13262":[179,269,3],"13285":[159,239,4],"13286":[77,144,2.9],"13348":[163,246,3.8],"13349":[46,86,2.4],"13360":[29,54,1.5],"13361":[72,135,2.5],"13368":[40,74,1.4],"13372":[160,241,3.9],"13380":[63,118,2.9],"13393":[158,238,3.8],"13399":[51,96,1.8],"13401":[49,93,1.8],"13408":[42,78,1.6],"13474":[34,64,1.9],"13505":[171,257,3.6],"13937":[100,151,2.9],"13952":[16,65,2],"13953":[45,85,1.6],"13964":[30,57,1.6],"13982":[142,214,3.3],"13983":[144,217,3.4],"13984":[43,81,1.5],"14024":[39,73,1.4],"14487":[68,127,2.4],"14531":[137,206,3.4],"14541":[87,132,2.1],"14555":[41,77,1.3],"14576":[73,137,2.7],"15215":[46,87,2.5],"15216":[34,63,1.6],"15217":[45,84,2],"15218":[54,102,2.3],"15219":[39,73,1.6],"15220":[57,106,2.2],"15221":[59,111,2.2],"15227":[49,91,2.4],"15228":[62,115,2.8],"15229":[48,90,2.1],"15235":[42,78,2.1],"15236":[47,89,2.2],"15237":[59,111,2.6],"15238":[55,104,2.3],"15239":[51,95,2],"15240":[61,115,2.3],"15245":[33,62,1.6],"15246":[46,87,1.8],"15247":[45,85,1.7],"15252":[112,169,3.7],"15253":[113,170,3.5],"15254":[110,166,3.3],"15255":[120,181,3.4],"15256":[139,209,3.8],"15257":[84,127,2.2],"15258":[109,164,2.7],"15262":[97,146,3.4],"15263":[83,126,2.7],"15264":[107,162,3.1],"15265":[100,151,2.8],"15266":[125,188,3.3],"15267":[133,200,3.4],"15270":[91,137,3.2],"15271":[132,198,3.8],"15272":[91,138,2.5],"15273":[109,165,2.8],"15274":[84,126,2.6],"15275":[120,181,3.6],"15276":[122,184,3.4],"15278":[97,146,2.6],"15287":[32,60,2.2],"15288":[51,96,2.6],"15289":[48,91,2.3],"15291":[44,84,2.7],"15294":[48,90,2.8],"15295":[41,77,2.3],"15296":[35,65,1.7],"15323":[37,70,2.3],"15324":[45,85,2.5],"15325":[43,80,2.2],"15418":[133,201,3.1],"15705":[62,115,2.6],"15706":[35,66,1.5],"15782":[55,103,2.2],"15783":[42,79,1.7],"15800":[50,95,2.1],"15801":[33,63,2.1],"15806":[50,94,1.8],"15814":[50,93,2],"15853":[63,118,2.3],"15854":[73,110,2.4],"15862":[49,92,2.2],"15863":[24,45,1.6],"15995":[42,79,2.5],"16004":[53,100,2.7],"16007":[65,122,3],"16039":[133,200,3.3],"16345":[138,207,2.9],"16622":[52,97,2.8],"16769":[54,101,2.5],"16992":[52,98,2.7],"16996":[55,104,2.5],"17002":[61,114,2.4],"17003":[68,128,2.7],"17004":[70,106,2.5],"17015":[71,134,2.4],"17016":[71,134,2.4],"17055":[46,86,1.9],"17068":[104,195,2.9],"17073":[175,263,3.5],"17075":[93,175,2.6],"17142":[52,61,1.1],"17182":[223,372,3.7],"17193":[188,283,3.7],"17223":[147,221,3.1],"17705":[66,124,2.7],"17710":[26,50,1.6],"17717":[48,89,2.5],"17719":[36,67,2.2],"17730":[117,176,3.2],"17738":[43,81,1.8],"17743":[103,156,3.8],"17752":[39,74,1.7],"17753":[53,100,2.8],"17766":[126,190,3.4],"17780":[21,57,1.5],"17943":[44,83,1.8],"18044":[71,132,2.7],"18048":[44,82,2.4],"18082":[67,101,2.7],"18202":[54,101,1.5],"18203":[54,101,1.5],"18282":[64,120,2.5],"18310":[65,121,2.4],"18311":[82,124,2.8],"18321":[41,78,2.3],"18323":[50,93,2.4],"18324":[123,185,3.1],"18347":[53,99,1.9],"18348":[82,124,2],"18353":[93,140,3],"18372":[26,50,1.4],"18376":[62,117,2.2],"18388":[73,111,2.9],"18392":[37,69,1.3],"18396":[38,71,2],"18410":[99,149,2.8],"18420":[129,194,3],"18460":[48,91,2.5],"18462":[45,84,1.8],"18463":[60,112,2.4],"18481":[119,179,3.2],"18482":[61,62,2.2],"18484":[67,125,2.4],"18491":[26,49,1.5],"18498":[52,98,1.9],"18502":[123,185,2.9],"18520":[138,207,3.2],"18531":[135,204,3.2],"18534":[86,130,2.7],"18538":[128,193,2.7],"18608":[89,155,3],"18609":[134,222,3],"18671":[71,134,2.6],"18680":[61,114,2.8],"18683":[70,131,2.5],"18713":[89,166,2.9],"18715":[187,282,3.2],"18717":[86,130,2.7],"18725":[137,206,3.4],"18729":[70,71,2.3],"18737":[48,90,1.7],"18738":[82,124,3.3],"18755":[57,108,2.6],"18758":[51,96,1.8],"18759":[131,197,3.1],"18827":[138,207,2.9],"18828":[138,207,2.9],"18830":[235,353,3.8],"18831":[235,353,3.8],"18833":[66,100,1.8],"18835":[66,100,1.8],"18836":[107,162,2.9],"18837":[107,162,2.9],"18838":[95,143,2],"18840":[95,143,2],"18843":[138,207,2.9],"18844":[138,207,2.9],"18847":[138,207,2.9],"18848":[138,207,2.9],"18855":[107,162,2.9],"18860":[107,162,2.9],"18865":[138,207,2.9],"18866":[138,207,2.9],"18867":[235,353,3.8],"18868":[235,353,3.8],"18869":[235,353,3.8],"18871":[235,353,3.8],"18873":[131,225,3],"18874":[138,207,3],"18876":[235,353,3.8],"18877":[235,353,3.8],"19019":[44,115,1.9],"19022":[93,140,3],"19040":[46,86,2.3],"19099":[53,100,1.8],"19100":[53,100,1.8],"19101":[102,154,3.1],"19102":[102,154,3.1],"19103":[80,150,2.7],"19104":[80,150,2.7],"19106":[155,233,3.6],"19107":[85,128,3.3],"19114":[41,77,2.5],"19166":[53,100,1.6],"19167":[105,158,2.1],"19168":[65,121,1.8],"19169":[187,282,3.5],"19170":[90,168,2.5],"19323":[152,255,3.6],"19324":[54,102,1.8],"19542":[49,92,1.7],"19543":[41,78,1.7],"19546":[49,92,1.7],"19547":[41,78,1.7],"19550":[78,146,2.7],"19551":[66,124,2.7],"19554":[78,146,2.7],"19555":[66,124,2.7],"19558":[54,101,2.4],"19559":[46,86,2.4],"19562":[54,101,2.4],"19563":[46,86,2.4],"19566":[125,188,2.9],"19567":[106,160,2.9],"19570":[125,188,2.9],"19571":[106,160,2.9],"19808":[46,87,2.5],"19884":[122,184,3.3],"20035":[21,39,1.3],"20069":[114,172,3.4],"20070":[34,64,1.7],"20083":[111,168,3.1],"20214":[34,64,1.7],"20220":[114,172,3.4],"20504":[118,178,3.3],"20522":[108,162,3],"20536":[88,133,3.3],"20556":[67,101,2.5],"20580":[69,130,1.9],"20646":[44,82,2.3],"20647":[29,55,1.8],"20648":[72,135,2.5],"20723":[70,130,2.7],"20724":[97,146,3.4],"21126":[83,156,1.8],"21134":[242,364,3.5],"21188":[175,263,3.5],"21242":[110,205,2.6],"21244":[72,134,1.7],"21268":[89,166,2.1],"21272":[86,160,2.6],"21273":[140,211,3],"21275":[140,211,3],"21392":[75,141,2.1],"21395":[83,154,2.3],"21398":[33,83,2.4],"21401":[86,161,2.4],"21404":[65,121,1.8],"21407":[36,90,2.6],"21410":[65,121,2.7],"21413":[32,80,2.3],"21416":[39,86,1.5],"21520":[84,157,2.1],"21521":[59,110,2.2],"21522":[68,127,1.7],"21523":[48,90,1.8],"21616":[87,163,2.7],"21622":[63,119,2.3],"21650":[114,213,2.8],"21839":[55,104,1.8],"22208":[135,203,3.4],"22266":[31,59,1.8],"22314":[150,226,3.6],"22315":[50,94,2.7],"22317":[42,78,1.5],"22318":[63,118,2.9],"22322":[45,84,1.6],"22332":[28,53,1.5],"22333":[66,99,2.1],"22335":[67,101,2.1],"22347":[85,128,3.2],"22348":[169,254,3.8],"22377":[53,100,1.8],"22378":[83,156,2.8],"22379":[29,56,1.5],"22380":[35,67,1.8],"22383":[39,73,1.8],"22384":[89,167,2.8],"22394":[66,99,2.1],"22404":[73,136,2.6],"22406":[65,98,2.1],"22458":[99,149,3.7],"22589":[130,243,2.9],"22630":[130,243,2.9],"22631":[130,243,2.9],"22632":[130,243,2.9],"22656":[71,132,3],"22688":[28,53,1.4],"23451":[55,103,2],"23454":[92,138,2.9],"23455":[235,353,3.8],"23456":[85,129,1.8],"23464":[92,138,2.9],"23465":[235,353,3.8],"23466":[55,103,2],"23467":[85,129,1.8],"23557":[103,192,3],"24071":[82,82,1.8],"24222":[47,88,1.8],"208222":[145,218,3.7],"211940":[165,247,3.7],"221518":[124,187,3.4],"227935":[39,74,2.2],"228162":[57,107,1.6],"228166":[131,198,3.3],"249453":[62,93,2.4],"249454":[62,93,2.4],"250609":[48,90,2.6],"250610":[105,158,3.8],"250611":[35,66,1.8],"250612":[98,148,3.3],"250613":[136,205,3.6],"250614":[61,114,2.4],"250615":[133,200,3.4],"250616":[42,80,1.8],"250617":[155,233,3.6],"250618":[78,146,2.7],"250619":[138,207,3.2],"259891":[47,87,3],"260166":[106,160,3.3],"260172":[39,73,1.8],"260180":[39,73,1.8],"260186":[112,169,3.3],"260207":[63,95,2.5],"260209":[64,120,2.8],"260213":[60,112,2.4],"260214":[69,104,2.5],"260215":[126,190,3.4],"266151":[109,165,3],"266152":[119,180,3],"266153":[124,186,3],"269027":[90,168,2.5],"270088":[27,51,2.2],"270092":[35,66,1.9],"270107":[44,82,2.7],"270108":[83,126,2.7],"271924":[133,201,3.1],"271925":[113,171,3.1],"271928":[27,50,1.4],"271929":[23,43,1.4],"271936":[81,151,2.8],"271937":[69,128,2.8],"272079":[133,201,3.1],"272080":[113,171,3.1],"272083":[27,50,1.4],"272084":[23,43,1.4],"272091":[81,151,2.8],"272092":[69,128,2.8],"272452":[115,173,2.9],"272592":[115,173,2.9],"272593":[196,295,3.8],"272594":[55,84,1.8],"272595":[90,135,2.9],"272596":[79,120,2],"272597":[115,173,2.9],"272598":[115,173,2.9],"272599":[90,135,2.9],"272600":[115,173,2.9],"272601":[196,295,3.8],"272602":[196,295,3.8],"272603":[115,173,3],"272604":[196,295,3.8],"272681":[67,125,2.9],"272682":[196,295,3.8],"272683":[46,86,2],"272684":[71,108,1.8],"272693":[115,173,2.9],"272839":[115,173,2.9],"272840":[196,295,3.8],"272841":[55,84,1.8],"272842":[90,135,2.9],"272843":[79,120,2],"272844":[115,173,2.9],"272845":[115,173,2.9],"272846":[90,135,2.9],"272847":[115,173,2.9],"272848":[196,295,3.8],"272849":[196,295,3.8],"272850":[115,173,3],"272851":[196,295,3.8],"272856":[46,86,2],"272857":[67,125,2.9],"272858":[196,295,3.8],"272859":[71,108,1.8],"274265":[66,124,2.8],"274270":[109,165,3.1],"274271":[42,80,1.8],"274383":[41,77,1.7],"274419":[127,191,3.2],"274420":[94,142,3.2],"274431":[72,108,3],"274432":[81,122,3.2],"274517":[65,122,2.8],"274646":[44,84,2.6],"274647":[23,44,1.6],"274654":[112,168,3.4],"274658":[34,63,2.3],"274753":[40,75,1.9],"274998":[25,48,1.8],"275001":[114,171,3.6],"275007":[57,107,2.6],"275008":[57,107,2.6],"275011":[99,150,3.5],"275040":[45,68,2.7],"275291":[88,133,3.3],"275293":[32,60,2],"275296":[56,105,3],"275439":[52,97,2.8],"275441":[52,97,2.8],"275645":[124,187,3.4],"275647":[26,49,1.6],"275648":[84,127,3.1],"275698":[40,75,2.5],"275700":[43,81,1.8],"275701":[115,173,3.2],"275729":[127,191,3.6],"275742":[124,187,3.4],"275824":[117,176,3.5],"275836":[28,53,1.8],"276069":[99,149,3.3],"276203":[104,157,3.3],"276332":[57,86,2.7],"276335":[126,190,3.4],"276338":[59,111,2.5],"276397":[113,170,3.7],"276398":[63,118,2.3],"276403":[148,222,3.6],"276404":[44,82,2.4],"276419":[66,123,2.4],"276632":[39,74,2],"276732":[115,173,3.2],"276738":[42,79,1.7],"276786":[90,168,2.5],"276902":[49,92,2.8],"276903":[37,69,1.7],"277243":[53,99,2.5],"277244":[51,95,2.4],"277245":[55,103,2.6],"277248":[24,45,1.7],"277250":[104,157,3.3],"277254":[46,87,2.8],"278202":[171,258,3.2],"278209":[62,116,2.6],"278217":[198,298,3.7],"278218":[90,168,2.5],"278219":[81,152,2.9],"278220":[75,141,2.1],"278221":[53,98,2.2],"278222":[68,128,1.9],"278223":[40,76,1.7],"278224":[93,175,2.6],"278227":[97,181,2.7],"278228":[128,193,2.4],"278229":[123,186,3.1],"278427":[187,282,3.5],"278447":[79,148,2.2],"278454":[40,76,1.7],"278461":[57,107,1.6],"278477":[145,218,2.7],"278478":[187,282,3.5],"278551":[55,103,2.3],"278555":[97,181,2.7],"278614":[193,290,3.6],"278661":[182,274,3.4],"278664":[131,198,3.3],"278665":[65,121,1.8],"278666":[76,141,2.7],"278668":[57,107,2.4],"278669":[177,266,3.3],"278670":[65,121,1.8],"278671":[127,192,3.2],"278678":[204,306,3.8],"278957":[99,150,3.1],"278985":[57,107,2.4],"278991":[159,239,3.4],"279259":[79,148,2.4],"279260":[162,244,3.3],"279261":[76,142,2.3],"279273":[64,120,2.5],"279474":[43,81,1.7],"279480":[112,168,3.4],"279513":[37,70,1.8],"279852":[57,107,2.6],"279853":[80,121,3.3],"279908":[71,133,2.5],"279910":[140,210,3.3],"280012":[52,97,1.8],"280018":[142,214,3.3],"280020":[70,130,3.1],"280021":[49,92,1.7],"280022":[63,119,2.2],"280023":[102,154,3.2],"280029":[69,129,2.4],"280056":[145,219,3.6],"280059":[148,222,3.6],"280068":[73,136,2.6],"280077":[38,72,2.2],"280080":[121,182,3.1],"280082":[104,157,3.6],"280083":[57,107,2.8],"280085":[42,78,1.6],"280206":[193,290,3.6],"280207":[72,134,2],"281586":[44,82,2.4],"281587":[63,118,2.3],"281588":[135,204,3.3],"281628":[48,90,2],"281648":[123,185,3.6],"281665":[54,101,2.5],"282007":[76,114,3],"282010":[37,69,1.7],"282014":[46,69,2],"282023":[57,107,2.5],"282029":[51,95,2.7],"282070":[136,205,3.6],"282085":[148,223,3.5],"282632":[114,171,3.6],"284042":[32,67,1.5],"284046":[25,48,1.3],"284050":[41,77,2.5],"284063":[102,154,3.7],"284101":[77,143,2.7],"284157":[64,121,2.5],"284230":[57,107,2.6],"284257":[145,219,3.6],"284283":[37,70,2.6],"284850":[68,103,3.1],"284859":[49,74,2.7],"285043":[35,66,1.8],"286408":[135,203,3.4],"286430":[40,75,1.9],"286613":[45,85,1.6],"286641":[125,188,3.6],"286645":[132,198,3.8],"287015":[125,188,3.8],"287025":[66,100,2.4],"287026":[54,102,2.8],"287034":[33,62,1.8],"287045":[73,136,2.6],"287046":[142,213,3.4],"290333":[47,87,3]}
+  IDS: {"129621":"Deadly Aspects","129622":"Bestial Wrath","129623":"Frenzy","129624":"Bestial Discipline","129625":"Intimidation","129626":"Spirit Bond","129627":"Summon Hawk","129628":"Ferocity","129629":"Improved Mend Pet","129630":"Unleashed Fury","129631":"Bestial Swiftness","129632":"Pathfinding","129633":"Improved Revive Pet","129634":"Pathfinding","129635":"Improved Aspect of the Monkey","129636":"Focused Fire","129637":"Endurance Training","129645":"Strider Kick","129646":"Lightning Reflexes","129647":"Resourcefulness","129648":"Lacerating Strikes","129649":"Expose Prey","129650":"Deterrence","129651":"Surefooted","129652":"Survival Tactics","129653":"Counterattack","129654":"Improved Wing Clip","129655":"Clever Traps","129656":"Survivalist","129657":"Savage Strikes","129658":"Entrapment","129659":"Deflection","129660":"Improved Tracking","129661":"Sniper Shot","129662":"Ranged Weapon Specialization","129663":"Rapid Recuperation","129664":"Scatter Shot","129665":"Barrage","129666":"Mortal Shots","129668":"Trueshot Aura","129669":"Rapid Killing","129670":"Improved Arcane Shot","129671":"Lone Wolf","129672":"Careful Aim","129673":"Efficiency","129675":"Lethal Attacks","129676":"Improved Concussive Shot","129677":"Hawk Eye","137851":"Lightning Reflexes","137852":"Survivalist's Discipline","137853":"Predator's Edge","137859":"Improved Stings","137868":"Improved Stings"}
 };
 if (typeof module !== 'undefined') module.exports = HunterData;
 
 /* hunter.js: what each Hunter spell should hit for, which talents a player has, and how well they weave. No page code.
    Formulas come from the WoWSims Forever project and were checked against a real raid log (see CLAUDE.md). */
 const Hunter = (() => {
-  const D = typeof HunterData !== 'undefined' ? HunterData : require('./hunter-data.js'), C = typeof Core !== 'undefined' ? Core : require('./core.js');
+  const D = typeof HunterData !== 'undefined' ? HunterData : require('./hunter-data.js'), C = typeof Core !== 'undefined' ? Core : require('./core.js'), TA = typeof Talents !== 'undefined' ? Talents : require('./talents.js'), W = typeof Weapons !== 'undefined' ? Weapons : require('./weapons.js');
   const sum = a => a.reduce((x, y) => x + y, 0), avg = a => a.length ? sum(a) / a.length : 0, med = a => a.length ? C.median(a) : null, base = C.base;
 
   /* Every damage spell at the top rank a trainer teaches. flat: damage from the tooltip. ap: share of ranged attack power.
@@ -1022,27 +1069,19 @@ const Hunter = (() => {
   };
 
   /* ---- talents ---- */
-  const T = new Map(D.TALENTS.map(([name, tree, max, text]) => [name, { name, tree: { B: 'Beast Mastery', M: 'Marksmanship', S: 'Survival' }[tree], max, text }]));
+  const TL = TA.from(D, { B: 'Beast Mastery', M: 'Marksmanship', S: 'Survival' }), { T, IDS, textOf } = TL, talents = TL.read;
   // What each talent is for. Anything not listed here doesn't change your damage in a raid without a pet.
   const FOR = {
     'Lethal Attacks': 'damage', 'Improved Stings': 'damage', 'Careful Aim': 'damage', 'Lone Wolf': 'damage', 'Mortal Shots': 'damage', 'Barrage': 'damage', 'Ranged Weapon Specialization': 'damage', 'Trueshot Aura': 'damage', 'Sniper Shot': 'damage', 'Deadly Aspects': 'damage', 'Summon Hawk': 'damage',
     'Improved Tracking': 'damage', 'Savage Strikes': 'damage', 'Clever Traps': 'damage', 'Surefooted': 'damage', "Predator's Edge": 'damage', 'Expose Prey': 'damage', 'Strider Kick': 'damage', 'Lightning Reflexes': 'damage', 'Lacerating Strikes': 'damage', 'Survival Tactics': 'damage', 'Focused Fire': 'pet', 'Unleashed Fury': 'pet', 'Ferocity': 'pet', 'Frenzy': 'pet', 'Bestial Wrath': 'pet',
     'Improved Arcane Shot': 'cooldown', 'Rapid Killing': 'cooldown', "Survivalist's Discipline": 'cooldown', 'Efficiency': 'mana', 'Resourcefulness': 'mana', 'Rapid Recuperation': 'mana', 'Bestial Discipline': 'mana'
   };
-  const IDS = D.IDS || {};
-  function talents(tree) {
-    if (!tree) return null; const pts = {}, unknown = []; let total = 0;
-    for (const [id, n] of Object.entries(tree)) { total += n; const t = T.get(IDS[id]); if (t) pts[t.name] = Math.min(t.max, (pts[t.name] || 0) + n); else unknown.push([+id, n]); }
-    return { pts, unknown, total, has: n => pts[n] || 0 };
-  }
-  const textOf = (name, n) => { const t = T.get(name); return t.text[Math.min(Math.max(n, 1), t.text.length) - 1]; };
 
   /* ---- what a spell should hit for ---- */
-  const AP_OFF = 88;                                     // the logged attack power also counts 14 x the main hand's damage a second, and this much more. Measured, not explained.
-  const NORM = { shotN: 2.8, swingN: 3.3 };
+  const NORM = { shotN: 2.8 };
   function sheet(p) {
-    const ap = p.casts.filter(c => c.ap && !c.pet).map(c => c.ap), mh = D.WEAPONS[p.gear[15]?.id], rw = D.WEAPONS[p.gear[17]?.id], t = talents(p.tree); if (!ap.length || !mh) return null;
-    const rap = med(ap) - 14 * (mh[0] + mh[1]) / 2 / mh[2] - AP_OFF, has = n => t?.has(n) || 0;
+    const ap = p.casts.filter(c => c.ap && !c.pet).map(c => c.ap), mh = W[p.gear[15]?.id], rw = W[p.gear[17]?.id], t = talents(p.tree); if (!ap.length || !mh) return null;
+    const rap = med(ap) - TA.fromWeapon(mh), has = n => t?.has(n) || 0;
     const lone = p.buffs['Lone Wolf'] ? 1.15 : 1, track = 1 + has('Improved Tracking') / 100, all = lone * track * (1 + (p.cls === 'Hunter' && p.buffs['Focused Fire'] ? .02 : 0));
     const by = {}; for (const e of p.dmg) if (e.raw > 0 && !e.pet && !e.miss) { const k = base(e.key), s = SPELLS[k]; if (s && !!e.tick === !!s.tick) (by[k] ||= []).push(e.raw); }
     const did = k => by[k]?.length >= 3 ? med(by[k]) : null;
@@ -1053,7 +1092,7 @@ const Hunter = (() => {
     const rs = did('Raptor Strike'), map = rs ? Math.max(0, (rs / mult('Raptor Strike', SPELLS['Raptor Strike']) - 70 - (mh[0] + mh[1]) / 2) / mh[2] * 14) : null;
     const weapon = w => {
       if (!w) return 0; if (w[1] === 'h') { if (!rw || ammo == null) return null; const sp = NORM[w] || rw[2]; return (rw[0] + rw[1]) / 2 + scope + sp * (ammo + rap / 14); }
-      return map == null ? null : (mh[0] + mh[1]) / 2 + (NORM[w] || mh[2]) * map / 14;
+      return map == null ? null : (mh[0] + mh[1]) / 2 + (w === 'swingN' ? TA.NORM[mh[3]] : mh[2]) * map / 14;
     };
     const mana = (k, s) => s.mana * (1 - (s.kind === 'trap' ? 0 : .03 * has('Efficiency')) - (s.kind === 'ranged' ? 0 : .3 * has('Resourcefulness')));
     const rows = {};
@@ -1067,7 +1106,7 @@ const Hunter = (() => {
 
   /* ---- hits that missed the tracking bonus: tracked hits land 5% harder ---- */
   function tracking(p, s) {
-    if (!s || !(s.track > 1) || !(s.lone > 1)) return null; const mh = D.WEAPONS[p.gear[15].id], off = 14 * (mh[0] + mh[1]) / 2 / mh[2] + AP_OFF, st = [1, 1.06, 1.13, 1.2][s.talents.has('Improved Stings')], by = {}; let k = 0, ap = null;
+    if (!s || !(s.track > 1) || !(s.lone > 1)) return null; const off = TA.fromWeapon(W[p.gear[15].id]), st = [1, 1.06, 1.13, 1.2][s.talents.has('Improved Stings')], by = {}; let k = 0, ap = null;
     const casts = p.casts.filter(c => c.ap && !c.pet);
     for (const e of p.dmg) { while (k < casts.length && casts[k].t <= e.t + 50) ap = casts[k++].ap; const n = base(e.key); if (!ap || !(e.raw > 0) || e.pet || n !== 'Arcane Shot' && !(n === 'Serpent Sting' && e.tick && !/Rank 9/.test(e.key))) continue;
       const r = e.raw / ((n === 'Arcane Shot' ? 196 + .105 * (ap - off) : (100 + .05 * (ap - off)) * st) * s.lone), x = by[e.target] ||= { n: 0, not: 0 }; x.n++; if (r < 1 + (s.track - 1) * .3) x.not++; }
@@ -1116,13 +1155,291 @@ const Hunter = (() => {
     }
     return out.sort((x, y) => (y.dps ?? -1) - (x.dps ?? -1));
   }
-  return { SPELLS, FOR, IDS, T, talents, textOf, sheet, tracking, weave, weaves, slim, advice, BEST, AP_OFF };
+  /* ---- how the page shows it ---- */
+  const secs = v => (v / 1000).toFixed(1) + ' s', of = (a, b) => b ? `${a} of ${b}` : null, one = v => v.toFixed(1), pct = C.pct;
+  // show: a player's own numbers, added up. fmt: the same number for a top 100. aim: what to say when it falls outside the top players' range.
+  const rows = [
+    { k: 'tpm', name: 'Trips into melee a minute', why: 'More trips mean more Raptor Strikes, as long as your shots don\'t wait.', show: w => one(w.trips / w.min), fmt: one, aim: { off: (m, r) => m < r.lo * .95, title: 'Weave into melee more often', say: (m, r) => `Goal: ${one(r.med)} trips a minute. You: ${one(m)}.` } },
+    { k: 'wait', name: 'Auto Shot to melee swing', why: `About ${BEST / 1000} s is possible. Your swing restarts the Auto Shot timer.`, show: w => w.wait == null ? null : secs(w.wait), fmt: secs, aim: { off: (m, r) => m > r.hi + 100, title: 'Swing sooner after Auto Shot', say: (m, r) => `Goal: ${secs(r.med)}. You: ${secs(m)}.` } },
+    { k: 'early', name: 'Trips with a shot still ready', why: 'Shoot first, then walk in while the shots are on cooldown.', show: w => of(w.early, w.trips), fmt: pct, aim: { off: (m, r) => m > r.hi + .05, title: 'Shoot before you walk in', say: (m, r) => `You left a shot ready on ${pct(m)} of your trips. They do on ${pct(r.med)}.` } },
+    { k: 'slow', name: 'Aimed Shots with Raptor Strike ready', why: 'Multi-Shot lets you walk in sooner. They share a cooldown.', show: w => of(w.slow, w.aimed), fmt: pct },
+    { k: 'bare', name: 'Trips where only a swing was used', why: 'Mongoose Bite, a trap or Wing Clip would have fitted in.', show: w => of(w.bare, w.trips), fmt: pct },
+    { k: 'multi', name: 'Multi-Shot instead of Aimed Shot', why: 'Multi-Shot\'s share of the two. The shorter cast lets you walk in sooner.', show: w => w.multi + w.aimed ? pct(w.multi / (w.multi + w.aimed)) : null, fmt: pct, aim: { off: (m, r) => m < r.lo - .05, title: 'Swap some Aimed Shots for Multi-Shot', say: (m, r) => `Multi-Shot is ${pct(r.med)} of their Aimed Shot and Multi-Shot casts, and ${pct(m)} of yours. The shorter cast lets them walk in sooner.` } }
+  ];
+  const log = w => ({ title: 'Every trip into melee', head: ['Time', 'After Auto Shot', 'Shots left ready', 'Used in melee'], rows: w.trips.map(t => [C.clock(t.a), { t: t.wait == null ? '–' : secs(t.wait), bad: t.wait > BEST + 700 }, { t: t.up.length ? t.up.join(', ') : 'None', bad: !!t.up.length }, [...new Set(t.did)].join(', ')]) });
+  return { cls: 'Hunter', tab: 'Weaving', cost: 'Mana', only: 'You didn\'t step into melee often enough in this fight to judge your weaving.',
+    intro: 'Shoot from about 13 yards. Walk in as soon as Auto Shot fires, once your shots are on cooldown. Swing, then walk straight back out. This covers the whole fight, and walking time isn\'t counted as a missed cast.',
+    sheetNote: s => `your weapon, ${C.f0(s.rap)} ranged attack power and your talents`, sheetHint: 'the wrong tracking or no Hunter\'s Mark',
+    footnote: 'Serpent Sting and Immolation Trap show one tick. Multi-Shot shows one target, but damage a cast counts everything it hit, after armor and with crits. Auto Shot and Raptor Strike set the ammo and melee attack power the others use, so those two match closely by design. Raptor Strike\'s damage includes the normal swing it replaces. Volley\'s share of attack power isn\'t known well enough to predict.',
+    SPELLS, FOR, IDS, T, talents, textOf, sheet, tracking, weave, weaves, play: weave, add: weaves, rows, log, slim, advice, BEST };
 })();
 if (typeof module !== 'undefined') module.exports = Hunter;
 
+/* rogue-data.js: Made from the WoWSims Forever project's game data (github.com/wowsims/forever, MIT licence, see THIRD-PARTY.txt), 24 December 2026.
+   TALENTS: [name, tree, most points, what each point does]. IDS: the talent numbers logs use (build 1.60.1.71619). */
+const RogueData = {
+  TALENTS: [
+    ["Improved Gouge", "A", 3, ["Increases the duration of your Gouge ability by 0.5 sec.", "Increases the duration of your Gouge ability by 1 sec.", "Increases the duration of your Gouge ability by 1.5 sec."]],
+    ["Remorseless Attacks", "A", 2, ["After killing a non-trivial enemy, gives you a 20% increased critical strike chance on your next Sinister Strike, Backstab, Ambush, Mutilate, or Ghostly Strike. Lasts 20 sec.", "After killing a non-trivial enemy, gives you a 40% increased critical strike chance on your next Sinister Strike, Backstab, Ambush, Mutilate, or Ghostly Strike. Lasts 20 sec."]],
+    ["Malice", "A", 5, ["Increases your critical strike chance with all attacks and Poisons by 1%.", "Increases your critical strike chance with all attacks and Poisons by 2%.", "Increases your critical strike chance with all attacks and Poisons by 3%.", "Increases your critical strike chance with all attacks and Poisons by 4%.", "Increases your critical strike chance with all attacks and Poisons by 5%."]],
+    ["Ruthlessness", "A", 3, ["Gives your finishing moves a 20% chance to add a Combo Point to your target.", "Gives your finishing moves a 40% chance to add a Combo Point to your target.", "Gives your finishing moves a 60% chance to add a Combo Point to your target."]],
+    ["Improved Expose Armor", "A", 2, ["Reduces the Energy cost of your Expose Armor ability by 5, and refunds 1 Combo Point when cast with 5 Combo Points.", "Reduces the Energy cost of your Expose Armor ability by 10, and refunds 2 Combo Points when cast with 5 Combo Points."]],
+    ["Improved Slice and Dice", "A", 3, ["Increases the duration of your Slice and Dice ability by 15%.", "Increases the duration of your Slice and Dice ability by 30%.", "Increases the duration of your Slice and Dice ability by 45%."]],
+    ["Vigor", "A", 2, ["Increases your maximum Energy by 5.", "Increases your maximum Energy by 10."]],
+    ["Blood Splatter", "A", 1, ["Increases the duration of your Rupture ability by 4 sec and your Garrote ability by 6 sec."]],
+    ["Lethality", "A", 2, ["Increases the critical strike damage bonus of your Sinister Strike, Gouge, Backstab, Mutilate, Ghostly Strike, and Hemorrhage abilities by 10%.", "Increases the critical strike damage bonus of your Sinister Strike, Gouge, Backstab, Mutilate, Ghostly Strike, and Hemorrhage abilities by 20%."]],
+    ["Vile Poisons", "A", 5, ["Increases the damage dealt by your poisons by 4% and gives your poisons an additional 8% chance to resist dispel effects.", "Increases the damage dealt by your poisons by 8% and gives your poisons an additional 16% chance to resist dispel effects.", "Increases the damage dealt by your poisons by 12% and gives your poisons an additional 24% chance to resist dispel effects.", "Increases the damage dealt by your poisons by 16% and gives your poisons an additional 32% chance to resist dispel effects.", "Increases the damage dealt by your poisons by 20% and gives your poisons an additional 40% chance to resist dispel effects."]],
+    ["Cold Blood", "A", 1, ["When activated, increases the critical strike chance of your next Sinister Strike, Backstab, Ambush, Eviscerate, or Mutilate by 100%."]],
+    ["Improved Poisons", "A", 5, ["Increases the chance to apply Poisons to your target by 2%, and gives Poison applications a 10% chance to not consume a charge.", "Increases the chance to apply Poisons to your target by 4%, and gives Poison applications a 20% chance to not consume a charge.", "Increases the chance to apply Poisons to your target by 6%, and gives Poison applications a 30% chance to not consume a charge.", "Increases the chance to apply Poisons to your target by 8%, and gives Poison applications a 40% chance to not consume a charge.", "Increases the chance to apply Poisons to your target by 10%, and gives Poison applications a 50% chance to not consume a charge."]],
+    ["Relentless Strikes", "A", 5, ["Your finishing moves have a 4% chance per Combo Point to restore 25 Energy.", "Your finishing moves have a 8% chance per Combo Point to restore 25 Energy.", "Your finishing moves have a 12% chance per Combo Point to restore 25 Energy.", "Your finishing moves have a 16% chance per Combo Point to restore 25 Energy.", "Your finishing moves have a 20% chance per Combo Point to restore 25 Energy."]],
+    ["Venom", "A", 1, ["Causes your Shank ability to increase your Poison damage by 30% and your chance to apply Poisons by 20% for 6 sec."]],
+    ["Improved Kidney Shot", "A", 2, ["Enemies Stunned by your Kidney Shot ability take 5% increased damage from your poisons and attacks.", "Enemies Stunned by your Kidney Shot ability take 10% increased damage from your poisons and attacks."]],
+    ["Seal Fate", "A", 3, ["Your critical strikes from abilities that add Combo Points have a 33% chance to add an additional Combo Point.", "Your critical strikes from abilities that add Combo Points have a 66% chance to add an additional Combo Point.", "Your critical strikes from abilities that add Combo Points have a 100% chance to add an additional Combo Point."]],
+    ["Mutilate", "A", 1, ["Instantly attacks with both weapons for 100% weapon damage plus an additional 44 with each weapon. Damage increased by 50% against Poisoned targets. Awards 2 Combo Points."]],
+    ["Coup de Grace", "C", 3, ["Increases the damage done by your Eviscerate ability by 7%, and the damage and storage rate of your Death Mark ability by 7%.", "Increases the damage done by your Eviscerate ability by 13%, and the damage and storage rate of your Death Mark ability by 13%.", "Increases the damage done by your Eviscerate ability by 20%, and the damage and storage rate of your Death Mark ability by 20%."]],
+    ["Efficient Strikes", "C", 2, ["Reduces the Energy cost of your Sinister Strike and Hemorrhage abilities by 3.", "Reduces the Energy cost of your Sinister Strike and Hemorrhage abilities by 5."]],
+    ["Lightning Reflexes", "C", 5, ["Increases your Dodge chance by 1%.", "Increases your Dodge chance by 2%.", "Increases your Dodge chance by 3%.", "Increases your Dodge chance by 4%.", "Increases your Dodge chance by 5%."]],
+    ["Puncturing Wounds", "C", 3, ["Increases the critical strike chance of your Backstab by 10% and your Mutilate by 5%, and gives Backstab a 15% chance to add an additional Combo Point.", "Increases the critical strike chance of your Backstab by 20% and your Mutilate by 10%, and gives Backstab a 30% chance to add an additional Combo Point.", "Increases the critical strike chance of your Backstab by 30% and your Mutilate by 15%, and gives Backstab a 45% chance to add an additional Combo Point."]],
+    ["Deflection", "C", 3, ["Increases your Parry chance by 2%.", "Increases your Parry chance by 4%.", "Increases your Parry chance by 6%."]],
+    ["Precision", "C", 3, ["Improves your chance to hit by 1%.", "Improves your chance to hit by 2%.", "Improves your chance to hit by 3%."]],
+    ["Improved Sprint", "C", 2, ["Gives a 50% chance to remove all movement impairing effects when you activate your Sprint ability.", "Gives a 100% chance to remove all movement impairing effects when you activate your Sprint ability."]],
+    ["Endurance", "C", 2, ["Reduces the cooldown of your Sprint and Evasion abilities by 30%.", "Reduces the cooldown of your Sprint and Evasion abilities by 60%."]],
+    ["Riposte", "C", 1, ["A strike you can use after parrying. 150% weapon damage and disarms the target."]],
+    ["Composure", "C", 2, ["Increases the Energy cost reduction of your Poised ability by 5.", "Increases the Energy cost reduction of your Poised ability by 10."]],
+    ["Improved Kick", "C", 2, ["Gives your Kick ability a 50% chance to Silence the target for 2 sec.", "Gives your Kick ability a 100% chance to Silence the target for 2 sec."]],
+    ["Flawless Execution", "C", 1, ["Reduces the Energy cost of your Eviscerate ability by 15."]],
+    ["Weapon Expertise", "C", 2, ["Reduces the chance for your attacks to be Dodged or Parried by 1%.", "Reduces the chance for your attacks to be Dodged or Parried by 2%."]],
+    ["Aggression", "C", 3, ["Increases the damage of your Sinister Strike and Eviscerate abilities by 10%.", "Increases the damage of your Sinister Strike and Eviscerate abilities by 20%.", "Increases the damage of your Sinister Strike and Eviscerate abilities by 30%."]],
+    ["Dual Wield Specialization", "C", 2, ["Increases the damage done by your off-hand weapon by 50%.", "Increases the damage done by your off-hand weapon by 100%."]],
+    ["Blade Flurry", "C", 1, ["Increases your melee attack speed by 20% and your melee attacks strike an additional nearby opponent. Lasts 15 sec."]],
+    ["Hack and Slash", "C", 5, ["Gives your melee weapon attacks a benefit depending on the weapon. Axe/Sword: Your successful melee attacks have a 1% chance to trigger an extra attack on the target. Dagger/Fist: Increases your critical strike chance by 1%. Mace: Your attacks ignore 3% of your target's armor.", "Gives your melee weapon attacks a benefit depending on the weapon. Axe/Sword: Your successful melee attacks have a 2% chance to trigger an extra attack on the target. Dagger/Fist: Increases your critical strike chance by 2%. Mace: Your attacks ignore 6% of your target's armor.", "Gives your melee weapon attacks a benefit depending on the weapon. Axe/Sword: Your successful melee attacks have a 3% chance to trigger an extra attack on the target. Dagger/Fist: Increases your critical strike chance by 3%. Mace: Your attacks ignore 9% of your target's armor.", "Gives your melee weapon attacks a benefit depending on the weapon. Axe/Sword: Your successful melee attacks have a 4% chance to trigger an extra attack on the target. Dagger/Fist: Increases your critical strike chance by 4%. Mace: Your attacks ignore 12% of your target's armor.", "Gives your melee weapon attacks a benefit depending on the weapon. Axe/Sword: Your successful melee attacks have a 5% chance to trigger an extra attack on the target. Dagger/Fist: Increases your critical strike chance by 5%. Mace: Your attacks ignore 15% of your target's armor."]],
+    ["Flash of Steel", "C", 5, ["Increases the Energy generated by your Shank ability by 3 and reduces its cooldown by 0.4 sec.", "Increases the Energy generated by your Shank ability by 6 and reduces its cooldown by 0.8 sec.", "Increases the Energy generated by your Shank ability by 9 and reduces its cooldown by 1.2 sec.", "Increases the Energy generated by your Shank ability by 12 and reduces its cooldown by 1.6 sec.", "Increases the Energy generated by your Shank ability by 15 and reduces its cooldown by 2.0 sec."]],
+    ["Adrenaline Rush", "C", 1, ["Increases your Energy regeneration rate by 100% for 15 sec."]],
+    ["Setup", "S", 3, ["Gives you a 15% chance to add a Combo Point to your target after Dodging their attack or fully resisting one of their spells.", "Gives you a 30% chance to add a Combo Point to your target after Dodging their attack or fully resisting one of their spells.", "Gives you a 45% chance to add a Combo Point to your target after Dodging their attack or fully resisting one of their spells."]],
+    ["Master of Deception", "S", 3, ["Reduces the chance enemies have to detect you while in Stealth mode as if you were 1 level higher.", "Reduces the chance enemies have to detect you while in Stealth mode as if you were 2 levels higher.", "Reduces the chance enemies have to detect you while in Stealth mode as if you were 3 levels higher."]],
+    ["Opportunity", "S", 5, ["Increases the damage dealt by your Backstab, Garrote, Ambush, and Mutilate abilities by 4%.", "Increases the damage dealt by your Backstab, Garrote, Ambush, and Mutilate abilities by 8%.", "Increases the damage dealt by your Backstab, Garrote, Ambush, and Mutilate abilities by 12%.", "Increases the damage dealt by your Backstab, Garrote, Ambush, and Mutilate abilities by 16%.", "Increases the damage dealt by your Backstab, Garrote, Ambush, and Mutilate abilities by 20%."]],
+    ["Dirty Deeds", "S", 2, ["Reduces the Energy cost of your Cheap Shot and Garrote abilities by 10, and your Garrote ability no longer requires you to be behind your target.", "Reduces the Energy cost of your Cheap Shot and Garrote abilities by 20, and your Garrote ability no longer requires you to be behind your target."]],
+    ["Camouflage", "S", 3, ["Reduces your speed penalty from your Stealth ability by 5% and reduces its cooldown by 2 sec.", "Reduces your speed penalty from your Stealth ability by 10% and reduces its cooldown by 4 sec.", "Reduces your speed penalty from your Stealth ability by 15% and reduces its cooldown by 6 sec."]],
+    ["Improved Ambush", "S", 3, ["Increases the critical strike chance of your Ambush ability by 15%.", "Increases the critical strike chance of your Ambush ability by 30%.", "Increases the critical strike chance of your Ambush ability by 45%."]],
+    ["Dirty Tricks", "S", 2, ["Reduces the Energy cost of your Sap and Blind abilities by 25%.", "Reduces the Energy cost of your Sap and Blind abilities by 50%."]],
+    ["Initiative", "S", 3, ["Gives you a 33% chance to add an additional combo point to your target when using your Ambush, Garrote, or Cheap Shot ability.", "Gives you a 67% chance to add an additional combo point to your target when using your Ambush, Garrote, or Cheap Shot ability.", "Gives you a 100% chance to add an additional combo point to your target when using your Ambush, Garrote, or Cheap Shot ability."]],
+    ["Premeditation", "S", 1, ["Adds 2 Combo Points to your target. You must add to or use those combo points within 20 sec or the combo points are lost."]],
+    ["Serrated Blades", "S", 3, ["Causes your attacks to ignore 3% of your target's Armor and increases the damage dealt by your Rupture ability by 10%.", "Causes your attacks to ignore 6% of your target's Armor and increases the damage dealt by your Rupture ability by 20%.", "Causes your attacks to ignore 9% of your target's Armor and increases the damage dealt by your Rupture ability by 30%."]],
+    ["Elusiveness", "S", 2, ["Reduces the cooldown of your Vanish and Blind abilities by 45 sec.", "Reduces the cooldown of your Vanish and Blind abilities by 90 sec."]],
+    ["Ghostly Strike", "S", 1, ["A strike that deals 125% (180% if a Dagger is equipped in your Main Hand) weapon damage, increases your chance to dodge by 15% for 7 sec, and causes your next Ambush or Garrote cast within 7 sec to not require Stealth. Awards 1 combo point."]],
+    ["Quick Getaway", "S", 2, ["Increases the maximum number of targets you may have Sapped by 1, and increases your movement speed by 15% for 3 sec after Sapping a target.", "Increases the maximum number of targets you may have Sapped by 1, and increases your movement speed by 30% for 3 sec after Sapping a target."]],
+    ["Heightened Senses", "S", 2, ["Increases your Stealth detection as if you were 1 level higher and reduces your chance to be hit by spells and ranged attacks by 2%.", "Increases your Stealth detection as if you were 3 levels higher and reduces your chance to be hit by spells and ranged attacks by 4%."]],
+    ["Preparation", "S", 1, ["When activated, this ability immediately finishes the cooldown on your other Rogue abilities."]],
+    ["Hemorrhage", "S", 1, ["An instant strike that deals 145% weapon damage (210% if a Dagger is equipped) and causes the target to take 40% increased Rupture and Garrote damage from the Rogue. Lasts 15 sec. Awards 1 Combo Point."]],
+    ["Boot Knife", "S", 5, ["Grants your Shank ability a 20% chance to add 2 Combo Points to the target and cause your next Finishing Move to cost 10 less Energy.", "Grants your Shank ability a 40% chance to add 2 Combo Points to the target and cause your next Finishing Move to cost 10 less Energy.", "Grants your Shank ability a 60% chance to add 2 Combo Points to the target and cause your next Finishing Move to cost 10 less Energy.", "Grants your Shank ability a 80% chance to add 2 Combo Points to the target and cause your next Finishing Move to cost 10 less Energy.", "Grants your Shank ability a 100% chance to add 2 Combo Points to the target and cause your next Finishing Move to cost 10 less Energy."]],
+    ["Death Mark", "S", 1, ["Finishing move that marks the target for 6 sec, then deals 12% of the physical damage you did to it for each combo point. Garrote and Rupture count double, poisons don't count. 10 sec cooldown."]]
+  ],
+  IDS: {"130437":"Coup de Grace","130438":"Mutilate","130439":"Seal Fate","130440":"Improved Kidney Shot","130441":"Venom","130442":"Improved Poisons","130443":"Vile Poisons","130444":"Cold Blood","130445":"Lethality","130446":"Improved Expose Armor","130447":"Blood Splatter","130448":"Puncturing Wounds","130449":"Vigor","130450":"Ruthlessness","130451":"Malice","130452":"Remorseless Attacks","130453":"Adrenaline Rush","130455":"Weapon Expertise","130456":"Hack and Slash","130457":"Blade Flurry","130459":"Aggression","130460":"Lightning Reflexes","130461":"Improved Sprint","130462":"Improved Kick","130464":"Riposte","130465":"Endurance","130466":"Precision","130467":"Deflection","130468":"Improved Slice and Dice","130469":"Flash of Steel","130470":"Efficient Strikes","130471":"Improved Gouge","130472":"Premeditation","130474":"Dirty Deeds","130475":"Preparation","130476":"Heightened Senses","130477":"Hemorrhage","130478":"Improved Ambush","130479":"Boot Knife","130480":"Setup","130481":"Serrated Blades","130482":"Elusiveness","130483":"Ghostly Strike","130484":"Initiative","130485":"Camouflage","130486":"Dirty Tricks","130488":"Composure","130489":"Opportunity","130490":"Master of Deception","133482":"Flawless Execution","133500":"Weapon Expertise","137863":"Flawless Execution","137864":"Death Mark","137865":"Quick Getaway","140697":"Lightning Reflexes","141295":"Relentless Strikes","141297":"Dual Wield Specialization"}
+};
+if (typeof module !== 'undefined') module.exports = RogueData;
+
+/* rogue.js: how a Rogue spends energy and combo points, what each ability should hit for, and what to change. No page code.
+   Rules and formulas come from the WoWSims Forever project (its Rogue rotation, and evidence notes EV-0086, EV-0192, EV-0222, EV-0263), read 24 December 2026.
+   They haven't been checked against a Rogue log opened in LogDuel yet. */
+const Rogue = (() => {
+  const D = typeof RogueData !== 'undefined' ? RogueData : require('./rogue-data.js'), C = typeof Core !== 'undefined' ? Core : require('./core.js'), TA = typeof Talents !== 'undefined' ? Talents : require('./talents.js');
+  const W = typeof Weapons !== 'undefined' ? Weapons : require('./weapons.js'), R = typeof Rotation !== 'undefined' ? Rotation : require('./rotation.js');
+  const { T, IDS, textOf, read: talents } = TA.from(D, { A: 'Assassination', C: 'Combat', S: 'Subtlety' });
+  const sum = a => a.reduce((x, y) => x + y, 0), avg = a => a.length ? sum(a) / a.length : 0, med = a => a.length ? C.median(a) : null, base = C.base, { clock, pct, f0 } = C;
+
+  /* flat: damage from the tooltip. ap: share of attack power. weapon: normalised main hand damage times this. points: combo points it gives.
+     rough: something about it isn't known well enough to predict a hit. */
+  const SPELLS = {
+    'Sinister Strike': { energy: 45, points: 1, tip: 'Weapon damage plus 68. 1 combo point.', flat: 68, weapon: 1 },
+    'Hemorrhage': { energy: 35, points: 1, tip: '145% weapon damage, 210% with a dagger. Your Rupture and Garrote do 40% more to the target for 15 sec. 1 combo point.', weapon: 1.45, dagger: 2.1 },
+    'Backstab': { energy: 60, points: 1, tip: '150% weapon damage plus 140. Dagger only, from behind. 1 combo point.', flat: 140, weapon: 1.5 },
+    'Mutilate': { energy: 60, points: 2, tip: 'Both weapons for 100% damage plus 88 each, 50% more on a poisoned target. Daggers only. 2 combo points.', rough: 1 },
+    'Ghostly Strike': { energy: 40, points: 1, tip: '125% weapon damage, 180% with a dagger. Lets you Garrote without Stealth for 7 sec. 20 sec cooldown. 1 combo point.', weapon: 1.25, dagger: 1.8 },
+    'Shank': { energy: 5, points: 0, tip: '50% off hand damage and 25 energy back. Can\'t miss. 10 sec cooldown.', rough: 1 },
+    'Garrote': { energy: 50, points: 1, tip: '109 a tick plus a share of attack power, every 3 sec for 18 sec. Needs Stealth or Ghostly Strike. 1 combo point.', flat: 109, ap: .0291 * 1.185, tick: 1 },
+    'Ambush': { energy: 60, points: 1, tip: '250% weapon damage plus 290. Dagger only, from Stealth and behind. 1 combo point.', flat: 116, weapon: 2.5 },
+    'Eviscerate': { energy: 35, finisher: 1, tip: 'At 5 combo points: about 950 plus a share of attack power.', flat: 107 + 168 * 5, ap: .029 * 1.113 * 5 },
+    'Rupture': { energy: 25, finisher: 1, tip: 'At 5 combo points: 69 a tick plus a share of attack power, every 2 sec for 16 sec.', flat: 41 + 5.58 * 5, ap: .03 * 1.175, tick: 1 },
+    'Death Mark': { energy: 25, finisher: 1, tip: 'After 6 sec, repeats 12% of your physical damage to the target for each combo point. Rupture and Garrote count double, poisons not at all. 10 sec cooldown.', rough: 1, tick: 1 },
+    'Slice and Dice': { energy: 25, finisher: 1, tip: '30% faster swings for 9 to 21 sec, by combo points.', rough: 1 },
+    'Expose Armor': { energy: 25, finisher: 1, tip: '450 less armor for each combo point, for 30 sec.', rough: 1 },
+    'Riposte': { energy: 10, points: 0, tip: '150% weapon damage. Only after you parry.', rough: 1 },
+    'Instant Poison': { energy: 0, tip: '20% chance on a hit from the poisoned weapon: about 106 Nature damage plus a share of attack power.', flat: 106, ap: .01 * 1.205, poison: 1 },
+    'Deadly Poison': { energy: 0, tip: '30% chance on a hit. At 5 stacks: 120 a tick plus a share of attack power, every 3 sec.', flat: 24 * 5, ap: .0089 * 4 / 3 * 5, tick: 1, poison: 1 }
+  };
+  const FIN = new Set(Object.keys(SPELLS).filter(k => SPELLS[k].finisher)), BUILD = ['Sinister Strike', 'Hemorrhage', 'Backstab', 'Mutilate'];
+  const FOR = {
+    'Malice': 'damage', 'Ruthlessness': 'points', 'Improved Slice and Dice': 'damage', 'Blood Splatter': 'damage', 'Lethality': 'damage', 'Vile Poisons': 'damage', 'Cold Blood': 'damage', 'Improved Poisons': 'damage', 'Venom': 'damage', 'Mutilate': 'damage', 'Relentless Strikes': 'energy', 'Seal Fate': 'points', 'Vigor': 'energy',
+    'Coup de Grace': 'damage', 'Efficient Strikes': 'energy', 'Puncturing Wounds': 'damage', 'Precision': 'damage', 'Flawless Execution': 'energy', 'Weapon Expertise': 'damage', 'Aggression': 'damage', 'Dual Wield Specialization': 'damage', 'Blade Flurry': 'damage', 'Hack and Slash': 'damage', 'Flash of Steel': 'energy', 'Adrenaline Rush': 'energy', 'Composure': 'energy', 'Riposte': 'damage',
+    'Opportunity': 'damage', 'Dirty Deeds': 'energy', 'Improved Ambush': 'damage', 'Initiative': 'points', 'Premeditation': 'points', 'Serrated Blades': 'damage', 'Elusiveness': 'cooldown', 'Ghostly Strike': 'damage', 'Preparation': 'cooldown', 'Hemorrhage': 'damage', 'Boot Knife': 'points', 'Death Mark': 'damage', 'Setup': 'points', 'Remorseless Attacks': 'damage', 'Improved Expose Armor': 'points'
+  };
+
+  /* ---- energy ---- */
+  const hasOf = p => { const t = talents(p.tree); return n => t?.has(n) || 0; };
+  function costOf(p) {
+    const has = hasOf(p);
+    return k => { const e = SPELLS[k]?.energy; if (e == null) return { 'Blade Flurry': 25, Kick: 25, Feint: 20, Gouge: 45, 'Kidney Shot': 25 }[k] ?? null;
+      return e - (/^(Sinister Strike|Hemorrhage)$/.test(k) ? [0, 3, 5][has('Efficient Strikes')] : k === 'Eviscerate' ? 15 * has('Flawless Execution') : k === 'Garrote' ? 10 * has('Dirty Deeds') : k === 'Expose Armor' ? 5 * has('Improved Expose Armor') : 0); };
+  }
+  // What the ability gives back at once. Shank always does.
+  const backOf = p => { const has = hasOf(p); return k => k === 'Shank' ? 25 + 3 * has('Flash of Steel') : 0; };
+  function cooldown(k, p) {
+    const has = hasOf(p), l = { Shank: 10000 - 400 * has('Flash of Steel'), 'Ghostly Strike': 20000, 'Death Mark': 10000, Kick: 10000, Feint: 10000, 'Adrenaline Rush': 300000, 'Blade Flurry': 120000, 'Cold Blood': 180000, Premeditation: 120000, Preparation: 600000, Vanish: 300000 - 45000 * has('Elusiveness') };
+    return l[k] ?? (SPELLS[k] && k !== 'Riposte' ? 0 : null);
+  }
+  // For the Rotation tab: energy is only wasted while you sit at full, so that's where the missed casts are.
+  const pool = p => ({ cost: costOf(p), back: backOf(p), builder: k => BUILD.includes(k) });
+
+  /* ---- one fight ---- */
+  const share = (a, b) => b ? a / b : null, MIN_LEFT = 8000;
+  function play(p) {
+    if (p.cls !== 'Rogue') return null;
+    const t = talents(p.tree), has = n => t?.has(n) || 0, end = Math.min(p.dur, p.deaths[0] ?? Infinity), cost = costOf(p);
+    const own = p.casts.filter(c => !c.pet && !c.auto && c.t <= end).map(c => ({ ...c, k: base(c.key) })).sort((x, y) => x.t - y.t); if (own.length < 5 || end < 15000) return null;
+    const hits = p.dmg.filter(e => !e.pet && e.t <= end).map(e => ({ ...e, k: base(e.key) })), by = {}; for (const e of hits) (by[e.k] ||= []).push(e);
+    const n = k => own.filter(c => c.k === k), count = Object.fromEntries(BUILD.map(k => [k, n(k).length])), style = BUILD.reduce((a, k) => count[k] > count[a] ? k : a);
+    const near = c => (by[c.k] || []).filter(e => !e.tick && e.t >= c.t - 60 && e.t <= c.t + 500), avoided = c => { const l = near(c); return l.length > 0 && l.every(e => e.miss); };
+
+    // What a point of energy is worth: everything your energy bought, divided by the energy it took.
+    const paid = own.filter(c => cost(c.k) > 0), spent = sum(paid.map(c => cost(c.k))), bought = sum(hits.filter(e => SPELLS[e.k] && !SPELLS[e.k].poison).map(e => e.amt)), worth = spent ? bought / spent : 0;
+    const seen = own.some(c => c.energy), back = backOf(p), full = seen ? R.full(p, pool(p)).filter(x => x.t <= end) : [], lost = sum(full.map(x => x.lost));
+    const spill = own.filter(c => c.k === 'Shank' && c.energy).map(c => ({ t: c.t, over: Math.max(0, c.energy.now - 5 + back('Shank') - c.energy.max) })).filter(x => x.over >= 5);
+
+    // Combo points. Only gains that are certain are counted, so the wasted points are the least you can have wasted.
+    const least = { Eviscerate: style === 'Mutilate' ? 3 : style === 'Backstab' ? 4 : 5, Rupture: has('Death Mark') ? 4 : 3, 'Death Mark': 4 };
+    let got = 0, over = 0, last = null; const fin = [];
+    for (const c of own) {
+      if (FIN.has(c.k)) {
+        const ok = !avoided(c), f = { k: c.k, t: c.t, cp: c.cp ?? null, ok, energy: c.energy ? c.energy.now : null, note: '' };
+        if (f.cp != null && f.cp < (least[c.k] || 0) && c.t < end - MIN_LEFT) { f.low = true; f.note = `Wait for ${least[c.k]}`; }
+        if (!ok) f.note = 'Missed or dodged';
+        if (c.k === 'Slice and Dice') { if (last && f.cp != null && last.cp != null) { const left = last.t + (6 + 3 * last.cp) * (1 + .15 * has('Improved Slice and Dice')) * 1000 - c.t; if (left > 2500) { f.early = left; f.note = `${(left / 1000).toFixed(1)} s left on the old one`; } } last = f; }
+        if (got > 5 && ok) { over += got - 5; f.over = got - 5; if (!f.note) f.note = `At least ${plural(got - 5, 'point')} wasted before it`; }
+        fin.push(f); if (ok) got = c.k === 'Expose Armor' && f.cp === 5 ? has('Improved Expose Armor') : 0; continue;
+      }
+      if (c.k === 'Premeditation') got += 2; else if (c.k === 'Shank' && has('Boot Knife') === 5) got += 2;
+      else if (SPELLS[c.k]?.points && !avoided(c)) got += SPELLS[c.k].points + (has('Seal Fate') === 3 && near(c).some(e => e.crit) ? 1 : 0) + (has('Initiative') === 3 && /^(Garrote|Ambush)$/.test(c.k) ? 1 : 0);
+    }
+
+    // Slice and Dice, Rupture and Garrote. A bleed's ticks say when it was running, whatever it was on.
+    const bandsOf = k => C.clip(C.union(Object.entries(p.buffs).filter(([x, b]) => base(x) === k && !b.pullOnly).flatMap(([, b]) => b.bands)), 0, end);
+    const cover = (k, every) => C.clip(C.union((by[k] || []).filter(e => e.tick).map(e => [e.t - every - 150, e.t])), 0, end);
+    const slices = n('Slice and Dice').length, wantS = t && !has('Death Mark') ? true : slices >= 3, sB = bandsOf('Slice and Dice'), sUp = C.length(sB);
+    const white = (by.Melee || []), inS = white.filter(e => sB.some(([a, b]) => e.t >= a && e.t <= b)), sLost = sUp > 8000 ? (end - sUp) * sum(inS.map(e => e.amt)) / sUp * .3 / 1.3 : 0;
+    const ruptures = n('Rupture').length, wantR = t ? !has('Flawless Execution') && (has('Blood Splatter') > 0 || has('Serrated Blades') > 0) : ruptures >= 2, garrotes = n('Garrote').length, wantG = t ? has('Ghostly Strike') > 0 : false;
+
+    const room = cd => Math.floor(end / cd) + 1, shankCd = cooldown('Shank', p), pays = (by['Death Mark'] || []).filter(e => e.amt > 0);
+    // Only an enemy in front of you can parry.
+    const melee = hits.filter(e => !e.tick && !SPELLS[e.k]?.poison && (e.k === 'Melee' || SPELLS[e.k])), parried = melee.filter(e => e.hit === 8);
+    const typical = k => avg(melee.filter(e => e.k === k && !e.miss).map(e => e.amt));
+    const CDS = [['Adrenaline Rush', 300000], ['Blade Flurry', 120000], ['Cold Blood', 180000], ['Premeditation', 120000], ['Preparation', 600000], ['Vanish', cooldown('Vanish', p)]];
+    const cds = CDS.filter(([k]) => k === 'Vanish' || (t ? has(k) : n(k).length)).map(([k, cd]) => ({ k, n: n(k).length, first: n(k)[0]?.t ?? null, room: room(cd) }));
+    const after = (c, ms) => own.filter(x => x.t > c.t && x.t <= c.t + ms && SPELLS[x.k]);
+    return {
+      min: end / 60000, end, style, t: !!t, seen, worth, lost, full, spill, over, fin, own,
+      points: fin.filter(f => f.cp != null && f.k !== 'Slice and Dice'), low: fin.filter(f => f.low), early: fin.filter(f => f.early),
+      snd: wantS ? { up: sUp, of: end } : null, sLost: wantS ? sLost : 0, rup: wantR || ruptures >= 2 ? { up: C.length(cover('Rupture', 2000)), of: end, want: wantR } : null, gar: wantG || garrotes >= 3 ? { up: C.length(cover('Garrote', 3000)), of: end, want: wantG } : null, ruptures, garrotes,
+      shank: { n: n('Shank').length, room: room(shankCd) }, shankHit: avg(n('Shank').map(c => sum(near(c).map(e => e.amt)))), back: back('Shank') - 5,
+      mark: has('Death Mark') || n('Death Mark').length ? { n: n('Death Mark').length, room: room(10000), paid: pays.length, pay: avg(pays.map(e => e.amt)) } : null,
+      parry: { n: parried.length, of: melee.length }, parryLost: sum(parried.map(e => typical(e.k))), cds,
+      ghosts: n('Ghostly Strike').filter(c => !avoided(c) && c.t < end - MIN_LEFT && !after(c, 7300).some(x => /^(Garrote|Ambush)$/.test(x.k))).map(c => c.t),
+      cold: n('Cold Blood').filter(c => /^(Sinister Strike|Backstab)$/.test(after(c, 20000).find(x => /^(Sinister Strike|Backstab|Ambush|Eviscerate|Mutilate)$/.test(x.k))?.k || '')).map(c => c.t),
+      poisoned: hits.some(e => /Poison/.test(e.k)), evis: n('Eviscerate').filter(c => c.t < end - 10000).length
+    };
+  }
+  const used = n => n ? `used it ${n === 1 ? 'once' : n + ' times'}` : 'never used it';
+  const plural = (n, w) => `${f0(n)} ${w}${n === 1 ? '' : 's'}`;
+  // The same numbers added up over several fights.
+  function add(l) {
+    const w = l.filter(Boolean); if (!w.length) return null; const n = f => sum(w.map(f)), two = (k, a, b) => { const x = w.map(v => v[k]).filter(Boolean); return x.length ? { [a]: sum(x.map(v => v[a])), [b]: sum(x.map(v => v[b])) } : null; };
+    return { min: n(x => x.min), seen: w.some(x => x.seen), lost: n(x => x.lost), over: n(x => x.over), points: w.flatMap(x => x.points), snd: two('snd', 'up', 'of'), rup: two('rup', 'up', 'of'), gar: two('gar', 'up', 'of'), shank: two('shank', 'n', 'room'), mark: two('mark', 'n', 'room'), parry: two('parry', 'n', 'of') };
+  }
+  const slim = w => w && { lost: w.seen ? +(w.lost / w.min).toFixed(1) : null, snd: r3(w.snd && share(w.snd.up, w.snd.of)), rup: r3(w.rup && share(w.rup.up, w.rup.of)), gar: r3(w.gar && share(w.gar.up, w.gar.of)), shank: r3(share(w.shank.n, w.shank.room)), mark: r3(w.mark && share(w.mark.n, w.mark.room)),
+    points: w.points.length ? +avg(w.points.map(f => f.cp)).toFixed(2) : null, over: +(w.over / w.min).toFixed(2), parry: r3(share(w.parry.n, w.parry.of)) };
+  const r3 = v => v == null ? null : +v.toFixed(3);
+
+  const one = v => v.toFixed(1), up = k => w => w[k]?.of ? pct(w[k].up / w[k].of) : null, more = (title, unit = '') => ({ off: (m, r) => m < r.lo - .03, title, say: (m, r) => `Goal: ${pct(r.med)}${unit}. You: ${pct(m)}.` });
+  const rows = [
+    { k: 'lost', name: 'Energy wasted at full', why: 'A minute. Energy that would have come in while your bar was already full. Waiting with room in the bar costs nothing.', show: w => w.seen ? f0(w.lost / w.min) : null, fmt: f0, aim: { off: (m, r) => m > r.hi + 5, title: 'Stop sitting at full energy', say: (m, r) => `They waste about ${f0(r.med)} energy a minute. You waste ${f0(m)}.` } },
+    { k: 'snd', name: 'Slice and Dice up', why: '30% faster swings, and more poison procs with them. Death Mark builds can leave it out.', show: up('snd'), fmt: pct, aim: more('Keep Slice and Dice up', ' of the fight') },
+    { k: 'rup', name: 'Rupture running', why: 'On any target. Death Mark counts it double.', show: up('rup'), fmt: pct, aim: more('Keep Rupture running', ' of the fight') },
+    { k: 'gar', name: 'Garrote running', why: 'Ghostly Strike lets you put it back on without Stealth. Death Mark counts it double.', show: up('gar'), fmt: pct, aim: more('Keep Garrote running', ' of the fight') },
+    { k: 'shank', name: 'Shanks', why: 'Used, out of the most that would fit. It gives energy back, so press it whenever your bar has room.', show: w => w.shank.room ? `${w.shank.n} of ${w.shank.room}` : null, fmt: pct, aim: more('Press Shank more often', ' of the uses that fit') },
+    { k: 'mark', name: 'Death Marks', why: 'Used, out of the most that would fit.', show: w => w.mark ? `${w.mark.n} of ${w.mark.room}` : null, fmt: pct, aim: more('Press Death Mark more often', ' of the uses that fit') },
+    { k: 'points', name: 'Combo points on each finisher', why: 'On average, leaving out Slice and Dice.', show: w => w.points.length ? one(avg(w.points.map(f => f.cp))) : null, fmt: one, aim: { off: (m, r) => m < r.lo - .2, title: 'Build more combo points before you finish', say: (m, r) => `They spend ${one(r.med)} at a time. You spend ${one(m)}.` } },
+    { k: 'over', name: 'Combo points wasted', why: 'A minute, at the least. Points gained while you already had 5.', show: w => one(w.over / w.min), fmt: one },
+    { k: 'parry', name: 'Attacks parried', why: 'Only an enemy in front of you can parry, so this should be close to zero.', show: w => w.parry.of ? pct(w.parry.n / w.parry.of) : null, fmt: pct }
+  ];
+  const log = w => ({ title: 'Every finisher', head: ['Time', 'Finisher', 'Points', 'Energy before', 'Note'], rows: w.fin.map(f => [clock(f.t), f.k, { t: f.cp ?? '–', bad: !!f.low }, f.energy == null ? '–' : f0(f.energy), { t: f.note || '', bad: !!(f.low || f.early || f.over || !f.ok) }]),
+    note: w.fin.some(f => f.cp != null) ? '' : 'This log doesn\'t say how many combo points each finisher used.' });
+
+  /* ---- what an ability should hit for ---- */
+  function sheet(p) {
+    const ap = p.casts.filter(c => c.ap && !c.pet).map(c => c.ap), mh = W[p.gear[15]?.id], t = talents(p.tree); if (p.cls !== 'Rogue' || !ap.length || !mh) return null;
+    const has = n => t?.has(n) || 0, flat = g => /Dense (Sharpening|Weight)/i.test(g?.temp || '') ? 8 : 0, stone = flat(p.gear[15]), sap = med(ap) - TA.fromWeapon(mh, stone), swing = (mh[0] + mh[1]) / 2 + stone + TA.NORM[mh[3]] * sap / 14, dag = mh[3] === 'D', cost = costOf(p);
+    const cp5 = new Set(p.casts.filter(c => !c.pet && c.cp === 5).map(c => base(c.key) + '|' + c.t)), five = e => [...cp5].some(x => { const [k, s] = x.split('|'); return k === base(e.key) && Math.abs(e.t - s) < 500; });
+    const by = {}; for (const e of p.dmg) if (e.raw > 0 && !e.pet && !e.miss) { const k = base(e.key), s = SPELLS[k]; if (s && !!e.tick === !!s.tick && (k !== 'Eviscerate' || five(e))) (by[k] ||= []).push(e.raw); }
+    const mult = k => ({ 'Sinister Strike': 1 + .1 * has('Aggression'), Backstab: 1 + .04 * has('Opportunity'), Ambush: 1 + .04 * has('Opportunity'), Garrote: (1 + .04 * has('Opportunity')) * (has('Hemorrhage') ? 1.4 : 1),
+      Eviscerate: [1, 1.07, 1.13, 1.2][has('Coup de Grace')] * (1 + .1 * has('Aggression')), Rupture: (1 + .1 * has('Serrated Blades')) * (has('Hemorrhage') ? 1.4 : 1), 'Instant Poison': 1 + .04 * has('Vile Poisons'), 'Deadly Poison': 1 + .04 * has('Vile Poisons') })[k] || 1;
+    const out = {};
+    for (const [k, s] of Object.entries(SPELLS)) {
+      const w = s.weapon ? (dag && s.dagger || s.weapon) : 0, b = s.rough ? null : (swing + (s.flat || 0)) * w || (s.flat || 0) + (s.ap || 0) * sap, casts = p.casts.filter(c => !c.pet && base(c.key) === k).length, total = sum(p.dmg.filter(e => !e.pet && base(e.key) === k).map(e => e.amt)), pay = cost(k) || 0;
+      const used = casts || (s.poison ? (by[k] || []).length : 0);
+      out[k] = { base: b, mult: mult(k), should: b == null ? null : b * mult(k), did: by[k]?.length >= 3 ? med(by[k]) : null, casts: used, each: casts && total ? total / casts : null, mana: s.poison ? null : pay, perMana: casts && pay && total ? total / casts / pay : null };
+    }
+    return { ap: sap, rows: out, talents: t, kind: mh[3] };
+  }
+
+  /* ---- plain advice ---- */
+  function advice(p, s, w) {
+    const out = []; if (!w) return out; const span = w.end / 1000, t = talents(p.tree), has = n => t?.has(n) || 0, tell = (dps, title, text, at) => out.push({ dps, title, text, ...(at?.length ? { at } : {}) }), each = v => v / span;
+    if (w.lost * w.worth / span >= 1) tell(each(w.lost * w.worth), 'Don\'t sit at full energy', `About ${f0(w.lost)} energy never came in because your bar was full ${plural(w.full.length, 'time')}. That's roughly ${plural(w.lost / (costOf(p)(w.style) || 45), 'more ' + w.style)}. Spend down before you have to move, and again as soon as you're back.`, w.full.map(x => x.t));
+    if (w.snd && w.snd.up / w.snd.of < .92) tell(each(w.sLost), 'Keep Slice and Dice up', `It was up ${pct(w.snd.up / w.snd.of)} of the time. Put it back on the moment it drops, with whatever combo points you have. The figure counts only the normal swings you'd have gained.`);
+    const missS = Math.floor(w.shank.room * .9) - w.shank.n; if (missS > 0) tell(each(missS * (w.back * w.worth + w.shankHit)), 'Press Shank whenever it\'s ready', `You ${used(w.shank.n)} and about ${w.shank.room} would fit. Each one leaves you ${w.back} energy better off. Hold it only when it would overfill your bar${has('Boot Knife') ? ', or above 3 combo points, because Boot Knife adds 2' : ''}.`);
+    if (w.spill.length > 1) tell(each(sum(w.spill.map(x => x.over)) * w.worth), 'Spend energy before Shank', `${plural(w.spill.length, 'Shank')} overfilled your bar. Press it at about ${f0(100 - w.back)} energy or less.`, w.spill.map(x => x.t));
+    if (w.mark) {
+      const m = Math.floor(w.mark.room * .85) - w.mark.n; if (m > 0) tell(null, 'Use Death Mark every 10 seconds', `You ${used(w.mark.n)} and about ${w.mark.room} would fit.${w.mark.pay ? ` Each one paid ${f0(w.mark.pay)} on average.` : ''} Save 4 or 5 combo points for when it comes back.`);
+      if (w.mark.n - w.mark.paid > 1) tell(null, 'Mark targets that will live', `${w.mark.n - w.mark.paid} of ${w.mark.n} Death Marks never paid out. The target has to live 6 more seconds.`);
+      if (t && w.evis > 2 && !has('Flawless Execution')) tell(null, 'Spend points on Death Mark and Rupture', `You cast Eviscerate ${w.evis} times before the end of the fight. With this build the simulator uses it only in the last few seconds.`);
+    }
+    if (w.rup?.want && w.rup.up / w.rup.of < .75) tell(null, 'Keep Rupture running', `It ran ${pct(w.rup.up / w.rup.of)} of the time. Put it back on when it ends, with ${has('Death Mark') ? 4 : 3} combo points or more, as long as the target will live.`);
+    if (t && has('Flawless Execution') && w.ruptures > 1) tell(null, 'Use Eviscerate instead of Rupture', `You cast Rupture ${w.ruptures} times. Flawless Execution makes Eviscerate cost 20 energy, and the simulator never uses Rupture with it.`);
+    if (w.gar?.want && w.gar.up / w.gar.of < .7) tell(null, 'Keep Garrote running', `It ran ${pct(w.gar.up / w.gar.of)} of the time. When it has about 4 seconds left, use Ghostly Strike and then Garrote. Vanish works too.`);
+    if (w.ghosts.length > 1) tell(null, 'Follow Ghostly Strike with Garrote', `${w.ghosts.length} Ghostly Strikes had no Garrote or Ambush after them. That opening lasts 7 seconds and is the main reason to press it.`, w.ghosts);
+    if (w.low.length > 1) tell(null, 'Build more points before you finish', `${w.low.length} finishers went out with too few combo points for your build.`, w.low.map(f => f.t));
+    if (w.over > 2) tell(null, 'Finish before you go past 5 points', `At least ${plural(w.over, 'combo point')} went to waste because you already had 5.`, w.fin.filter(f => f.over).map(f => f.t));
+    if (w.early.length > 1) tell(null, 'Let Slice and Dice run out', `You renewed it early ${w.early.length} times. Those points would have been worth more in a damage finisher.`, w.early.map(f => f.t));
+    if (w.parry.n > 2 && w.parry.n / w.parry.of > .01) tell(each(w.parryLost), 'Stay behind the target', `${w.parry.n} of your attacks were parried, which only happens from the front.`);
+    if (w.cold.length) tell(null, 'Save Cold Blood for Eviscerate', `${plural(w.cold.length, 'Cold Blood')} went into a combo point builder. A guaranteed crit is worth most on a full Eviscerate.`, w.cold);
+    for (const c of w.cds) if (/Adrenaline|Flurry|Cold|Premed/.test(c.k) && w.end > 45000 && c.n < Math.max(1, Math.floor(c.room * .75))) tell(null, c.n ? `Use ${c.k} more often` : `Use ${c.k}`, c.n ? `You ${used(c.n)} and ${c.room} would fit.` : 'You have the talent and never pressed it.');
+    if (!w.poisoned) tell(null, 'Poison your weapons', 'This log shows no poison damage at all.');
+    if (s && w.style === 'Sinister Strike' && s.kind === 'D') tell(null, 'Use a slower main hand', 'Sinister Strike counts a dagger as a 1.7 speed weapon and a sword, mace, axe or fist as 2.4, so it hits much harder with those.');
+    const dmgOf = r => sum(p.dmg.filter(e => !e.pet && e.key === r).map(e => e.amt));
+    if (s && dmgOf('Eviscerate (Rank 8)') && !p.casts.some(c => /Eviscerate \(Rank 9\)/.test(c.key))) { const a = (107 + 840 + .1614 * s.ap), b = (120 + 945 + .1614 * s.ap); tell(each(dmgOf('Eviscerate (Rank 8)') * (b / a - 1)), 'Learn Eviscerate Rank 9', `About ${Math.round((b / a - 1) * 100)}% more damage at your attack power. It comes from a book, Manual of Eviscerate IX, not a trainer. Check that the book can be found yet.`); }
+    if (s && dmgOf('Backstab (Rank 8)') && !p.casts.some(c => /Backstab \(Rank 9\)/.test(c.key))) { const a = s.rows.Backstab.base; tell(each(dmgOf('Backstab (Rank 8)') * 15 / a), 'Learn Backstab Rank 9', 'It adds a little damage to every Backstab. It comes from a book, Handbook of Backstab IX, not a trainer. Check that the book can be found yet.'); }
+    return out.sort((x, y) => (y.dps ?? -1) - (x.dps ?? -1));
+  }
+  return { cls: 'Rogue', tab: 'Energy and finishers', cost: 'Energy', only: 'You didn\'t cast enough in this fight to judge.',
+    intro: 'A Rogue\'s limit is energy, not buttons. Waiting for energy is fine. What costs damage is a full energy bar, combo points past 5, and finishers or bleeds that drop off. This covers the whole fight.',
+    sheetNote: s => `your weapon, ${f0(s.ap)} attack power and your talents`, sheetHint: 'a missing buff, or Hemorrhage not on the target',
+    footnote: 'Garrote, Rupture and Deadly Poison show one tick, Deadly Poison at 5 stacks. Eviscerate and Rupture assume 5 combo points. Bleeds assume Hemorrhage is on the target if you have it. Damage a cast is after armor and with crits. With a dagger in the main hand, logs show more attack power than you have, so those estimates may run high. Mutilate, Shank and Riposte aren\'t predicted, and Death Mark depends on what you do while it runs.',
+    SPELLS, FOR, IDS, T, talents, textOf, sheet, play, add, rows, log, slim, advice, pool, cooldown };
+})();
+if (typeof module !== 'undefined') module.exports = Rogue;
+
+/* classes.js: which class has its own review. A class's checks are only used when both players are that class. No page code.
+   Each module gives: cls, tab (its tab's name), T, FOR, textOf, talents(tree), SPELLS, cost (Mana or Energy), sheet(p), play(p), add([plays]), rows, slim(play), intro, log(play), advice(p, sheet, play). */
+const Classes = (() => {
+  const ALL = {}, H = typeof Hunter !== 'undefined' ? Hunter : require('./hunter.js'), R = typeof Rogue !== 'undefined' ? Rogue : require('./rogue.js');
+  for (const m of [H, R]) ALL[m.cls] = m;
+  const of = p => ALL[p?.cls] || null;
+  return { ALL, of, both: (p, q) => p && q && p.cls === q.cls ? of(p) : null };
+})();
+if (typeof module !== 'undefined') module.exports = Classes;
+
 /* whole.js: two players over every boss in one report, added up. No page code. */
 const Whole = (() => {
-  const C = typeof Core !== 'undefined' ? Core : require('./core.js'), R = typeof Rotation !== 'undefined' ? Rotation : require('./rotation.js'), H = typeof Hunter !== 'undefined' ? Hunter : require('./hunter.js');
+  const C = typeof Core !== 'undefined' ? Core : require('./core.js'), R = typeof Rotation !== 'undefined' ? Rotation : require('./rotation.js'), CL = typeof Classes !== 'undefined' ? Classes : require('./classes.js');
   const DROP = new Set(['fight', 'isAoE', 'versatility', 'avoidance', 'itemLevel', 'mapID', 'facing', 'spellPower', 'armor', 'absorb']);   // nothing here uses these
   const slim = l => l && l.map(e => { const o = {}; for (const k in e) if (!DROP.has(k)) o[k] = e[k]; return o; });
 
@@ -1135,24 +1452,25 @@ const Whole = (() => {
 
   const CAUSES = ['use', 'size', 'crit', 'land'];
   function summary(items) {
-    const rows = [], tot = { use: 0, size: 0, crit: 0, land: 0 }, ab = {}, hab = [new Map(), new Map()], crits = [{ n: 0, c: 0 }, { n: 0, c: 0 }], failed = [], wv = [[], []], tips = new Map(); let span = 0, idle = [0, 0], dmg = [0, 0];
+    const rows = [], tot = { use: 0, size: 0, crit: 0, land: 0 }, ab = {}, hab = [new Map(), new Map()], crits = [{ n: 0, c: 0 }, { n: 0, c: 0 }], failed = [], wv = [[], []], tips = new Map(); let mod = null, span = 0, idle = [0, 0], dmg = [0, 0];
     for (const it of items) {
       let P, Q, a, b, ex, rot; try { [P, Q] = unpack(it).map(C.normalize); a = C.measure(P, 0, P.dur); b = C.measure(Q, 0, Q.dur); ex = C.explain(a, b); rot = R.both(P, Q); } catch (e) { failed.push(it.fight?.name || 'a fight'); continue; }
       const s = P.dur / 1000, died = [P, Q].map(p => p.deaths[0] ?? null); rows.push({ id: P.fightId, boss: P.boss, kill: P.kill, dur: P.dur, you: a.dps, them: b.dps, crit: [a.crit, b.crit], died });
-      [P, Q].forEach((p, i) => { const w = H.weave(p); wv[i].push(w); if (i || p.cls !== 'Hunter') return; for (const t of H.advice(p, H.sheet(p), w)) { const id = t.title.replace(/ for .*/, ''), o = tips.get(id); if (o) { o.n++; o.total += (t.dps || 0) * s; o.scored ||= t.dps != null; } else tips.set(id, { title: id, n: 1, total: (t.dps || 0) * s, scored: t.dps != null }); } });
+      const H = CL.both(P, Q); if (H) mod = H; if (H) [P, Q].forEach((p, i) => { const w = H.play(p); wv[i].push(w); if (i) return; for (const t of H.advice(p, H.sheet(p), w)) { const id = t.title.replace(/ for .*/, ''), o = tips.get(id); if (o) { o.n++; o.total += (t.dps || 0) * s; o.scored ||= t.dps != null; } else tips.set(id, { title: id, n: 1, total: (t.dps || 0) * s, scored: t.dps != null }); } });
       span += s; for (const k of CAUSES) tot[k] += ex.tot[k] * s;
       for (const r of ex.rows) { const x = ab[r.key] ||= { key: r.key, gap: 0, you: 0, them: 0, use: 0, size: 0, crit: 0, land: 0 }; for (const k of ['gap', 'you', 'them', ...CAUSES]) x[k] += r[k] * s; }
       [[a, rot.a, P], [b, rot.b, Q]].forEach(([m, r, p], i) => {
         crits[i].n += m.critN; crits[i].c += (m.crit || 0) * m.critN; idle[i] += m.idleShare * s; dmg[i] += m.dps * s;
-        for (const h of R.habits(R.totals(r, 0, p.dur).list)) { const o = hab[i].get(h.id); if (!o) hab[i].set(h.id, { ...h, fights: 1 }); else { o.cost += h.cost; o.n += h.n; o.total += h.total; o.missedAll += h.missedAll; o.ran += h.ran; o.could += h.could; o.fights++; } }
+        for (const h of R.habits(R.totals(r, 0, p.dur).list)) { const o = hab[i].get(h.id); if (!o) hab[i].set(h.id, { ...h, fights: 1 }); else { o.cost += h.cost; o.n += h.n; o.total += h.total; o.missedAll += h.missedAll; o.lostAll += h.lostAll; o.buildsAll += h.buildsAll; o.ran += h.ran; o.could += h.could; o.fights++; } }
       });
     }
     if (!span) return { rows, failed, span: 0 };
     for (const k of CAUSES) tot[k] /= span; for (const x of Object.values(ab)) for (const k of ['gap', 'you', 'them', ...CAUSES]) x[k] /= span;
     const [x, y] = crits.map(c => ({ critN: c.n, crit: c.n ? c.c / c.n : 0 })), list = m => [...m.values()].map(h => ({ ...h, dps: h.cost / span })).sort((p, q) => q.cost - p.cost);
-    return { rows, failed, span, tot, dps: dmg.map(d => d / span), idle: idle.map(v => v / span), crit: [x, y], luck: C.critLuck(x, y), abilities: Object.values(ab).sort((p, q) => p.gap - q.gap), habits: hab.map(list), weave: wv.map(H.weaves), tips: [...tips.values()].map(t => ({ ...t, dps: t.scored ? t.total / span : null })).sort((p, q) => (q.dps ?? -1) - (p.dps ?? -1) || q.n - p.n) };
+    return { rows, failed, span, tot, dps: dmg.map(d => d / span), idle: idle.map(v => v / span), crit: [x, y], luck: C.critLuck(x, y), abilities: Object.values(ab).sort((p, q) => p.gap - q.gap), habits: hab.map(list), cls: mod?.cls || null, play: wv.map(l => mod ? mod.add(l) : null), tips: [...tips.values()].map(t => ({ ...t, dps: t.scored ? t.total / span : null })).sort((p, q) => (q.dps ?? -1) - (p.dps ?? -1) || q.n - p.n) };
   }
-  return { pack, unpack, summary };
+  const trim = r => ({ ...r, casts: slim(r.casts), damage: slim(r.damage), debuffs: slim(r.debuffs) });
+  return { pack, unpack, trim, summary };
 })();
 if (typeof module !== 'undefined') module.exports = Whole;
 
@@ -1499,15 +1817,16 @@ const Api = (() => {
     return (r.table?.data?.entries || []).filter(e => known.get(e.id)?.type === 'Player')
       .map(e => ({ id: e.id, name: e.name, cls: e.type, spec: (e.icon || '').split('-')[1] || '', dps: e.total / sec })).sort((a, b) => b.dps - a.dps);
   }
-  async function player(code, rep, fight, who) {
-    const [p, casts, damage, debuffs, foes, taken] = await Promise.all([
+  // lite: leave out what the enemies and the rest of the raid did.
+  async function player(code, rep, fight, who, lite) {
+    const none = Promise.resolve(null), [p, casts, damage, debuffs, foes, taken] = await Promise.all([
       get('Player', { code, fight: fight.id, player: who.id }),
       events(code, fight, 'Casts', { player: who.id, res: true }),
       events(code, fight, 'DamageDone', { player: who.id, res: true }),
       events(code, fight, 'Debuffs', { side: 'Enemies' }),
       // What was going on around you. The comparison still works without these two.
-      events(code, fight, 'Casts', { side: 'Enemies', res: true }).catch(() => null),
-      events(code, fight, 'DamageTaken', { side: 'Friendlies', res: true }).then(l => l.filter(e => e.targetID === who.id)).catch(() => null)
+      lite ? none : events(code, fight, 'Casts', { side: 'Enemies', res: true }).catch(() => null),
+      lite ? none : events(code, fight, 'DamageTaken', { side: 'Friendlies', res: true }).then(l => l.filter(e => e.targetID === who.id)).catch(() => null)
     ]);
     // Keep only the names this player's events need, so a saved comparison stays small.
     const ab = new Set(), ac = new Set([who.id, ...(fight.enemyNPCs || []).map(n => n.id)]);
@@ -1536,6 +1855,12 @@ const Api = (() => {
     if (c.error) throw new Error('Warcraft Logs says: ' + c.error);
     return { more: !!c.hasMorePages, rankings: (c.rankings || []).filter(e => e.report?.code).map(e => ({ name: e.name, amount: e.amount, dur: e.duration, code: e.report.code, fight: e.report.fightID, cls: e.class, spec: e.spec })) };
   }
+  // Everything one ranked player did, for the file Claude studies.
+  async function topFull(e, job) {
+    const rep = await report(e.code), fight = rep.fights.find(f => f.id === e.fight); if (!fight) throw new Error('That fight is missing.');
+    const l = (await roster(e.code, fight, rep)).filter(x => x.cls === job.cls), who = l.filter(x => x.name === e.name), same = who.length ? who : l.filter(x => Math.abs(x.dps - e.amount) < e.amount * .02); if (same.length !== 1) throw new Error('Couldn\'t tell which player this is.');
+    try { return await player(e.code, rep, fight, { ...same[0], spec: job.spec }, true); } finally { forget(e.code, fight.id); cache.delete('Report' + JSON.stringify({ code: e.code })); }
+  }
   async function topLog(e, job) {
     const rep = await ask('Meta', { code: e.code, fight: e.fight }), fight = rep.fights?.[0]; if (!fight) throw new Error('That fight is missing.');
     let who = rep.masterData.actors.filter(a => a.type === 'Player' && a.name === e.name);
@@ -1550,7 +1875,7 @@ const Api = (() => {
     return { sum: Base.summarize(p, e.amount), icons: p.icons };
   }
   const peek = async (code, fight, who) => Match.read((await get('Peek', { code, fight })).details, who);
-  return { forget, preset, client, works, onMain: () => authHost() === MAIN, check, peek, left, world, ranks, topLog, HOST, Q, store, redirect, local, embedded, token, signIn, finishSignIn, signOut: () => store.set('token', null), report, refresh, roster, player };
+  return { forget, preset, client, works, onMain: () => authHost() === MAIN, check, peek, left, world, ranks, topLog, topFull, HOST, Q, store, redirect, local, embedded, token, signIn, finishSignIn, signOut: () => store.set('token', null), report, refresh, roster, player };
 })();
 
 /* ui.js: the page itself. */
@@ -1663,7 +1988,7 @@ async function drawPlayers(i) {
 function showPlayers(i, old) {
   const list = S.roster[i], name = Api.store.get('me'); let pick = (!i && list.find(p => p.id === S.pick.pl)) || list.find(p => p.id === links[i].source) || list.find(p => p.id == old);
   const you = S.roster[0].find(p => p.id == $('p-0').value);
-  if (!i) pick ||= list.find(p => p.name === name) || list.find(p => p.cls === 'Hunter');
+  if (!i) pick ||= list.find(p => p.name === name);
   else if (you) { const ok = p => p.cls === you.cls && !(S.reps[0].code === S.reps[1].code && p.id === you.id); if (!pick || (!links[1].source && pick.cls !== you.cls)) pick = list.find(p => ok(p) && p.spec === you.spec) || list.find(ok) || pick; }
   fill($('p-' + i), list.map(p => [p.id, `${p.name}, ${p.spec} ${p.cls}, ${f0(p.dps)} DPS`]), (pick || list[0])?.id);
   if (!i) note(); canAll();
@@ -1695,9 +2020,9 @@ function show(raw) {
 }
 
 /* ---------- results ---------- */
-const TABS = [['rotation', 'Rotation'], ['summary', 'What to change'], ['damage', 'Damage and crit'], ['casts', 'Casts and timing'], ['buffs', 'Buffs and debuffs'], ['gear', 'Gear and stats']], HTABS = [['weave', 'Weaving'], ['spells', 'Spells and talents']];
-// Hunters get two more tabs, right after Rotation.
-const tabsNow = () => S.P?.cls === 'Hunter' ? [TABS[0], ...HTABS, ...TABS.slice(1)] : TABS;
+const TABS = [['rotation', 'Rotation'], ['summary', 'What to change'], ['damage', 'Damage and crit'], ['casts', 'Casts and timing'], ['buffs', 'Buffs and debuffs'], ['gear', 'Gear and stats']];
+// A class with its own review gets two more tabs, right after Rotation, but only when both players are that class.
+const mod = () => Classes.both(S.P, S.Q), tabsNow = () => { const m = mod(); return m ? [TABS[0], ['play', m.tab], ['spells', 'Spells and talents'], ...TABS.slice(1)] : TABS; };
 function windows() {
   const { P, Q, win } = S;
   if (win[0] === 'p') { const get = p => { const x = p.phases.find(z => 'p' + z.id === win); return [x.a, x.b]; }; return [get(P), get(Q)]; }
@@ -1729,6 +2054,7 @@ function rotation() {
 }
 // One slip, in words. many: the same slip added up over the fight.
 function slip(x, many) {
+  if (x.kind === 'cap') return many ? ['Sitting at full energy', `${plus(x.n, 'time')}, ${sec(x.total)} in all. About ${f0(x.lostAll)} energy never came in, enough for about ${plus(x.buildsAll, 'more builder')}.`] : [`Energy full for ${sec(x.len)}`, `About ${f0(x.lost)} energy never came in.`];
   if (x.kind === 'waste') return many ? [`${x.key} cut short`, `${x.n === 1 ? 'Once' : x.n + ' times'}. It ticked ${times(x.ran)} out of a possible ${x.could}. Put it on something that will live long enough.`]
     : [`${x.key} ticked ${x.ticks ? times(x.ticks) + ` out of ${x.full}` : 'zero times'}`, x.end ? 'The fight was about to end.' : 'Its target probably died or moved out of it.'];
   if (x.kind === 'gap') return many ? x.lowMana ? ['Gaps while nearly out of mana', `${plus(x.n, 'gap')} adding up to ${sec(x.total)}, with under 10% mana. The fix is mana: potions, gear, buffs and cheaper spells, rather than pressing faster.`] : ['Gaps of a second or more', `${plus(x.n, 'gap')} adding up to ${sec(x.total)}. That's room for about ${plus(x.missedAll, 'more cast')}.`]
@@ -1741,7 +2067,7 @@ function slip(x, many) {
 }
 // What was happening around a slip, in words.
 function around(x) {
-  if (!(x.len >= 1000) || !/gap|auto/.test(x.kind)) return ''; const s = Rotation.scene(S.P, x.t, x.t + x.len, S.Q), l = [];
+  if (!(x.len >= 1000) || !/gap|cap|auto/.test(x.kind)) return ''; const s = Rotation.scene(S.P, x.t, x.t + x.len, S.Q), l = [];
   if (s.yards != null) l.push(s.yards >= 3 ? `You moved about ${f0(s.yards)} yards${s.theirs != null ? ` (${S.Q.name}: ${f0(s.theirs)})` : ''}.` : `You barely moved${s.theirs != null ? ` (${S.Q.name}: ${f0(s.theirs)} yards)` : ''}.`);
   if (s.swap) l.push('You were switching from an add back to the boss.');
   if (s.foes.length) l.push(`Enemies cast ${names(s.foes)}.`);
@@ -1756,15 +2082,11 @@ function conditions() {
   return `<h2>Movement, enemy casts and damage taken</h2><p><span class="y">You</span> &nbsp; <span class="t">${esc(Q.name)}</span></p><div class="scroll"><table><tbody><tr><td><b>Distance moved</b></td><td>${two(n(x.yards, ' yards'), n(y.yards, ' yards'))}</td></tr><tr><td><b>Damage taken</b></td><td>${two(n(x.took), n(y.took))}</td></tr>${hits.map(h => `<tr><td>${esc(h)}</td><td>${two(n(x.hits[h] || 0), n(y.hits[h] || 0))}</td></tr>`).join('')}</tbody></table></div>
     ${foes.length ? `<p class="soft">Distance is the average moved in the 5 seconds after each cast. Casts that moved you most come first.</p><div class="scroll"><table><thead><tr><th>Enemy cast</th><th>Times</th><th>Moved after</th></tr></thead><tbody>${foes.map(([k, u, v]) => `<tr><td><b>${esc(k)}</b><br><small class="soft">${esc((u || v).by)}, ${(u || v).at.slice(0, 6).map(t => clock(t)).join(', ')}${(u || v).at.length > 6 ? '…' : ''}</small></td><td>${two(u ? u.at.length : 0, v ? v.at.length : 0)}</td><td>${two(n(u?.yards, ' yd'), n(v?.yards, ' yd'))}</td></tr>`).join('')}</tbody></table></div>` : !x.known ? '<p class="soft">This comparison was saved before LogDuel read enemy casts and damage taken. Load the two logs again to see them.</p>' : '<p class="soft">The log shows no enemy casts here.</p>'}`;
 }
-function weaveTable([x, y], who) {
-  const no = '–', of = (a, b) => b ? `${a} of ${b}` : no, row = (n, f, why) => `<tr><td><b>${n}</b><br><small class="soft">${why}</small></td><td>${two(x ? f(x) : no, y ? f(y) : no)}</td></tr>`;
-  return `<p><span class="y">You</span> &nbsp; <span class="t">${esc(who)}</span></p><div class="scroll"><table class="spells"><tbody>${[
-    row('Trips into melee a minute', w => f1(w.trips / w.min), 'More trips mean more Raptor Strikes, as long as your shots don\'t wait.'),
-    row('Auto Shot to melee swing', w => w.wait == null ? no : f1(w.wait / 1000) + ' s', `About ${Hunter.BEST / 1000} s is possible. Your swing restarts the Auto Shot timer.`),
-    row('Trips with a shot still ready', w => of(w.early, w.trips), 'Shoot first, then walk in while the shots are on cooldown.'),
-    row('Aimed Shots with Raptor Strike ready', w => of(w.slow, w.aimed), 'Multi-Shot lets you walk in sooner. They share a cooldown.'),
-    row('Trips where you only swung', w => of(w.bare, w.trips), 'Mongoose Bite, a trap or Wing Clip would have fitted in.')].join('')}</tbody></table></div>`;
+// Both players' numbers for their class, side by side. x and y are added up with the class's own add().
+function playTable(m, [x, y], who) {
+  return `<p><span class="y">You</span> &nbsp; <span class="t">${esc(who)}</span></p><div class="scroll"><table class="spells"><tbody>${m.rows.map(r => [r, x && r.show(x), y && r.show(y)]).filter(([, a, b]) => a != null || b != null).map(([r, a, b]) => `<tr><td><b>${esc(r.name)}</b><br><small class="soft">${esc(r.why)}</small></td><td>${two(a ?? '–', b ?? '–')}</td></tr>`).join('')}</tbody></table></div>`;
 }
+const tipList = l => `<ul class="todo">${l.map(t => `<li><b>${esc(t.title)}</b>${t.dps >= 1 ? `<em>~${f0(t.dps)} DPS</em>` : ''}<span>${esc(t.text)}</span></li>`).join('')}</ul>`;
 const VIEWS = {
   rotation() {
     const { Q } = S, { r, a, b } = rotation(), A = S.a, same = S.P.cls === Q.cls, dps = (t, m) => t.cost / m.span * 1000, cost = n => n >= 1 ? '~' + f0(n) : '';
@@ -1772,8 +2094,8 @@ const VIEWS = {
     const hab = Rotation.habits(a.list), theirs = new Map(Rotation.habits(b.list).map(h => [h.id, h])), one = a.list.filter(x => x.kind !== 'small').sort((x, y) => S.sort === 'time' ? x.t - y.t : y.cost - x.cost), shown = S.more ? one : one.slice(0, 12);
     const use = [...new Set([...r.a.use, ...r.b.use].map(x => x.key))].map(k => [k, r.a.use.find(x => x.key === k), r.b.use.find(x => x.key === k)]).sort((x, y) => (y[1] ? y[1].v * (y[1].most - y[1].n) : 1e9) - (x[1] ? x[1].v * (x[1].most - x[1].n) : 1e9));
     const cell = (u, f) => u ? f(u) : '–';
-    return `<div class="big">${stat('Damage left behind', r.a.energy ? '–' : `~${f0(dps(a, A))} DPS`, r.b.energy ? '–' : `~${f0(dps(b, S.b))} DPS`)}${stat('Casts you had time for', '~' + f0(a.missed), '~' + f0(b.missed))}${stat('Time with nothing cast', idle(a), idle(b))}${stat('Weaker spell first', r.a.energy ? '–' : a.n('choice'), r.b.energy ? '–' : b.n('choice'))}</div>
-    ${r.a.energy ? `<p>${esc(S.P.cls)} casts depend on ${S.P.cls === 'Warrior' ? 'rage' : 'energy'}, which LogDuel can't follow yet. It shows your gaps, but doesn't price them or judge which spell you chose, because you may have been waiting on purpose.</p>` : ''}
+    return `<div class="big">${stat('Damage left behind', r.a.energy && !r.a.pool ? '–' : `~${f0(dps(a, A))} DPS`, r.b.energy && !r.b.pool ? '–' : `~${f0(dps(b, S.b))} DPS`)}${r.a.pool && r.b.pool ? ['Builders you had energy for', 'Time at full energy', 'Energy that never came in'].map((n, i) => { const v = t => { const l = t.list.filter(x => x.kind === 'cap'), all = k => l.reduce((p, x) => p + x[k], 0); return ['~' + f0(t.missed), sec(all('len')), '~' + f0(all('lost'))][i]; }; return stat(n, v(a), v(b)); }).join('') : `${stat('Casts you had time for', '~' + f0(a.missed), '~' + f0(b.missed))}${stat('Time with nothing cast', idle(a), idle(b))}${stat('Weaker spell first', r.a.energy ? '–' : a.n('choice'), r.b.energy ? '–' : b.n('choice'))}`}</div>
+    ${r.a.pool ? `<p>Waiting for energy isn\'t counted against you, only time at full energy. The ${esc(mod()?.tab || 'class')} tab judges what you spent it on.</p>` : r.a.energy ? `<p>${esc(S.P.cls)} casts depend on ${S.P.cls === 'Warrior' ? 'rage' : 'energy'}, which LogDuel can't follow yet. It shows your gaps, but doesn't price them or judge which spell you chose, because you may have been waiting on purpose.</p>` : ''}
     <h2>Habits to fix first</h2>${hab.length ? `<p class="soft">Each figure is roughly how much damage it cost you over ${S.win === 'full' ? 'the fight' : 'this part of the fight'}. The biggest is first.</p><ul class="todo">${hab.slice(0, 8).map(h => { const [t, d] = slip(h, true), o = theirs.get(h.id); return `<li><b>${esc(t)}</b>${cost(h.cost) ? `<em>${cost(h.cost)} damage</em>` : ''}<span>${esc(d)} ${same ? `<span class="t">${o ? `${h.kind === 'gap' || h.kind === 'small' ? sec(o.total) : times(o.n)}` : 'never'}</span>` : ''}</span></li>`; }).join('')}</ul>` : '<p>No clear mistakes in this part of the fight.</p>'}
     ${one.length ? `<h2>Moment by moment</h2><div class="seg"><button data-sort="cost" aria-pressed="${S.sort !== 'time'}">Costliest first</button><button data-sort="time" aria-pressed="${S.sort === 'time'}">In fight order</button></div><ul class="todo moments">${shown.map(x => { const [t, d] = slip(x); return `<li><b><time>${clock(x.t - A.a)}</time> ${esc(t)}</b>${cost(x.cost) ? `<em>${cost(x.cost)}</em>` : ''}<span>${esc(d)} ${around(x)}</span><button data-at="${Math.round(x.t - A.a)}" aria-label="Show ${clock(x.t - A.a)} on the timeline">Show me</button></li>`; }).join('')}</ul>${one.length > 12 ? `<button class="btn plain" data-more="1">${S.more ? 'Show fewer' : `Show all ${one.length}`}</button>` : ''}` : ''}
     ${use.length ? `<h2>Cooldowns over the whole fight</h2><p class="soft">Room for is the most casts that would fit if you pressed it the moment it was ready every time. No one reaches that for everything.</p><p><span class="y">You</span> &nbsp; <span class="t">${esc(Q.name)}</span></p><div class="scroll"><table><thead><tr><th>Ability</th><th>Casts</th><th>Room for</th><th>Sat unused</th><th>Cooldown</th></tr></thead><tbody>${use.map(([k, x, y]) => `<tr><td><span class="ab">${icon(k)}<span>${esc(k)}${(x || y).situational ? '<br><small class="soft">Only sometimes usable</small>' : ''}</span></span></td><td>${two(cell(x, u => u.n), cell(y, u => u.n))}</td><td>${two(cell(x, u => u.most), cell(y, u => u.most))}</td><td>${two(cell(x, u => sec(u.idle)), cell(y, u => sec(u.idle)))}</td><td>~${sec((x || y).cd)}</td></tr>`).join('')}</tbody></table></div>` : ''}
@@ -1806,24 +2128,24 @@ const VIEWS = {
   casts() {
     const { a, b, Q } = S, seg = [['time', 'Timeline'], ['order', 'Order, step by step'], ['ability', 'By ability']];
     return `<div class="seg">${seg.map(([k, n]) => `<button data-view="${k}" aria-pressed="${S.view === k}">${n}</button>`).join('')}</div>${CASTS[S.view]()}
-    ${S.view === 'ability' ? '' : `<h2>Longest gaps between casts</h2><p class="soft">An estimate that assumes a 1.5 second global cooldown. Movement and boss mechanics can cause these too.</p><div class="pair">${[[a, 'y', 'You'], [b, 't', Q.name]].map(([m, c, n]) => `<div><b class="${c}">${esc(n)}</b><p>${m.holes.slice(0, 5).map(h => `${f1((h[1] - h[0]) / 1000)} s at ${clock(h[0])}`).join('<br>') || 'None over 1.5 seconds'}</p></div>`).join('')}</div>`}`;
+    ${S.view === 'ability' ? '' : `<h2>Longest gaps between casts</h2><p class="soft">${Core.onEnergy(S.P) ? 'Many of these are waiting for energy, which is fine. The Rotation tab shows when your energy was full.' : 'An estimate that assumes a 1.5 second global cooldown. Movement and boss mechanics can cause these too.'}</p><div class="pair">${[[a, 'y', 'You'], [b, 't', Q.name]].map(([m, c, n]) => `<div><b class="${c}">${esc(n)}</b><p>${m.holes.slice(0, 5).map(h => `${f1((h[1] - h[0]) / 1000)} s at ${clock(h[0])}`).join('<br>') || 'None over 1.5 seconds'}</p></div>`).join('')}</div>`}`;
   },
-  weave() {
-    const { P, Q } = S, x = Hunter.weave(P), y = Hunter.weave(Q), tips = Hunter.advice(P, Hunter.sheet(P), x);
-    const todo = tips.length ? `<h2>What to change</h2><ul class="todo">${tips.map(t => `<li><b>${esc(t.title)}</b>${t.dps >= 1 ? `<em>~${f0(t.dps)} DPS</em>` : ''}<span>${esc(t.text)}${t.at?.length ? ` First at ${t.at.slice(0, 5).map(v => clock(v)).join(', ')}.` : ''}</span></li>`).join('')}</ul>` : '';
-    if (!x) return `<h2>Weaving</h2><p>You didn't step into melee often enough in this fight to judge your weaving.</p>${todo}`;
-    return `<h2>Weaving</h2><p class="soft">Shoot from about 13 yards. Walk in as soon as Auto Shot fires, once your shots are on cooldown. Swing, then walk straight back out. This covers the whole fight, and walking time isn't counted as a missed cast.</p>${weaveTable([Hunter.weaves([x]), Hunter.weaves([y])], Q.name)}${todo}
-    <h2>Every trip into melee</h2><div class="scroll"><table><thead><tr><th>Time</th><th>After Auto Shot</th><th>Shots left ready</th><th>Used in melee</th></tr></thead><tbody>${x.trips.map(t => `<tr><td>${clock(t.a)}</td><td class="${t.wait > Hunter.BEST + 700 ? 'neg' : ''}">${t.wait == null ? '–' : f1(t.wait / 1000) + ' s'}</td><td class="${t.up.length ? 'neg' : ''}">${t.up.length ? esc(names(t.up)) : 'None'}</td><td>${esc(names([...new Set(t.did)]))}</td></tr>`).join('')}</tbody></table></div>`;
+  play() {
+    const { P, Q } = S, m = mod(), x = m.play(P), y = m.play(Q), tips = m.advice(P, m.sheet(P), x).map(t => ({ ...t, text: t.text + (t.at?.length ? ` First at ${t.at.slice(0, 5).map(v => clock(v)).join(', ')}.` : '') })), todo = tips.length ? `<h2>What to change</h2>${tipList(tips)}` : '';
+    if (!x) return `<h2>${esc(m.tab)}</h2><p>${esc(m.only)}</p>${todo}`;
+    const l = m.log(x), cell = c => typeof c === 'object' ? `<td class="${c.bad ? 'neg' : ''}">${esc(c.t)}</td>` : `<td>${esc(c)}</td>`;
+    return `<h2>${esc(m.tab)}</h2><p class="soft">${esc(m.intro)}</p>${playTable(m, [m.add([x]), m.add([y])], Q.name)}${todo}
+    <h2>${esc(l.title)}</h2>${l.note ? `<p class="soft">${esc(l.note)}</p>` : ''}<div class="scroll"><table><thead><tr>${l.head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${l.rows.map(r => `<tr>${r.map(cell).join('')}</tr>`).join('')}</tbody></table></div>`;
   },
   spells() {
-    const { P, Q } = S, x = Hunter.sheet(P), y = Q.cls === 'Hunter' ? Hunter.sheet(Q) : null, t = [Hunter.talents(P.tree), Q.cls === 'Hunter' ? Hunter.talents(Q.tree) : null], n = v => v == null ? '–' : f0(v), d = v => v == null ? '–' : f1(v);
-    const rows = x ? Object.keys(Hunter.SPELLS).filter(k => x.rows[k].casts || y?.rows[k].casts || k === 'Strider Kick') : [];
-    const all = [...Hunter.T.values()].filter(v => t[0]?.has(v.name) || t[1]?.has(v.name)), KIND = { damage: 'Damage', cooldown: 'Cooldown', mana: 'Mana', pet: 'Pet only' };
-    const lost = [t[0], t[1]].flatMap(v => v?.unknown || []);
-    return `<h2>What each spell should hit for</h2>${x ? `<p class="soft">A normal hit before armor, worked out from the tooltip, your weapon, ${f0(x.rap)} ranged attack power and your talents, next to what the log shows. A real hit well below the estimate usually means a missing buff, the wrong tracking or no Hunter's Mark.</p><p><span class="y">You</span> &nbsp; <span class="t">${esc(Q.name)}</span></p>
-    <div class="scroll"><table class="spells"><thead><tr><th>Spell</th><th>Before talents</th><th>Talents</th><th>Should hit</th><th>Did hit</th><th>Damage a cast</th><th>Mana paid</th><th>Damage per mana</th></tr></thead><tbody>${rows.map(k => { const a = x.rows[k], b = y?.rows[k] || {}; return `<tr><td><b>${esc(k)}</b><br><small class="soft">${esc(Hunter.SPELLS[k].tip)}</small></td><td>${two(n(a.base), n(b.base))}</td><td>${two('×' + a.mult.toFixed(2), b.mult ? '×' + b.mult.toFixed(2) : '–')}</td><td>${two(n(a.should), n(b.should))}</td><td>${two(n(a.did), n(b.did))}</td><td>${two(n(a.each), n(b.each))}</td><td>${two(n(a.mana), n(b.mana))}</td><td>${two(d(a.perMana), d(b.perMana))}</td></tr>`; }).join('')}</tbody></table></div>
-    <p class="soft small">Serpent Sting and Immolation Trap show one tick. Multi-Shot shows one target, but damage a cast counts everything it hit, after armor and with crits. Auto Shot and Raptor Strike set the ammo and melee attack power the others use, so those two match closely by design. Raptor Strike's damage includes the normal swing it replaces. Volley's share of attack power isn't known well enough to predict.</p>` : /^SAMPLE/.test(P.code) ? '<p>The sample is made up, so there are no real spell numbers to check. Compare a real log to see them here.</p>' : '<p>This log doesn\'t hold the attack power and weapon needed to work this out.</p>'}
-    <h2>Talents</h2>${t[0] ? `<p class="soft">Rows in bold differ between you and ${esc(Q.name)}.</p><div class="scroll"><table class="spells"><thead><tr><th>Talent</th><th>Points</th><th>Helps</th></tr></thead><tbody>${all.map(v => { const a = t[0].has(v.name), b = t[1]?.has(v.name) ?? 0, f = Hunter.FOR[v.name]; return `<tr><td>${a !== b ? `<b>${esc(v.name)}</b>` : esc(v.name)}<br><small class="soft">${esc(v.tree)}. ${esc(Hunter.textOf(v.name, a || b))}</small></td><td>${two(`${a}/${v.max}`, t[1] ? `${b}/${v.max}` : '–')}</td><td>${KIND[f] || 'Not raid damage'}</td></tr>`; }).join('')}</tbody></table></div>${lost.length ? `<p class="soft">${lost.length > 1 ? `${lost.length} talents in these logs aren't` : 'One talent in these logs isn\'t'} in LogDuel's list, so ${lost.length > 1 ? 'they\'re' : 'it\'s'} left out here.</p>` : ''}` : '<p>This log doesn\'t include talents.</p>'}`;
+    const { P, Q } = S, m = mod(), x = m.sheet(P), y = m.sheet(Q), t = [m.talents(P.tree), m.talents(Q.tree)], n = v => v == null ? '–' : f0(v), d = v => v == null ? '–' : f1(v);
+    const rows = x ? Object.keys(m.SPELLS).filter(k => x.rows[k].casts || y?.rows[k].casts) : [];
+    const all = [...m.T.values()].filter(v => t[0]?.has(v.name) || t[1]?.has(v.name)), KIND = { damage: 'Damage', cooldown: 'Cooldown', mana: 'Mana', energy: 'Energy', points: 'Combo points', pet: 'Pet only' };
+    const lost = [...new Set([t[0], t[1]].flatMap(v => (v?.unknown || []).map(u => u[0])))];
+    return `<h2>What each spell should hit for</h2>${x ? `<p class="soft">A normal hit before armor, worked out from the tooltip, ${esc(m.sheetNote(x))}, next to what the log shows. A real hit well below the estimate usually means ${esc(m.sheetHint)}.</p><p><span class="y">You</span> &nbsp; <span class="t">${esc(Q.name)}</span></p>
+    <div class="scroll"><table class="spells"><thead><tr><th>Spell</th><th>Before talents</th><th>Talents</th><th>Should hit</th><th>Did hit</th><th>Damage a cast</th><th>${m.cost} paid</th><th>Damage per ${m.cost.toLowerCase()}</th></tr></thead><tbody>${rows.map(k => { const a = x.rows[k], b = y?.rows[k] || {}; return `<tr><td><b>${esc(k)}</b><br><small class="soft">${esc(m.SPELLS[k].tip)}</small></td><td>${two(n(a.base), n(b.base))}</td><td>${two('×' + a.mult.toFixed(2), b.mult ? '×' + b.mult.toFixed(2) : '–')}</td><td>${two(n(a.should), n(b.should))}</td><td>${two(n(a.did), n(b.did))}</td><td>${two(n(a.each), n(b.each))}</td><td>${two(n(a.mana), n(b.mana))}</td><td>${two(d(a.perMana), d(b.perMana))}</td></tr>`; }).join('')}</tbody></table></div>
+    <p class="soft small">${esc(m.footnote)}</p>` : /^SAMPLE/.test(P.code) ? '<p>The sample is made up, so there are no real spell numbers to check. Compare a real log to see them here.</p>' : '<p>This log doesn\'t hold the attack power and weapon needed to work this out.</p>'}
+    <h2>Talents</h2>${t[0] ? `<p class="soft">Rows in bold differ between you and ${esc(Q.name)}.</p><div class="scroll"><table class="spells"><thead><tr><th>Talent</th><th>Points</th><th>Helps</th></tr></thead><tbody>${all.map(v => { const a = t[0].has(v.name), b = t[1]?.has(v.name) ?? 0, f = m.FOR[v.name]; return `<tr><td>${a !== b ? `<b>${esc(v.name)}</b>` : esc(v.name)}<br><small class="soft">${esc(v.tree)}. ${esc(m.textOf(v.name, a || b))}</small></td><td>${two(`${a}/${v.max}`, t[1] ? `${b}/${v.max}` : '–')}</td><td>${KIND[f] || 'Not raid damage'}</td></tr>`; }).join('')}</tbody></table></div>${lost.length ? `<p class="soft">${lost.length > 1 ? `${lost.length} talents in these logs aren't` : 'One talent in these logs isn\'t'} in LogDuel's list, so ${lost.length > 1 ? 'they\'re' : 'it\'s'} left out here.</p>` : ''}` : '<p>This log doesn\'t include talents.</p>'}`;
   },
   buffs() {
     const { a, b, Q } = S, E = { up: 0, count: 0, bands: [], share: null };
@@ -1894,7 +2216,7 @@ const hide = () => { tip.hidden = true; };
 let keep = 0; function linkScroll() { const l = $('lanes'); l.scrollLeft = keep; l.onscroll = () => { keep = l.scrollLeft; hide(); }; }
 
 /* ---------- events ---------- */
-const route = () => { const h = location.hash.slice(1); if ([...TABS, ...HTABS].some(t => t[0] === h)) S.tab = h; };
+const route = () => { const h = location.hash.slice(1); if ([...TABS, ['play'], ['spells']].some(t => t[0] === h)) S.tab = h; };
 const go = t => { S.tab = t; try { history.replaceState(null, '', '#' + t); } catch { /* not allowed here */ } draw(); };
 $('out').addEventListener('click', e => {
   const b = e.target.closest('button'); const c = e.target.closest('[data-pop]'); if (c) return pop(c.dataset.pop, e); if (!b) return hide();
@@ -1918,7 +2240,7 @@ async function sample() {
   try { const raw = await Promise.all([Demo.YOURS, Demo.THEIRS].map(async c => { const r = await Api.report(c), f = r.fights[1], p = (await Api.roster(c, f, r)).find(x => x.cls === 'Hunter'); return Api.player(c, r, f, p); })); say(''); show(raw); } catch (e) { say(e.message); }
 }
 $('b-open').onclick = () => $('f-open').click();
-$('f-open').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const j = JSON.parse(await f.text()); if (j.app === 'logduel-baselines' && Array.isArray(j.items)) return await takeBaselines(j.items); if (j.app === 'logduel-whole' && Array.isArray(j.items)) { W.items = j.items; W.names = j.names; W.saved = true; W.note = ''; say(''); return drawWhole(); } if (j.app !== 'logduel' || !Array.isArray(j.raw)) throw 0; say(''); show(j.raw); } catch (x) { say(x?.message?.startsWith('LogDuel downloaded') ? x.message : 'That file isn\'t a saved LogDuel comparison.'); } };
+$('f-open').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const j = JSON.parse(await f.text()); if (j.app === 'logduel-baselines' && Array.isArray(j.items)) return await takeBaselines(j.items); if (j.app === 'logduel-whole' && Array.isArray(j.items)) { W.items = j.items; W.names = j.names; W.saved = true; W.note = ''; say(''); return drawWhole(); } if (j.app === 'logduel-study') return say('That file is for Claude to study. Attach it in your chat with Claude.'); if (j.app !== 'logduel' || !Array.isArray(j.raw)) throw 0; say(''); show(j.raw); } catch (x) { say(x?.message?.startsWith('LogDuel downloaded') ? x.message : 'That file isn\'t a saved LogDuel comparison.'); } };
 $('b-save').onclick = () => { const u = URL.createObjectURL(new Blob([JSON.stringify({ app: 'logduel', v: 1, raw: S.raw })], { type: 'application/json' })), l = document.createElement('a'); l.href = u; l.download = (S.P && S.Q ? `LogDuel ${S.P.boss} ${S.P.name} and ${S.Q.name}` : 'LogDuel unread logs').replace(/[^\p{L}\d ._-]/gu, '') + '.json'; l.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); };
 addEventListener('hashchange', () => { route(); if (S.raw && !$('out').hidden) draw(); });
 let size = innerWidth; addEventListener('resize', () => { if (innerWidth !== size) { size = innerWidth; hide(); if (S.raw && S.tab === 'summary') chart(); } });
@@ -1952,7 +2274,7 @@ function drawWhole() {
     <h2>Where the gap comes from</h2><p class="soft">These add up to your ${signed(gap)} DPS difference over all of these pulls.</p><div class="why">${F.map(([k, n]) => `<div><span>${n}</span><i><u class="${s.tot[k] > 0 ? 'up' : ''}" style="width:${Math.abs(s.tot[k]) / m * 50}%"></u></i><span class="${sgn(s.tot[k])}">${signed(s.tot[k])}</span></div>`).join('')}</div>
     <p class="soft">${s.luck ? 'Over this many hits, the crit difference is still small enough to be luck.' : 'The crit difference is bigger than luck usually gives.'} You had ${f0(s.crit[0].critN)} direct hits and ${esc(them)} had ${f0(s.crit[1].critN)}.</p>
     <h2>Habits that cost you most</h2><ul class="todo">${s.habits[0].slice(0, 8).map(h => { const o = theirs.get(h.id), [t, d] = slip(h, true); return `<li><b>${esc(t)}</b><em>~${f0(h.dps)} DPS</em><span>${esc(d)} In ${h.fights} of ${plus(s.rows.length, 'pull')}. <span class="t">~${f0(o?.dps || 0)} DPS</span></span></li>`; }).join('')}</ul>
-    ${s.weave[0] ? `<h2>Weaving</h2>${weaveTable(s.weave, them)}` : ''}${s.tips.length ? `<h2>Hunter checks</h2><ul class="todo">${s.tips.map(t => `<li><b>${esc(t.title)}</b>${t.dps >= 1 ? `<em>~${f0(t.dps)} DPS</em>` : ''}<span>On ${t.n} of ${plus(s.rows.length, 'pull')}.</span></li>`).join('')}</ul>` : ''}
+    ${s.cls && s.play[0] ? `<h2>${esc(Classes.ALL[s.cls].tab)}</h2>${playTable(Classes.ALL[s.cls], s.play, them)}` : ''}${s.tips.length ? `<h2>${esc(s.cls)} checks</h2>${tipList(s.tips.map(t => ({ ...t, text: `On ${t.n} of ${plus(s.rows.length, 'pull')}.` })))}` : ''}
     <h2>By ability</h2><p class="soft">DPS you gain or lose from each cause.</p><div class="scroll"><table><thead><tr><th>Ability</th><th>DPS</th><th>Gap</th><th>Attacks</th><th>Hit size</th><th>Crit</th><th>Misses</th></tr></thead><tbody>${s.abilities.filter(x => Math.max(x.you, x.them) >= 1).map(x => `<tr><td><b>${esc(x.key)}</b></td><td>${two(f0(x.you), f0(x.them))}</td>${['gap', 'use', 'size', 'crit', 'land'].map(k => `<td class="${sgn(x[k])}">${signed(x[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
     <h2>Pull by pull</h2><div class="scroll"><table><thead><tr><th>Boss</th><th>Length</th><th>DPS</th><th>Gap</th><th>Crit</th></tr></thead><tbody>${s.rows.map(r => `<tr><td><b>${esc(r.boss)}</b><br><small class="soft">${r.kill ? 'Kill' : 'Wipe'}${r.died[0] != null ? `, you died at ${clock(r.died[0])}` : ''}${r.died[1] != null ? `, ${esc(them)} died at ${clock(r.died[1])}` : ''}</small></td><td>${clock(r.dur)}</td><td>${two(f0(r.you), f0(r.them))}</td><td class="${sgn(r.you - r.them)}">${signed(r.you - r.them)}</td><td>${two(r.crit[0] == null ? '–' : pct(r.crit[0]), r.crit[1] == null ? '–' : pct(r.crit[1]))}</td></tr>`).join('')}</tbody></table></div>${s.failed.length ? `<p class="soft">Couldn't make sense of ${esc(names(s.failed))}. The saved file still includes ${s.failed.length > 1 ? 'them' : 'it'}.</p>` : ''}`;
 }
@@ -2039,9 +2361,10 @@ const span = (r, f = f1) => f(r.lo) === f(r.hi) ? f(r.med) : `${f(r.lo)} to ${f(
 const noLog = '<p class="job">Load your own log from Change logs, then choose Compare mine with the top 100. Your numbers and goals will show up here.</p>';
 const wh = g => `<a href="https://www.wowhead.com/forever/item=${+g.id}" target="_blank" rel="noopener">${esc(g.name)}</a>`;
 const mainAb = a => Object.entries(a.ab).filter(([, v]) => !v.auto && v.share >= .1).sort((x, y) => (y[1].share >= .5) - (x[1].share >= .5) || y[1].cpm.med * y[1].share - x[1].cpm.med * x[1].share);
-function baseWeave(a, me) {
-  const w = a.weave, m = me?.weave; if (!w) return ''; const sec = v => f1(v / 1000) + ' s', row = (n, k, f) => w[k].med == null ? '' : `<tr><td><b>${n}</b></td><td>${span(w[k], f)}</td>${me ? `<td>${m && m[k] != null ? f(m[k]) : '–'}</td>` : ''}</tr>`;
-  return `<h2>Weaving</h2><p class="soft">From the ${w.n} of these ${a.n} players who weave. The ranges cover the middle half of them.</p><div class="scroll"><table><thead><tr><th></th><th>Them</th>${me ? '<th><span class="y">You</span></th>' : ''}</tr></thead><tbody>${row('Trips into melee a minute', 'tpm', f1)}${row('Auto Shot to melee swing', 'wait', sec)}${row('Trips with a shot still ready', 'early', pct)}${row('Aimed Shots with Raptor Strike ready', 'slow', pct)}${row('Trips where they only swung', 'bare', pct)}${row('Multi-Shot instead of Aimed Shot', 'multi', pct)}</tbody></table></div>`;
+// How the top players of a class with its own review play, next to you.
+function basePlay(a, me) {
+  const w = a.play, m = w && Classes.ALL[w.cls], mine = me && Base.playOf(me); if (!m) return '';
+  return `<h2>${esc(m.tab)}</h2><p class="soft">From ${w.n} of these ${a.n} players. The ranges cover the middle half of them.</p><div class="scroll"><table><thead><tr><th></th><th>Them</th>${me ? '<th><span class="y">You</span></th>' : ''}</tr></thead><tbody>${m.rows.filter(r => w[r.k]?.med != null).map(r => `<tr><td><b>${esc(r.name)}</b></td><td>${span(w[r.k], r.fmt)}</td>${me ? `<td>${mine?.[r.k] != null ? r.fmt(mine[r.k]) : '–'}</td>` : ''}</tr>`).join('')}</tbody></table></div>`;
 }
 const BV = {
   goals(b, a, me) {
@@ -2055,7 +2378,7 @@ const BV = {
     for (let t = 0; t < end - step / 2; t += step) x.push(t); x.push(end);
     return `${opening(b, me)}<h2>When they press each ability</h2><p class="soft">Stronger colour means more of them cast it at that moment.${me ? ' The blue dots are your casts.' : ''}</p><div class="seg"><button data-full="" aria-pressed="${!B.full}">First minute</button><button data-full="1" aria-pressed="${B.full}">Whole fight</button></div>
     ${mainAb(a).slice(0, 18).map(([k]) => { const h = Base.heat(b.logs, k, end, bins); return `<div class="ht"><span class="ab">${icon(k)}${esc(k)}</span><div class="c">${h.map((v, i) => v ? `<b style="left:${i / bins * 100}%;width:${100 / bins}%;opacity:${(.12 + v * .88).toFixed(2)}" data-pop="${esc(k)}\n${clock(i * end / bins)} to ${clock((i + 1) * end / bins)}: ${pct(v)} of them"></b>` : '').join('')}${me ? me.seq.filter(s => s[0] === k && s[1] <= end).map(s => `<i style="left:${s[1] / end * 100}%"></i>`).join('') : ''}</div></div>`; }).join('')}
-    <div class="ht ax"><div></div><div class="c">${x.map(t => `<span style="left:${t / end * 100}%">${clock(t)}</span>`).join('')}</div></div>${baseWeave(a, me)}${abTable(a, me)}`;
+    <div class="ht ax"><div></div><div class="c">${x.map(t => `<span style="left:${t / end * 100}%">${clock(t)}</span>`).join('')}</div></div>${basePlay(a, me)}${abTable(a, me)}`;
   },
   buffs(b, a, me) {
     const row = (n, share, note, you) => `<div class="has"><span class="ab" style="text-align:left">${icon(n)}${esc(n)}</span><i><u style="width:${share * 100}%"></u></i><span>${pct(share)}</span><span class="${you === 'No' && share >= .5 ? 'neg' : ''}">${you ?? note}</span></div>`;
@@ -2092,12 +2415,27 @@ async function setupBuilder() {
   if (Api.embedded || !Api.token()) return;
   try { B.world ||= await Api.world(); } catch (e) { if ($('bb')) $('bb').innerHTML = `<p>${esc(e.message)}</p>`; return; }
   if (!$('bb')) return; const w = B.world, cur = B.all.get(B.key), multi = new Set(w.bosses.map(b => b.zone)).size > 1;
-  $('bb').innerHTML = `<div class="build"><label>Boss<select id="nb"><option value="*">Every boss</option>${w.bosses.map(b => `<option value="${b.id}">${esc(b.name)}${multi ? ', ' + esc(b.zone) : ''}</option>`).join('')}</select></label><label>Class and spec<select id="ns"><option value="*">Every class and spec</option>${w.classes.flatMap(c => (c.specs || []).map(s => `<option value="${esc(c.slug + '|' + s.slug)}">${esc(s.name)} ${esc(c.name)}</option>`)).join('')}</select></label><label>Logs for each<select id="nn"><option>100</option><option>50</option><option>25</option></select></label><button class="btn" id="nadd">Collect</button></div><p class="soft" id="nt"></p>`;
+  $('bb').innerHTML = `<div class="build"><label>Boss<select id="nb"><option value="*">Every boss</option>${w.bosses.map(b => `<option value="${b.id}">${esc(b.name)}${multi ? ', ' + esc(b.zone) : ''}</option>`).join('')}</select></label><label>Class and spec<select id="ns"><option value="*">Every class and spec</option>${w.classes.flatMap(c => (c.specs || []).map(s => `<option value="${esc(c.slug + '|' + s.slug)}">${esc(s.name)} ${esc(c.name)}</option>`)).join('')}</select></label><label>Logs for each<select id="nn"><option>100</option><option>50</option><option>25</option></select></label><button class="btn" id="nadd">Collect</button></div><p class="soft" id="nt"></p><h2>Save top logs for Claude</h2><p>Saves every cast, hit and buff from the top ${STUDY} players of each damage spec to one file. Attach it in your chat with Claude to have that class studied.</p><div class="build"><label>Boss<select id="sb">${w.bosses.map(b => `<option value="${b.id}">${esc(b.name)}${multi ? ', ' + esc(b.zone) : ''}</option>`).join('')}</select></label><label>Class<select id="sc">${w.classes.map(c => `<option value="${esc(c.slug)}">${esc(c.name)}</option>`).join('')}</select></label><button class="btn" id="sgo">Save logs</button></div><p class="soft" id="st" aria-live="polite"></p>`;
+  $('sgo').onclick = saveStudy; if (cur) { $('sb').value = String(cur.boss); $('sc').value = cur.cls; } if (!$('sb').value) $('sb').selectedIndex = 0; if (!$('sc').value) $('sc').selectedIndex = 0;
   $('nb').value = String(cur && w.bosses.some(b => b.id === cur.boss) ? cur.boss : w.bosses[0]?.id ?? '*'); if (cur) $('ns').value = cur.cls + '|' + cur.spec; if (!$('ns').value) $('ns').value = '*';
   const pick = () => { const bs = $('nb').value === '*' ? w.bosses : w.bosses.filter(b => String(b.id) === $('nb').value), ss = $('ns').value === '*' ? w.classes.flatMap(c => (c.specs || []).map(s => [c.slug, s.slug])) : [$('ns').value.split('|')]; return bs.flatMap(b => ss.map(s => [b, s])); };
   const tell = () => { const n = pick().length, logs = n * +$('nn').value, l = Api.left(), per = B.cost && l ? l.limit * .94 / B.cost : 0; $('nt').textContent = `${f0(n)} baseline${n > 1 ? 's' : ''}, up to ${f0(logs)} logs. ` + (per ? `Roughly ${logs / per < 1 ? 'under an hour' : f0(Math.ceil(logs / per)) + ' hours'} on your allowance.` : n > 3 ? 'That\'s a lot of logs. Collect one baseline first and LogDuel can estimate how long the rest will take.' : 'LogDuel pauses by itself if you reach the hourly allowance.'); };
   for (const x of ['nb', 'ns', 'nn']) $(x).onchange = tell; tell();
   $('nadd').onclick = () => { const l = pick().map(([b, s]) => mk(b.id, b.name, s[0], s[1], +$('nn').value)); if (l.length === 1) { B.key = l[0].key; B.tab = 'goals'; } enqueue(l); drawBase(); };
+}
+// Full logs of the best players of one class, saved to a file Claude can study.
+const STUDY = 6;
+async function saveStudy() {
+  const w = B.world, boss = w.bosses.find(b => String(b.id) === $('sb').value), cls = w.classes.find(c => c.slug === $('sc').value), specs = (cls.specs || []).filter(s => Base.metricFor(cls.slug, s.slug) === 'dps'), items = [], tell = t => { const e = $('st'); if (e) e.textContent = t; };
+  $('sgo').disabled = true; let skipped = 0, why = '';
+  try {
+    for (const s of specs) {
+      const job = { boss: boss.id, cls: cls.slug, spec: s.slug, metric: 'dps' }, { rankings } = await Api.ranks(job, 1); let n = 0;
+      for (const e of rankings) { if (n >= STUDY) break; tell(`Reading ${s.name} ${n + 1} of ${STUDY}. ${plus(items.length, 'log')} so far.`); try { items.push({ spec: s.slug, amount: e.amount, raw: Whole.trim(await Api.topFull(e, job)) }); n++; } catch (x) { if (x.limited || x.signIn || x.offline) throw x; skipped++; } }
+    }
+  } catch (x) { why = x.message; }
+  if (items.length) { const u = URL.createObjectURL(new Blob([JSON.stringify({ app: 'logduel-study', v: 1, boss: boss.name, cls: cls.slug, items })], { type: 'application/json' })), l = document.createElement('a'); l.href = u; l.download = `LogDuel top ${cls.name}s on ${boss.name}.json`.replace(/[^\p{L}\d ._-]/gu, ''); l.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); }
+  tell(`${items.length ? `Saved ${plus(items.length, 'log')}. Attach the file in your chat with Claude.` : 'No logs could be read.'}${skipped ? ` ${plus(skipped, 'log')} skipped because ${skipped > 1 ? 'they were' : 'it was'} private or incomplete.` : ''}${why ? ' Stopped early: ' + why : ''}`); if ($('sgo')) $('sgo').disabled = false;
 }
 async function versusTop(like) {
   $('b-top').disabled = $('b-topme').disabled = true; say('Reading your fight…');

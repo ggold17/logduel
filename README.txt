@@ -26,14 +26,19 @@ ROTATION
 The first tab after comparing. It lists missed casts, weaker spells cast while a stronger one was ready, late cooldowns, early refreshes and held-up auto shots, with a rough damage cost for each.
 - Choose Show me to jump to that moment on the timeline.
 - These are estimates. Each gap says how far you moved, what the enemies cast and what hit you, but LogDuel can't tell whether a mechanic forced you to stop. It reads cooldowns from the log itself.
-- Rogues, warriors and feral druids get gaps only for now, because rage and energy aren't followed yet.
+- For rogues it shows time at full energy instead of gaps. Warriors and feral druids get gaps only for now.
 
 WEAVING (Hunters)
 Shows how often you walk into melee, how long after Auto Shot you swing, whether you left a shot ready, and every trip one by one, next to the other player. One trip's walk isn't counted as idle time.
 The top 100 shows the same numbers for top players. Refresh a baseline you collected before 24 December 2026 to get them.
 
-SPELLS AND TALENTS (Hunters)
-Shows each spell's tooltip, what it should hit for with your weapon, attack power and talents, what it did hit for, and its damage per mana. Below that are both players' talents by name.
+ENERGY AND FINISHERS (Rogues)
+Shows energy wasted while your bar was full, how long Slice and Dice, Rupture and Garrote ran, Shanks and Death Marks used, combo points on each finisher, and attacks parried because you stood in front. Waiting for energy isn't counted as a mistake.
+The advice depends on your talents. These checks haven't been tried on a real Rogue log yet.
+
+SPELLS AND TALENTS (Hunters and Rogues)
+Shows each spell's tooltip, what it should hit for with your weapon, attack power and talents, what it did hit for, and its damage per mana or energy. Below that are both players' talents by name.
+A class's own tabs only appear when both players are that class.
 
 FIND A PLAYER LIKE YOU
 Load your own log and choose Find one like me, or choose Find a similar player from any comparison.
@@ -49,6 +54,9 @@ The first time, LogDuel collects the top 100 ranked logs for that spec and boss.
 - Baselines still waiting in line are remembered if you close LogDuel. Choose Carry on when you're back.
 - Private logs are skipped and the next one down is used. Some specs may have fewer than 100 ranked logs.
 - Top 100 baselines, then All baselines, lets you collect other specs and bosses, refresh old ones, or save them all to a file for your other PC.
+
+SAVE TOP LOGS FOR CLAUDE
+Top 100 baselines, then All baselines. Pick a boss and a class, and choose Save logs. It saves every cast, hit and buff from the top 6 players of each damage spec to one file. Attach it in your chat with Claude to have that class studied.
 
 UPDATING FROM AN OLDER COPY
 Close LogDuel, unzip this over the old folder and start it again. Your sign-in and baselines are kept in your browser.

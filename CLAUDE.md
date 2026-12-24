@@ -33,11 +33,26 @@ The user asked for this to be remembered. Movement is part of the rotation, not 
 - Worth measuring: Aimed Shots started with Raptor Strike ready, melee trips started with a shot ready, and the time from Auto Shot to the melee swing.
 
 ## Spells, talents and weaving in the app
-The user wants LogDuel to know tooltip damage, base damage and every talent. src/hunter-data.js holds all 50 talents, the numbers logs use for them, and weapon damage; src/hunter.js holds the spell formulas, the weave checks and the advice. The Weaving and Spells and talents tabs, the whole-report page and the top 100 use them.
+The user wants LogDuel to know tooltip damage, base damage and every talent. src/hunter-data.js holds all 50 talents and the numbers logs use for them, src/weapons.js weapon damage, and src/hunter.js the spell formulas, the weave checks and the advice.
 - Talent numbers: a log's talentTree id is a TraitNodeEntry ID. Take the name through TraitNodeEntry, then TraitDefinition, then SpellID, from wago.tools/db2/<table>/csv?build=<build>. Never guess names from ranks: a guess from ranks alone got 15 of 18 wrong. Text and weapons come from wowsims/forever (MIT).
 - Formulas were checked against 32 real pulls, before armor: the usual hit was within about 5% for every spell except Volley, whose attack power share is unknown. Ammo and melee attack power aren't logged, so Auto Shot and Raptor Strike set them.
-- Logged attackPower on casts is ranged attack power plus 14 x main hand DPS plus a constant 88 (measured, not explained). unmitigatedAmount is before armor and before the crit.
+- Logged attackPower on casts is attack power plus floor(14 x the main hand's average hit / its normalised speed: dagger 1.7, one-hand 2.4, two-hand 3.3). The rule, 1.7 and 2.4 come from wowsims/forever EV-0086. 3.3 is Classic's value and matches the user's log within 4 attack power. unmitigatedAmount is before armor and before the crit.
 - Resourcefulness 2/2 cuts trap and melee mana by 60%. Logged costs are before that cut.
 - Multi-Shot on one target isn't a mistake, and one trip's walk (Rotation's WALK) isn't idle time.
 - Serpent Sting Rank 9 and Aspect of the Hawk Rank 7 come from books. Whether they drop yet wasn't checked.
 - Some targets give nobody the 5% tracking bonus, so a missing bonus is only worth raising when the hits show it.
+
+## One review per class
+The user plays Hunter but wants every class reviewed properly, one at a time: "hunter specific things should only be considered when comparing hunters". Rogue came second (24 December 2026). src/classes.js lists the classes that have a review and what each module must provide; Classes.both returns one only when both players share the class. The class tab, Spells and talents, the whole-report page and the top 100 all read from it, so a new class needs a data file, a module and a line there. Don't default to Hunter anywhere.
+Getting real logs of a class: the cloud can't reach the API (404 on both addresses, checked again 24 December 2026) and archon.gg and wowhead.com show a bot check. Ask the user to use Save top logs for Claude in LogDuel (app: logduel-study, items[].raw is an ordinary saved log). wow.gg can be read and publishes rankings made from logs.
+
+## How a Rogue plays
+Sources: wowsims/forever (sim/rogue, its rotation in ui/specs/rogue/dps/apls and evidence notes measured on hundreds of real logs), game tables from wago.tools (build 1.60.1.71619), wow.gg's guides (21 December 2026).
+- Energy arrives 20 every 2 seconds, 40 with Adrenaline Rush. The bar holds 100, or 110 with Vigor. Waiting for energy is fine; a full bar is waste. A cast's logged energy is from just before it paid.
+- Finishers cost combo points as a player resource (power type 4), so logs should stamp points on them. Not yet seen in a real log. A finisher that misses keeps the points and gives back 80% of its energy.
+- Every build: Shank whenever the bar has room (10 s cooldown, 8 s with Flash of Steel 5/5; 5 energy for 25 to 40 back). With Boot Knife, only at 3 points or fewer.
+- Combat: Sinister Strike or Backstab, Slice and Dice always up at any points, Eviscerate at 5 (4 with Backstab), Adrenaline Rush at 50 energy or less with Slice and Dice up, Blade Flurry on cooldown even on one target. Slow main hand for Sinister Strike.
+- Mutilate: Slice and Dice always up, Eviscerate at 3 or more, Cold Blood at 4 or more. No Rupture with Flawless Execution.
+- Subtlety (Death Mark): Garrote always up through Ghostly Strike, Rupture at 4 or more, Death Mark every 10 s at 4 or more, Hemorrhage to build. The simulator leaves out Slice and Dice and Eviscerate; wow.gg keeps Slice and Dice once the bleeds are up. Death Mark stores 12% of physical damage a point, bleeds twice, poisons never.
+- Average in Barrow Deeps on wow.gg, 23 December 2026: Subtlety 1,060 DPS, Assassination 952, Combat 874.
+- src/rogue.js hasn't been checked against a real Rogue log in LogDuel. Do that first when one arrives: energy, combo points, buff names, hit types, and should-hit against did-hit.

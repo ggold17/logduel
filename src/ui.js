@@ -108,7 +108,7 @@ async function drawPlayers(i) {
 function showPlayers(i, old) {
   const list = S.roster[i], name = Api.store.get('me'); let pick = (!i && list.find(p => p.id === S.pick.pl)) || list.find(p => p.id === links[i].source) || list.find(p => p.id == old);
   const you = S.roster[0].find(p => p.id == $('p-0').value);
-  if (!i) pick ||= list.find(p => p.name === name) || list.find(p => p.cls === 'Hunter');
+  if (!i) pick ||= list.find(p => p.name === name);
   else if (you) { const ok = p => p.cls === you.cls && !(S.reps[0].code === S.reps[1].code && p.id === you.id); if (!pick || (!links[1].source && pick.cls !== you.cls)) pick = list.find(p => ok(p) && p.spec === you.spec) || list.find(ok) || pick; }
   fill($('p-' + i), list.map(p => [p.id, `${p.name}, ${p.spec} ${p.cls}, ${f0(p.dps)} DPS`]), (pick || list[0])?.id);
   if (!i) note(); canAll();
@@ -140,9 +140,9 @@ function show(raw) {
 }
 
 /* ---------- results ---------- */
-const TABS = [['rotation', 'Rotation'], ['summary', 'What to change'], ['damage', 'Damage and crit'], ['casts', 'Casts and timing'], ['buffs', 'Buffs and debuffs'], ['gear', 'Gear and stats']], HTABS = [['weave', 'Weaving'], ['spells', 'Spells and talents']];
-// Hunters get two more tabs, right after Rotation.
-const tabsNow = () => S.P?.cls === 'Hunter' ? [TABS[0], ...HTABS, ...TABS.slice(1)] : TABS;
+const TABS = [['rotation', 'Rotation'], ['summary', 'What to change'], ['damage', 'Damage and crit'], ['casts', 'Casts and timing'], ['buffs', 'Buffs and debuffs'], ['gear', 'Gear and stats']];
+// A class with its own review gets two more tabs, right after Rotation, but only when both players are that class.
+const mod = () => Classes.both(S.P, S.Q), tabsNow = () => { const m = mod(); return m ? [TABS[0], ['play', m.tab], ['spells', 'Spells and talents'], ...TABS.slice(1)] : TABS; };
 function windows() {
   const { P, Q, win } = S;
   if (win[0] === 'p') { const get = p => { const x = p.phases.find(z => 'p' + z.id === win); return [x.a, x.b]; }; return [get(P), get(Q)]; }
@@ -174,6 +174,7 @@ function rotation() {
 }
 // One slip, in words. many: the same slip added up over the fight.
 function slip(x, many) {
+  if (x.kind === 'cap') return many ? ['Sitting at full energy', `${plus(x.n, 'time')}, ${sec(x.total)} in all. About ${f0(x.lostAll)} energy never came in, enough for about ${plus(x.buildsAll, 'more builder')}.`] : [`Energy full for ${sec(x.len)}`, `About ${f0(x.lost)} energy never came in.`];
   if (x.kind === 'waste') return many ? [`${x.key} cut short`, `${x.n === 1 ? 'Once' : x.n + ' times'}. It ticked ${times(x.ran)} out of a possible ${x.could}. Put it on something that will live long enough.`]
     : [`${x.key} ticked ${x.ticks ? times(x.ticks) + ` out of ${x.full}` : 'zero times'}`, x.end ? 'The fight was about to end.' : 'Its target probably died or moved out of it.'];
   if (x.kind === 'gap') return many ? x.lowMana ? ['Gaps while nearly out of mana', `${plus(x.n, 'gap')} adding up to ${sec(x.total)}, with under 10% mana. The fix is mana: potions, gear, buffs and cheaper spells, rather than pressing faster.`] : ['Gaps of a second or more', `${plus(x.n, 'gap')} adding up to ${sec(x.total)}. That's room for about ${plus(x.missedAll, 'more cast')}.`]
@@ -186,7 +187,7 @@ function slip(x, many) {
 }
 // What was happening around a slip, in words.
 function around(x) {
-  if (!(x.len >= 1000) || !/gap|auto/.test(x.kind)) return ''; const s = Rotation.scene(S.P, x.t, x.t + x.len, S.Q), l = [];
+  if (!(x.len >= 1000) || !/gap|cap|auto/.test(x.kind)) return ''; const s = Rotation.scene(S.P, x.t, x.t + x.len, S.Q), l = [];
   if (s.yards != null) l.push(s.yards >= 3 ? `You moved about ${f0(s.yards)} yards${s.theirs != null ? ` (${S.Q.name}: ${f0(s.theirs)})` : ''}.` : `You barely moved${s.theirs != null ? ` (${S.Q.name}: ${f0(s.theirs)} yards)` : ''}.`);
   if (s.swap) l.push('You were switching from an add back to the boss.');
   if (s.foes.length) l.push(`Enemies cast ${names(s.foes)}.`);
@@ -201,15 +202,11 @@ function conditions() {
   return `<h2>Movement, enemy casts and damage taken</h2><p><span class="y">You</span> &nbsp; <span class="t">${esc(Q.name)}</span></p><div class="scroll"><table><tbody><tr><td><b>Distance moved</b></td><td>${two(n(x.yards, ' yards'), n(y.yards, ' yards'))}</td></tr><tr><td><b>Damage taken</b></td><td>${two(n(x.took), n(y.took))}</td></tr>${hits.map(h => `<tr><td>${esc(h)}</td><td>${two(n(x.hits[h] || 0), n(y.hits[h] || 0))}</td></tr>`).join('')}</tbody></table></div>
     ${foes.length ? `<p class="soft">Distance is the average moved in the 5 seconds after each cast. Casts that moved you most come first.</p><div class="scroll"><table><thead><tr><th>Enemy cast</th><th>Times</th><th>Moved after</th></tr></thead><tbody>${foes.map(([k, u, v]) => `<tr><td><b>${esc(k)}</b><br><small class="soft">${esc((u || v).by)}, ${(u || v).at.slice(0, 6).map(t => clock(t)).join(', ')}${(u || v).at.length > 6 ? '…' : ''}</small></td><td>${two(u ? u.at.length : 0, v ? v.at.length : 0)}</td><td>${two(n(u?.yards, ' yd'), n(v?.yards, ' yd'))}</td></tr>`).join('')}</tbody></table></div>` : !x.known ? '<p class="soft">This comparison was saved before LogDuel read enemy casts and damage taken. Load the two logs again to see them.</p>' : '<p class="soft">The log shows no enemy casts here.</p>'}`;
 }
-function weaveTable([x, y], who) {
-  const no = '–', of = (a, b) => b ? `${a} of ${b}` : no, row = (n, f, why) => `<tr><td><b>${n}</b><br><small class="soft">${why}</small></td><td>${two(x ? f(x) : no, y ? f(y) : no)}</td></tr>`;
-  return `<p><span class="y">You</span> &nbsp; <span class="t">${esc(who)}</span></p><div class="scroll"><table class="spells"><tbody>${[
-    row('Trips into melee a minute', w => f1(w.trips / w.min), 'More trips mean more Raptor Strikes, as long as your shots don\'t wait.'),
-    row('Auto Shot to melee swing', w => w.wait == null ? no : f1(w.wait / 1000) + ' s', `About ${Hunter.BEST / 1000} s is possible. Your swing restarts the Auto Shot timer.`),
-    row('Trips with a shot still ready', w => of(w.early, w.trips), 'Shoot first, then walk in while the shots are on cooldown.'),
-    row('Aimed Shots with Raptor Strike ready', w => of(w.slow, w.aimed), 'Multi-Shot lets you walk in sooner. They share a cooldown.'),
-    row('Trips where you only swung', w => of(w.bare, w.trips), 'Mongoose Bite, a trap or Wing Clip would have fitted in.')].join('')}</tbody></table></div>`;
+// Both players' numbers for their class, side by side. x and y are added up with the class's own add().
+function playTable(m, [x, y], who) {
+  return `<p><span class="y">You</span> &nbsp; <span class="t">${esc(who)}</span></p><div class="scroll"><table class="spells"><tbody>${m.rows.map(r => [r, x && r.show(x), y && r.show(y)]).filter(([, a, b]) => a != null || b != null).map(([r, a, b]) => `<tr><td><b>${esc(r.name)}</b><br><small class="soft">${esc(r.why)}</small></td><td>${two(a ?? '–', b ?? '–')}</td></tr>`).join('')}</tbody></table></div>`;
 }
+const tipList = l => `<ul class="todo">${l.map(t => `<li><b>${esc(t.title)}</b>${t.dps >= 1 ? `<em>~${f0(t.dps)} DPS</em>` : ''}<span>${esc(t.text)}</span></li>`).join('')}</ul>`;
 const VIEWS = {
   rotation() {
     const { Q } = S, { r, a, b } = rotation(), A = S.a, same = S.P.cls === Q.cls, dps = (t, m) => t.cost / m.span * 1000, cost = n => n >= 1 ? '~' + f0(n) : '';
@@ -217,8 +214,8 @@ const VIEWS = {
     const hab = Rotation.habits(a.list), theirs = new Map(Rotation.habits(b.list).map(h => [h.id, h])), one = a.list.filter(x => x.kind !== 'small').sort((x, y) => S.sort === 'time' ? x.t - y.t : y.cost - x.cost), shown = S.more ? one : one.slice(0, 12);
     const use = [...new Set([...r.a.use, ...r.b.use].map(x => x.key))].map(k => [k, r.a.use.find(x => x.key === k), r.b.use.find(x => x.key === k)]).sort((x, y) => (y[1] ? y[1].v * (y[1].most - y[1].n) : 1e9) - (x[1] ? x[1].v * (x[1].most - x[1].n) : 1e9));
     const cell = (u, f) => u ? f(u) : '–';
-    return `<div class="big">${stat('Damage left behind', r.a.energy ? '–' : `~${f0(dps(a, A))} DPS`, r.b.energy ? '–' : `~${f0(dps(b, S.b))} DPS`)}${stat('Casts you had time for', '~' + f0(a.missed), '~' + f0(b.missed))}${stat('Time with nothing cast', idle(a), idle(b))}${stat('Weaker spell first', r.a.energy ? '–' : a.n('choice'), r.b.energy ? '–' : b.n('choice'))}</div>
-    ${r.a.energy ? `<p>${esc(S.P.cls)} casts depend on ${S.P.cls === 'Warrior' ? 'rage' : 'energy'}, which LogDuel can't follow yet. It shows your gaps, but doesn't price them or judge which spell you chose, because you may have been waiting on purpose.</p>` : ''}
+    return `<div class="big">${stat('Damage left behind', r.a.energy && !r.a.pool ? '–' : `~${f0(dps(a, A))} DPS`, r.b.energy && !r.b.pool ? '–' : `~${f0(dps(b, S.b))} DPS`)}${r.a.pool && r.b.pool ? ['Builders you had energy for', 'Time at full energy', 'Energy that never came in'].map((n, i) => { const v = t => { const l = t.list.filter(x => x.kind === 'cap'), all = k => l.reduce((p, x) => p + x[k], 0); return ['~' + f0(t.missed), sec(all('len')), '~' + f0(all('lost'))][i]; }; return stat(n, v(a), v(b)); }).join('') : `${stat('Casts you had time for', '~' + f0(a.missed), '~' + f0(b.missed))}${stat('Time with nothing cast', idle(a), idle(b))}${stat('Weaker spell first', r.a.energy ? '–' : a.n('choice'), r.b.energy ? '–' : b.n('choice'))}`}</div>
+    ${r.a.pool ? `<p>Waiting for energy isn\'t counted against you, only time at full energy. The ${esc(mod()?.tab || 'class')} tab judges what you spent it on.</p>` : r.a.energy ? `<p>${esc(S.P.cls)} casts depend on ${S.P.cls === 'Warrior' ? 'rage' : 'energy'}, which LogDuel can't follow yet. It shows your gaps, but doesn't price them or judge which spell you chose, because you may have been waiting on purpose.</p>` : ''}
     <h2>Habits to fix first</h2>${hab.length ? `<p class="soft">Each figure is roughly how much damage it cost you over ${S.win === 'full' ? 'the fight' : 'this part of the fight'}. The biggest is first.</p><ul class="todo">${hab.slice(0, 8).map(h => { const [t, d] = slip(h, true), o = theirs.get(h.id); return `<li><b>${esc(t)}</b>${cost(h.cost) ? `<em>${cost(h.cost)} damage</em>` : ''}<span>${esc(d)} ${same ? `<span class="t">${o ? `${h.kind === 'gap' || h.kind === 'small' ? sec(o.total) : times(o.n)}` : 'never'}</span>` : ''}</span></li>`; }).join('')}</ul>` : '<p>No clear mistakes in this part of the fight.</p>'}
     ${one.length ? `<h2>Moment by moment</h2><div class="seg"><button data-sort="cost" aria-pressed="${S.sort !== 'time'}">Costliest first</button><button data-sort="time" aria-pressed="${S.sort === 'time'}">In fight order</button></div><ul class="todo moments">${shown.map(x => { const [t, d] = slip(x); return `<li><b><time>${clock(x.t - A.a)}</time> ${esc(t)}</b>${cost(x.cost) ? `<em>${cost(x.cost)}</em>` : ''}<span>${esc(d)} ${around(x)}</span><button data-at="${Math.round(x.t - A.a)}" aria-label="Show ${clock(x.t - A.a)} on the timeline">Show me</button></li>`; }).join('')}</ul>${one.length > 12 ? `<button class="btn plain" data-more="1">${S.more ? 'Show fewer' : `Show all ${one.length}`}</button>` : ''}` : ''}
     ${use.length ? `<h2>Cooldowns over the whole fight</h2><p class="soft">Room for is the most casts that would fit if you pressed it the moment it was ready every time. No one reaches that for everything.</p><p><span class="y">You</span> &nbsp; <span class="t">${esc(Q.name)}</span></p><div class="scroll"><table><thead><tr><th>Ability</th><th>Casts</th><th>Room for</th><th>Sat unused</th><th>Cooldown</th></tr></thead><tbody>${use.map(([k, x, y]) => `<tr><td><span class="ab">${icon(k)}<span>${esc(k)}${(x || y).situational ? '<br><small class="soft">Only sometimes usable</small>' : ''}</span></span></td><td>${two(cell(x, u => u.n), cell(y, u => u.n))}</td><td>${two(cell(x, u => u.most), cell(y, u => u.most))}</td><td>${two(cell(x, u => sec(u.idle)), cell(y, u => sec(u.idle)))}</td><td>~${sec((x || y).cd)}</td></tr>`).join('')}</tbody></table></div>` : ''}
@@ -251,24 +248,24 @@ const VIEWS = {
   casts() {
     const { a, b, Q } = S, seg = [['time', 'Timeline'], ['order', 'Order, step by step'], ['ability', 'By ability']];
     return `<div class="seg">${seg.map(([k, n]) => `<button data-view="${k}" aria-pressed="${S.view === k}">${n}</button>`).join('')}</div>${CASTS[S.view]()}
-    ${S.view === 'ability' ? '' : `<h2>Longest gaps between casts</h2><p class="soft">An estimate that assumes a 1.5 second global cooldown. Movement and boss mechanics can cause these too.</p><div class="pair">${[[a, 'y', 'You'], [b, 't', Q.name]].map(([m, c, n]) => `<div><b class="${c}">${esc(n)}</b><p>${m.holes.slice(0, 5).map(h => `${f1((h[1] - h[0]) / 1000)} s at ${clock(h[0])}`).join('<br>') || 'None over 1.5 seconds'}</p></div>`).join('')}</div>`}`;
+    ${S.view === 'ability' ? '' : `<h2>Longest gaps between casts</h2><p class="soft">${Core.onEnergy(S.P) ? 'Many of these are waiting for energy, which is fine. The Rotation tab shows when your energy was full.' : 'An estimate that assumes a 1.5 second global cooldown. Movement and boss mechanics can cause these too.'}</p><div class="pair">${[[a, 'y', 'You'], [b, 't', Q.name]].map(([m, c, n]) => `<div><b class="${c}">${esc(n)}</b><p>${m.holes.slice(0, 5).map(h => `${f1((h[1] - h[0]) / 1000)} s at ${clock(h[0])}`).join('<br>') || 'None over 1.5 seconds'}</p></div>`).join('')}</div>`}`;
   },
-  weave() {
-    const { P, Q } = S, x = Hunter.weave(P), y = Hunter.weave(Q), tips = Hunter.advice(P, Hunter.sheet(P), x);
-    const todo = tips.length ? `<h2>What to change</h2><ul class="todo">${tips.map(t => `<li><b>${esc(t.title)}</b>${t.dps >= 1 ? `<em>~${f0(t.dps)} DPS</em>` : ''}<span>${esc(t.text)}${t.at?.length ? ` First at ${t.at.slice(0, 5).map(v => clock(v)).join(', ')}.` : ''}</span></li>`).join('')}</ul>` : '';
-    if (!x) return `<h2>Weaving</h2><p>You didn't step into melee often enough in this fight to judge your weaving.</p>${todo}`;
-    return `<h2>Weaving</h2><p class="soft">Shoot from about 13 yards. Walk in as soon as Auto Shot fires, once your shots are on cooldown. Swing, then walk straight back out. This covers the whole fight, and walking time isn't counted as a missed cast.</p>${weaveTable([Hunter.weaves([x]), Hunter.weaves([y])], Q.name)}${todo}
-    <h2>Every trip into melee</h2><div class="scroll"><table><thead><tr><th>Time</th><th>After Auto Shot</th><th>Shots left ready</th><th>Used in melee</th></tr></thead><tbody>${x.trips.map(t => `<tr><td>${clock(t.a)}</td><td class="${t.wait > Hunter.BEST + 700 ? 'neg' : ''}">${t.wait == null ? '–' : f1(t.wait / 1000) + ' s'}</td><td class="${t.up.length ? 'neg' : ''}">${t.up.length ? esc(names(t.up)) : 'None'}</td><td>${esc(names([...new Set(t.did)]))}</td></tr>`).join('')}</tbody></table></div>`;
+  play() {
+    const { P, Q } = S, m = mod(), x = m.play(P), y = m.play(Q), tips = m.advice(P, m.sheet(P), x).map(t => ({ ...t, text: t.text + (t.at?.length ? ` First at ${t.at.slice(0, 5).map(v => clock(v)).join(', ')}.` : '') })), todo = tips.length ? `<h2>What to change</h2>${tipList(tips)}` : '';
+    if (!x) return `<h2>${esc(m.tab)}</h2><p>${esc(m.only)}</p>${todo}`;
+    const l = m.log(x), cell = c => typeof c === 'object' ? `<td class="${c.bad ? 'neg' : ''}">${esc(c.t)}</td>` : `<td>${esc(c)}</td>`;
+    return `<h2>${esc(m.tab)}</h2><p class="soft">${esc(m.intro)}</p>${playTable(m, [m.add([x]), m.add([y])], Q.name)}${todo}
+    <h2>${esc(l.title)}</h2>${l.note ? `<p class="soft">${esc(l.note)}</p>` : ''}<div class="scroll"><table><thead><tr>${l.head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${l.rows.map(r => `<tr>${r.map(cell).join('')}</tr>`).join('')}</tbody></table></div>`;
   },
   spells() {
-    const { P, Q } = S, x = Hunter.sheet(P), y = Q.cls === 'Hunter' ? Hunter.sheet(Q) : null, t = [Hunter.talents(P.tree), Q.cls === 'Hunter' ? Hunter.talents(Q.tree) : null], n = v => v == null ? '–' : f0(v), d = v => v == null ? '–' : f1(v);
-    const rows = x ? Object.keys(Hunter.SPELLS).filter(k => x.rows[k].casts || y?.rows[k].casts || k === 'Strider Kick') : [];
-    const all = [...Hunter.T.values()].filter(v => t[0]?.has(v.name) || t[1]?.has(v.name)), KIND = { damage: 'Damage', cooldown: 'Cooldown', mana: 'Mana', pet: 'Pet only' };
-    const lost = [t[0], t[1]].flatMap(v => v?.unknown || []);
-    return `<h2>What each spell should hit for</h2>${x ? `<p class="soft">A normal hit before armor, worked out from the tooltip, your weapon, ${f0(x.rap)} ranged attack power and your talents, next to what the log shows. A real hit well below the estimate usually means a missing buff, the wrong tracking or no Hunter's Mark.</p><p><span class="y">You</span> &nbsp; <span class="t">${esc(Q.name)}</span></p>
-    <div class="scroll"><table class="spells"><thead><tr><th>Spell</th><th>Before talents</th><th>Talents</th><th>Should hit</th><th>Did hit</th><th>Damage a cast</th><th>Mana paid</th><th>Damage per mana</th></tr></thead><tbody>${rows.map(k => { const a = x.rows[k], b = y?.rows[k] || {}; return `<tr><td><b>${esc(k)}</b><br><small class="soft">${esc(Hunter.SPELLS[k].tip)}</small></td><td>${two(n(a.base), n(b.base))}</td><td>${two('×' + a.mult.toFixed(2), b.mult ? '×' + b.mult.toFixed(2) : '–')}</td><td>${two(n(a.should), n(b.should))}</td><td>${two(n(a.did), n(b.did))}</td><td>${two(n(a.each), n(b.each))}</td><td>${two(n(a.mana), n(b.mana))}</td><td>${two(d(a.perMana), d(b.perMana))}</td></tr>`; }).join('')}</tbody></table></div>
-    <p class="soft small">Serpent Sting and Immolation Trap show one tick. Multi-Shot shows one target, but damage a cast counts everything it hit, after armor and with crits. Auto Shot and Raptor Strike set the ammo and melee attack power the others use, so those two match closely by design. Raptor Strike's damage includes the normal swing it replaces. Volley's share of attack power isn't known well enough to predict.</p>` : /^SAMPLE/.test(P.code) ? '<p>The sample is made up, so there are no real spell numbers to check. Compare a real log to see them here.</p>' : '<p>This log doesn\'t hold the attack power and weapon needed to work this out.</p>'}
-    <h2>Talents</h2>${t[0] ? `<p class="soft">Rows in bold differ between you and ${esc(Q.name)}.</p><div class="scroll"><table class="spells"><thead><tr><th>Talent</th><th>Points</th><th>Helps</th></tr></thead><tbody>${all.map(v => { const a = t[0].has(v.name), b = t[1]?.has(v.name) ?? 0, f = Hunter.FOR[v.name]; return `<tr><td>${a !== b ? `<b>${esc(v.name)}</b>` : esc(v.name)}<br><small class="soft">${esc(v.tree)}. ${esc(Hunter.textOf(v.name, a || b))}</small></td><td>${two(`${a}/${v.max}`, t[1] ? `${b}/${v.max}` : '–')}</td><td>${KIND[f] || 'Not raid damage'}</td></tr>`; }).join('')}</tbody></table></div>${lost.length ? `<p class="soft">${lost.length > 1 ? `${lost.length} talents in these logs aren't` : 'One talent in these logs isn\'t'} in LogDuel's list, so ${lost.length > 1 ? 'they\'re' : 'it\'s'} left out here.</p>` : ''}` : '<p>This log doesn\'t include talents.</p>'}`;
+    const { P, Q } = S, m = mod(), x = m.sheet(P), y = m.sheet(Q), t = [m.talents(P.tree), m.talents(Q.tree)], n = v => v == null ? '–' : f0(v), d = v => v == null ? '–' : f1(v);
+    const rows = x ? Object.keys(m.SPELLS).filter(k => x.rows[k].casts || y?.rows[k].casts) : [];
+    const all = [...m.T.values()].filter(v => t[0]?.has(v.name) || t[1]?.has(v.name)), KIND = { damage: 'Damage', cooldown: 'Cooldown', mana: 'Mana', energy: 'Energy', points: 'Combo points', pet: 'Pet only' };
+    const lost = [...new Set([t[0], t[1]].flatMap(v => (v?.unknown || []).map(u => u[0])))];
+    return `<h2>What each spell should hit for</h2>${x ? `<p class="soft">A normal hit before armor, worked out from the tooltip, ${esc(m.sheetNote(x))}, next to what the log shows. A real hit well below the estimate usually means ${esc(m.sheetHint)}.</p><p><span class="y">You</span> &nbsp; <span class="t">${esc(Q.name)}</span></p>
+    <div class="scroll"><table class="spells"><thead><tr><th>Spell</th><th>Before talents</th><th>Talents</th><th>Should hit</th><th>Did hit</th><th>Damage a cast</th><th>${m.cost} paid</th><th>Damage per ${m.cost.toLowerCase()}</th></tr></thead><tbody>${rows.map(k => { const a = x.rows[k], b = y?.rows[k] || {}; return `<tr><td><b>${esc(k)}</b><br><small class="soft">${esc(m.SPELLS[k].tip)}</small></td><td>${two(n(a.base), n(b.base))}</td><td>${two('×' + a.mult.toFixed(2), b.mult ? '×' + b.mult.toFixed(2) : '–')}</td><td>${two(n(a.should), n(b.should))}</td><td>${two(n(a.did), n(b.did))}</td><td>${two(n(a.each), n(b.each))}</td><td>${two(n(a.mana), n(b.mana))}</td><td>${two(d(a.perMana), d(b.perMana))}</td></tr>`; }).join('')}</tbody></table></div>
+    <p class="soft small">${esc(m.footnote)}</p>` : /^SAMPLE/.test(P.code) ? '<p>The sample is made up, so there are no real spell numbers to check. Compare a real log to see them here.</p>' : '<p>This log doesn\'t hold the attack power and weapon needed to work this out.</p>'}
+    <h2>Talents</h2>${t[0] ? `<p class="soft">Rows in bold differ between you and ${esc(Q.name)}.</p><div class="scroll"><table class="spells"><thead><tr><th>Talent</th><th>Points</th><th>Helps</th></tr></thead><tbody>${all.map(v => { const a = t[0].has(v.name), b = t[1]?.has(v.name) ?? 0, f = m.FOR[v.name]; return `<tr><td>${a !== b ? `<b>${esc(v.name)}</b>` : esc(v.name)}<br><small class="soft">${esc(v.tree)}. ${esc(m.textOf(v.name, a || b))}</small></td><td>${two(`${a}/${v.max}`, t[1] ? `${b}/${v.max}` : '–')}</td><td>${KIND[f] || 'Not raid damage'}</td></tr>`; }).join('')}</tbody></table></div>${lost.length ? `<p class="soft">${lost.length > 1 ? `${lost.length} talents in these logs aren't` : 'One talent in these logs isn\'t'} in LogDuel's list, so ${lost.length > 1 ? 'they\'re' : 'it\'s'} left out here.</p>` : ''}` : '<p>This log doesn\'t include talents.</p>'}`;
   },
   buffs() {
     const { a, b, Q } = S, E = { up: 0, count: 0, bands: [], share: null };
@@ -339,7 +336,7 @@ const hide = () => { tip.hidden = true; };
 let keep = 0; function linkScroll() { const l = $('lanes'); l.scrollLeft = keep; l.onscroll = () => { keep = l.scrollLeft; hide(); }; }
 
 /* ---------- events ---------- */
-const route = () => { const h = location.hash.slice(1); if ([...TABS, ...HTABS].some(t => t[0] === h)) S.tab = h; };
+const route = () => { const h = location.hash.slice(1); if ([...TABS, ['play'], ['spells']].some(t => t[0] === h)) S.tab = h; };
 const go = t => { S.tab = t; try { history.replaceState(null, '', '#' + t); } catch { /* not allowed here */ } draw(); };
 $('out').addEventListener('click', e => {
   const b = e.target.closest('button'); const c = e.target.closest('[data-pop]'); if (c) return pop(c.dataset.pop, e); if (!b) return hide();
@@ -363,7 +360,7 @@ async function sample() {
   try { const raw = await Promise.all([Demo.YOURS, Demo.THEIRS].map(async c => { const r = await Api.report(c), f = r.fights[1], p = (await Api.roster(c, f, r)).find(x => x.cls === 'Hunter'); return Api.player(c, r, f, p); })); say(''); show(raw); } catch (e) { say(e.message); }
 }
 $('b-open').onclick = () => $('f-open').click();
-$('f-open').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const j = JSON.parse(await f.text()); if (j.app === 'logduel-baselines' && Array.isArray(j.items)) return await takeBaselines(j.items); if (j.app === 'logduel-whole' && Array.isArray(j.items)) { W.items = j.items; W.names = j.names; W.saved = true; W.note = ''; say(''); return drawWhole(); } if (j.app !== 'logduel' || !Array.isArray(j.raw)) throw 0; say(''); show(j.raw); } catch (x) { say(x?.message?.startsWith('LogDuel downloaded') ? x.message : 'That file isn\'t a saved LogDuel comparison.'); } };
+$('f-open').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const j = JSON.parse(await f.text()); if (j.app === 'logduel-baselines' && Array.isArray(j.items)) return await takeBaselines(j.items); if (j.app === 'logduel-whole' && Array.isArray(j.items)) { W.items = j.items; W.names = j.names; W.saved = true; W.note = ''; say(''); return drawWhole(); } if (j.app === 'logduel-study') return say('That file is for Claude to study. Attach it in your chat with Claude.'); if (j.app !== 'logduel' || !Array.isArray(j.raw)) throw 0; say(''); show(j.raw); } catch (x) { say(x?.message?.startsWith('LogDuel downloaded') ? x.message : 'That file isn\'t a saved LogDuel comparison.'); } };
 $('b-save').onclick = () => { const u = URL.createObjectURL(new Blob([JSON.stringify({ app: 'logduel', v: 1, raw: S.raw })], { type: 'application/json' })), l = document.createElement('a'); l.href = u; l.download = (S.P && S.Q ? `LogDuel ${S.P.boss} ${S.P.name} and ${S.Q.name}` : 'LogDuel unread logs').replace(/[^\p{L}\d ._-]/gu, '') + '.json'; l.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); };
 addEventListener('hashchange', () => { route(); if (S.raw && !$('out').hidden) draw(); });
 let size = innerWidth; addEventListener('resize', () => { if (innerWidth !== size) { size = innerWidth; hide(); if (S.raw && S.tab === 'summary') chart(); } });
@@ -397,7 +394,7 @@ function drawWhole() {
     <h2>Where the gap comes from</h2><p class="soft">These add up to your ${signed(gap)} DPS difference over all of these pulls.</p><div class="why">${F.map(([k, n]) => `<div><span>${n}</span><i><u class="${s.tot[k] > 0 ? 'up' : ''}" style="width:${Math.abs(s.tot[k]) / m * 50}%"></u></i><span class="${sgn(s.tot[k])}">${signed(s.tot[k])}</span></div>`).join('')}</div>
     <p class="soft">${s.luck ? 'Over this many hits, the crit difference is still small enough to be luck.' : 'The crit difference is bigger than luck usually gives.'} You had ${f0(s.crit[0].critN)} direct hits and ${esc(them)} had ${f0(s.crit[1].critN)}.</p>
     <h2>Habits that cost you most</h2><ul class="todo">${s.habits[0].slice(0, 8).map(h => { const o = theirs.get(h.id), [t, d] = slip(h, true); return `<li><b>${esc(t)}</b><em>~${f0(h.dps)} DPS</em><span>${esc(d)} In ${h.fights} of ${plus(s.rows.length, 'pull')}. <span class="t">~${f0(o?.dps || 0)} DPS</span></span></li>`; }).join('')}</ul>
-    ${s.weave[0] ? `<h2>Weaving</h2>${weaveTable(s.weave, them)}` : ''}${s.tips.length ? `<h2>Hunter checks</h2><ul class="todo">${s.tips.map(t => `<li><b>${esc(t.title)}</b>${t.dps >= 1 ? `<em>~${f0(t.dps)} DPS</em>` : ''}<span>On ${t.n} of ${plus(s.rows.length, 'pull')}.</span></li>`).join('')}</ul>` : ''}
+    ${s.cls && s.play[0] ? `<h2>${esc(Classes.ALL[s.cls].tab)}</h2>${playTable(Classes.ALL[s.cls], s.play, them)}` : ''}${s.tips.length ? `<h2>${esc(s.cls)} checks</h2>${tipList(s.tips.map(t => ({ ...t, text: `On ${t.n} of ${plus(s.rows.length, 'pull')}.` })))}` : ''}
     <h2>By ability</h2><p class="soft">DPS you gain or lose from each cause.</p><div class="scroll"><table><thead><tr><th>Ability</th><th>DPS</th><th>Gap</th><th>Attacks</th><th>Hit size</th><th>Crit</th><th>Misses</th></tr></thead><tbody>${s.abilities.filter(x => Math.max(x.you, x.them) >= 1).map(x => `<tr><td><b>${esc(x.key)}</b></td><td>${two(f0(x.you), f0(x.them))}</td>${['gap', 'use', 'size', 'crit', 'land'].map(k => `<td class="${sgn(x[k])}">${signed(x[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
     <h2>Pull by pull</h2><div class="scroll"><table><thead><tr><th>Boss</th><th>Length</th><th>DPS</th><th>Gap</th><th>Crit</th></tr></thead><tbody>${s.rows.map(r => `<tr><td><b>${esc(r.boss)}</b><br><small class="soft">${r.kill ? 'Kill' : 'Wipe'}${r.died[0] != null ? `, you died at ${clock(r.died[0])}` : ''}${r.died[1] != null ? `, ${esc(them)} died at ${clock(r.died[1])}` : ''}</small></td><td>${clock(r.dur)}</td><td>${two(f0(r.you), f0(r.them))}</td><td class="${sgn(r.you - r.them)}">${signed(r.you - r.them)}</td><td>${two(r.crit[0] == null ? '–' : pct(r.crit[0]), r.crit[1] == null ? '–' : pct(r.crit[1]))}</td></tr>`).join('')}</tbody></table></div>${s.failed.length ? `<p class="soft">Couldn't make sense of ${esc(names(s.failed))}. The saved file still includes ${s.failed.length > 1 ? 'them' : 'it'}.</p>` : ''}`;
 }
@@ -484,9 +481,10 @@ const span = (r, f = f1) => f(r.lo) === f(r.hi) ? f(r.med) : `${f(r.lo)} to ${f(
 const noLog = '<p class="job">Load your own log from Change logs, then choose Compare mine with the top 100. Your numbers and goals will show up here.</p>';
 const wh = g => `<a href="https://www.wowhead.com/forever/item=${+g.id}" target="_blank" rel="noopener">${esc(g.name)}</a>`;
 const mainAb = a => Object.entries(a.ab).filter(([, v]) => !v.auto && v.share >= .1).sort((x, y) => (y[1].share >= .5) - (x[1].share >= .5) || y[1].cpm.med * y[1].share - x[1].cpm.med * x[1].share);
-function baseWeave(a, me) {
-  const w = a.weave, m = me?.weave; if (!w) return ''; const sec = v => f1(v / 1000) + ' s', row = (n, k, f) => w[k].med == null ? '' : `<tr><td><b>${n}</b></td><td>${span(w[k], f)}</td>${me ? `<td>${m && m[k] != null ? f(m[k]) : '–'}</td>` : ''}</tr>`;
-  return `<h2>Weaving</h2><p class="soft">From the ${w.n} of these ${a.n} players who weave. The ranges cover the middle half of them.</p><div class="scroll"><table><thead><tr><th></th><th>Them</th>${me ? '<th><span class="y">You</span></th>' : ''}</tr></thead><tbody>${row('Trips into melee a minute', 'tpm', f1)}${row('Auto Shot to melee swing', 'wait', sec)}${row('Trips with a shot still ready', 'early', pct)}${row('Aimed Shots with Raptor Strike ready', 'slow', pct)}${row('Trips where they only swung', 'bare', pct)}${row('Multi-Shot instead of Aimed Shot', 'multi', pct)}</tbody></table></div>`;
+// How the top players of a class with its own review play, next to you.
+function basePlay(a, me) {
+  const w = a.play, m = w && Classes.ALL[w.cls], mine = me && Base.playOf(me); if (!m) return '';
+  return `<h2>${esc(m.tab)}</h2><p class="soft">From ${w.n} of these ${a.n} players. The ranges cover the middle half of them.</p><div class="scroll"><table><thead><tr><th></th><th>Them</th>${me ? '<th><span class="y">You</span></th>' : ''}</tr></thead><tbody>${m.rows.filter(r => w[r.k]?.med != null).map(r => `<tr><td><b>${esc(r.name)}</b></td><td>${span(w[r.k], r.fmt)}</td>${me ? `<td>${mine?.[r.k] != null ? r.fmt(mine[r.k]) : '–'}</td>` : ''}</tr>`).join('')}</tbody></table></div>`;
 }
 const BV = {
   goals(b, a, me) {
@@ -500,7 +498,7 @@ const BV = {
     for (let t = 0; t < end - step / 2; t += step) x.push(t); x.push(end);
     return `${opening(b, me)}<h2>When they press each ability</h2><p class="soft">Stronger colour means more of them cast it at that moment.${me ? ' The blue dots are your casts.' : ''}</p><div class="seg"><button data-full="" aria-pressed="${!B.full}">First minute</button><button data-full="1" aria-pressed="${B.full}">Whole fight</button></div>
     ${mainAb(a).slice(0, 18).map(([k]) => { const h = Base.heat(b.logs, k, end, bins); return `<div class="ht"><span class="ab">${icon(k)}${esc(k)}</span><div class="c">${h.map((v, i) => v ? `<b style="left:${i / bins * 100}%;width:${100 / bins}%;opacity:${(.12 + v * .88).toFixed(2)}" data-pop="${esc(k)}\n${clock(i * end / bins)} to ${clock((i + 1) * end / bins)}: ${pct(v)} of them"></b>` : '').join('')}${me ? me.seq.filter(s => s[0] === k && s[1] <= end).map(s => `<i style="left:${s[1] / end * 100}%"></i>`).join('') : ''}</div></div>`; }).join('')}
-    <div class="ht ax"><div></div><div class="c">${x.map(t => `<span style="left:${t / end * 100}%">${clock(t)}</span>`).join('')}</div></div>${baseWeave(a, me)}${abTable(a, me)}`;
+    <div class="ht ax"><div></div><div class="c">${x.map(t => `<span style="left:${t / end * 100}%">${clock(t)}</span>`).join('')}</div></div>${basePlay(a, me)}${abTable(a, me)}`;
   },
   buffs(b, a, me) {
     const row = (n, share, note, you) => `<div class="has"><span class="ab" style="text-align:left">${icon(n)}${esc(n)}</span><i><u style="width:${share * 100}%"></u></i><span>${pct(share)}</span><span class="${you === 'No' && share >= .5 ? 'neg' : ''}">${you ?? note}</span></div>`;
@@ -537,12 +535,27 @@ async function setupBuilder() {
   if (Api.embedded || !Api.token()) return;
   try { B.world ||= await Api.world(); } catch (e) { if ($('bb')) $('bb').innerHTML = `<p>${esc(e.message)}</p>`; return; }
   if (!$('bb')) return; const w = B.world, cur = B.all.get(B.key), multi = new Set(w.bosses.map(b => b.zone)).size > 1;
-  $('bb').innerHTML = `<div class="build"><label>Boss<select id="nb"><option value="*">Every boss</option>${w.bosses.map(b => `<option value="${b.id}">${esc(b.name)}${multi ? ', ' + esc(b.zone) : ''}</option>`).join('')}</select></label><label>Class and spec<select id="ns"><option value="*">Every class and spec</option>${w.classes.flatMap(c => (c.specs || []).map(s => `<option value="${esc(c.slug + '|' + s.slug)}">${esc(s.name)} ${esc(c.name)}</option>`)).join('')}</select></label><label>Logs for each<select id="nn"><option>100</option><option>50</option><option>25</option></select></label><button class="btn" id="nadd">Collect</button></div><p class="soft" id="nt"></p>`;
+  $('bb').innerHTML = `<div class="build"><label>Boss<select id="nb"><option value="*">Every boss</option>${w.bosses.map(b => `<option value="${b.id}">${esc(b.name)}${multi ? ', ' + esc(b.zone) : ''}</option>`).join('')}</select></label><label>Class and spec<select id="ns"><option value="*">Every class and spec</option>${w.classes.flatMap(c => (c.specs || []).map(s => `<option value="${esc(c.slug + '|' + s.slug)}">${esc(s.name)} ${esc(c.name)}</option>`)).join('')}</select></label><label>Logs for each<select id="nn"><option>100</option><option>50</option><option>25</option></select></label><button class="btn" id="nadd">Collect</button></div><p class="soft" id="nt"></p><h2>Save top logs for Claude</h2><p>Saves every cast, hit and buff from the top ${STUDY} players of each damage spec to one file. Attach it in your chat with Claude to have that class studied.</p><div class="build"><label>Boss<select id="sb">${w.bosses.map(b => `<option value="${b.id}">${esc(b.name)}${multi ? ', ' + esc(b.zone) : ''}</option>`).join('')}</select></label><label>Class<select id="sc">${w.classes.map(c => `<option value="${esc(c.slug)}">${esc(c.name)}</option>`).join('')}</select></label><button class="btn" id="sgo">Save logs</button></div><p class="soft" id="st" aria-live="polite"></p>`;
+  $('sgo').onclick = saveStudy; if (cur) { $('sb').value = String(cur.boss); $('sc').value = cur.cls; } if (!$('sb').value) $('sb').selectedIndex = 0; if (!$('sc').value) $('sc').selectedIndex = 0;
   $('nb').value = String(cur && w.bosses.some(b => b.id === cur.boss) ? cur.boss : w.bosses[0]?.id ?? '*'); if (cur) $('ns').value = cur.cls + '|' + cur.spec; if (!$('ns').value) $('ns').value = '*';
   const pick = () => { const bs = $('nb').value === '*' ? w.bosses : w.bosses.filter(b => String(b.id) === $('nb').value), ss = $('ns').value === '*' ? w.classes.flatMap(c => (c.specs || []).map(s => [c.slug, s.slug])) : [$('ns').value.split('|')]; return bs.flatMap(b => ss.map(s => [b, s])); };
   const tell = () => { const n = pick().length, logs = n * +$('nn').value, l = Api.left(), per = B.cost && l ? l.limit * .94 / B.cost : 0; $('nt').textContent = `${f0(n)} baseline${n > 1 ? 's' : ''}, up to ${f0(logs)} logs. ` + (per ? `Roughly ${logs / per < 1 ? 'under an hour' : f0(Math.ceil(logs / per)) + ' hours'} on your allowance.` : n > 3 ? 'That\'s a lot of logs. Collect one baseline first and LogDuel can estimate how long the rest will take.' : 'LogDuel pauses by itself if you reach the hourly allowance.'); };
   for (const x of ['nb', 'ns', 'nn']) $(x).onchange = tell; tell();
   $('nadd').onclick = () => { const l = pick().map(([b, s]) => mk(b.id, b.name, s[0], s[1], +$('nn').value)); if (l.length === 1) { B.key = l[0].key; B.tab = 'goals'; } enqueue(l); drawBase(); };
+}
+// Full logs of the best players of one class, saved to a file Claude can study.
+const STUDY = 6;
+async function saveStudy() {
+  const w = B.world, boss = w.bosses.find(b => String(b.id) === $('sb').value), cls = w.classes.find(c => c.slug === $('sc').value), specs = (cls.specs || []).filter(s => Base.metricFor(cls.slug, s.slug) === 'dps'), items = [], tell = t => { const e = $('st'); if (e) e.textContent = t; };
+  $('sgo').disabled = true; let skipped = 0, why = '';
+  try {
+    for (const s of specs) {
+      const job = { boss: boss.id, cls: cls.slug, spec: s.slug, metric: 'dps' }, { rankings } = await Api.ranks(job, 1); let n = 0;
+      for (const e of rankings) { if (n >= STUDY) break; tell(`Reading ${s.name} ${n + 1} of ${STUDY}. ${plus(items.length, 'log')} so far.`); try { items.push({ spec: s.slug, amount: e.amount, raw: Whole.trim(await Api.topFull(e, job)) }); n++; } catch (x) { if (x.limited || x.signIn || x.offline) throw x; skipped++; } }
+    }
+  } catch (x) { why = x.message; }
+  if (items.length) { const u = URL.createObjectURL(new Blob([JSON.stringify({ app: 'logduel-study', v: 1, boss: boss.name, cls: cls.slug, items })], { type: 'application/json' })), l = document.createElement('a'); l.href = u; l.download = `LogDuel top ${cls.name}s on ${boss.name}.json`.replace(/[^\p{L}\d ._-]/gu, ''); l.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); }
+  tell(`${items.length ? `Saved ${plus(items.length, 'log')}. Attach the file in your chat with Claude.` : 'No logs could be read.'}${skipped ? ` ${plus(skipped, 'log')} skipped because ${skipped > 1 ? 'they were' : 'it was'} private or incomplete.` : ''}${why ? ' Stopped early: ' + why : ''}`); if ($('sgo')) $('sgo').disabled = false;
 }
 async function versusTop(like) {
   $('b-top').disabled = $('b-topme').disabled = true; say('Reading your fight…');

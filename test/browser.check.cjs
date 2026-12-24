@@ -29,7 +29,7 @@ let bad = 0; const ok = (n, c, x = '') => { if (!c) bad++; console.log(c ? 'ok  
 (async () => {
   await new Promise(z => srv.listen(PORT, z)); const br = await chromium.launch(), errs = [];
   const fresh = async (keys, opt = {}) => { const c = await br.newContext({ viewport: { width: 1280, height: 900 }, ...opt }); await c.route(/^https:/, r => r.abort()); const p = await c.newPage(); p.setDefaultTimeout(8000); p.on('pageerror', e => errs.push(String(e)));
-    await p.goto(U); await p.evaluate(k => { localStorage['logduel.token'] = JSON.stringify({ value: 'tok', until: Date.now() + 36e5 }); for (const x in k) localStorage['logduel.' + x] = k[x]; }, keys); await p.reload(); return p; };
+    await p.goto(U); await p.evaluate(k => { localStorage['logduel.token'] = JSON.stringify({ value: 'tok', until: Date.now() + 36e5 }); localStorage['logduel.me'] = 'Tuskarrow'; for (const x in k) localStorage['logduel.' + x] = k[x]; }, keys); await p.reload(); return p; };
   const step = async (n, f) => { try { await f(); } catch (e) { ok(n, false, String(e).split('\n')[0]); } };
   const link = c => 'https://forever.warcraftlogs.com/reports/' + c, both = { url0: link('AAAAbbbbCCCCdddd'), url1: link('EEEEffffGGGGhhhh') };
   const text = (p, s) => p.$eval(s, e => e.selectedOptions[0]?.textContent || '');
@@ -126,7 +126,7 @@ let bad = 0; const ok = (n, c, x = '') => { if (!c) bad++; console.log(c ? 'ok  
       await p.selectOption('#win', 'full'); ok(w + ': no sideways scroll', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       if (process.argv[2]) await p.screenshot({ path: process.argv[2].replace('.png', '-rotation-' + w + '.png'), fullPage: true });
       await p.click('[data-sort=time]'); if (await p.$('[data-more]')) await p.click('[data-more]'); const at = await p.$$eval('.moments [data-at]', l => l.map(x => +x.dataset.at)); ok(w + ': fight order', at.length > 5 && at.every((x, i) => !i || x >= at[i - 1]));
-      await p.click('#tabs [data-tab=weave]'); ok(w + ': weaving tab', /Auto Shot to melee swing/.test(await p.innerText('#view')) && /Every trip into melee/.test(await p.innerText('#view')) && await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await p.click('#tabs [data-tab=play]'); ok(w + ': weaving tab', /Auto Shot to melee swing/.test(await p.innerText('#view')) && /Every trip into melee/.test(await p.innerText('#view')) && await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await p.click('#tabs [data-tab=spells]'); ok(w + ': spells and talents tab', /Talents/.test(await p.innerText('#view')) && await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); await p.click('#tabs [data-tab=rotation]');
       await p.click('.moments li:last-child [data-at]'); await p.waitForTimeout(200); ok(w + ': jumps to the moment', await p.evaluate(() => { const m = document.querySelector('.mark').getBoundingClientRect(), l = document.querySelector('#lanes').getBoundingClientRect(); return m.left > l.left && m.left < l.right && m.top < innerHeight; }));
       if (process.argv[2]) await p.screenshot({ path: process.argv[2].replace('.png', '-jump-' + w + '.png') });

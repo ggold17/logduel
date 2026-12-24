@@ -194,15 +194,16 @@ const Api = (() => {
     return (r.table?.data?.entries || []).filter(e => known.get(e.id)?.type === 'Player')
       .map(e => ({ id: e.id, name: e.name, cls: e.type, spec: (e.icon || '').split('-')[1] || '', dps: e.total / sec })).sort((a, b) => b.dps - a.dps);
   }
-  async function player(code, rep, fight, who) {
-    const [p, casts, damage, debuffs, foes, taken] = await Promise.all([
+  // lite: leave out what the enemies and the rest of the raid did.
+  async function player(code, rep, fight, who, lite) {
+    const none = Promise.resolve(null), [p, casts, damage, debuffs, foes, taken] = await Promise.all([
       get('Player', { code, fight: fight.id, player: who.id }),
       events(code, fight, 'Casts', { player: who.id, res: true }),
       events(code, fight, 'DamageDone', { player: who.id, res: true }),
       events(code, fight, 'Debuffs', { side: 'Enemies' }),
       // What was going on around you. The comparison still works without these two.
-      events(code, fight, 'Casts', { side: 'Enemies', res: true }).catch(() => null),
-      events(code, fight, 'DamageTaken', { side: 'Friendlies', res: true }).then(l => l.filter(e => e.targetID === who.id)).catch(() => null)
+      lite ? none : events(code, fight, 'Casts', { side: 'Enemies', res: true }).catch(() => null),
+      lite ? none : events(code, fight, 'DamageTaken', { side: 'Friendlies', res: true }).then(l => l.filter(e => e.targetID === who.id)).catch(() => null)
     ]);
     // Keep only the names this player's events need, so a saved comparison stays small.
     const ab = new Set(), ac = new Set([who.id, ...(fight.enemyNPCs || []).map(n => n.id)]);
@@ -231,6 +232,12 @@ const Api = (() => {
     if (c.error) throw new Error('Warcraft Logs says: ' + c.error);
     return { more: !!c.hasMorePages, rankings: (c.rankings || []).filter(e => e.report?.code).map(e => ({ name: e.name, amount: e.amount, dur: e.duration, code: e.report.code, fight: e.report.fightID, cls: e.class, spec: e.spec })) };
   }
+  // Everything one ranked player did, for the file Claude studies.
+  async function topFull(e, job) {
+    const rep = await report(e.code), fight = rep.fights.find(f => f.id === e.fight); if (!fight) throw new Error('That fight is missing.');
+    const l = (await roster(e.code, fight, rep)).filter(x => x.cls === job.cls), who = l.filter(x => x.name === e.name), same = who.length ? who : l.filter(x => Math.abs(x.dps - e.amount) < e.amount * .02); if (same.length !== 1) throw new Error('Couldn\'t tell which player this is.');
+    try { return await player(e.code, rep, fight, { ...same[0], spec: job.spec }, true); } finally { forget(e.code, fight.id); cache.delete('Report' + JSON.stringify({ code: e.code })); }
+  }
   async function topLog(e, job) {
     const rep = await ask('Meta', { code: e.code, fight: e.fight }), fight = rep.fights?.[0]; if (!fight) throw new Error('That fight is missing.');
     let who = rep.masterData.actors.filter(a => a.type === 'Player' && a.name === e.name);
@@ -245,5 +252,5 @@ const Api = (() => {
     return { sum: Base.summarize(p, e.amount), icons: p.icons };
   }
   const peek = async (code, fight, who) => Match.read((await get('Peek', { code, fight })).details, who);
-  return { forget, preset, client, works, onMain: () => authHost() === MAIN, check, peek, left, world, ranks, topLog, HOST, Q, store, redirect, local, embedded, token, signIn, finishSignIn, signOut: () => store.set('token', null), report, refresh, roster, player };
+  return { forget, preset, client, works, onMain: () => authHost() === MAIN, check, peek, left, world, ranks, topLog, topFull, HOST, Q, store, redirect, local, embedded, token, signIn, finishSignIn, signOut: () => store.set('token', null), report, refresh, roster, player };
 })();

@@ -8,10 +8,23 @@ const Rotation = (() => {
   const MELEE = new Set(['Raptor Strike', 'Mongoose Bite', 'Wing Clip', 'Counterattack', 'Strider Kick']);   // a Hunter has to step in for these, so waiting for one isn't a slow press
   const base = C.base;
   const WALK = 1100;                                    // from shooting range to melee, 8 yards, takes about this long
+  const classes = () => typeof Classes !== 'undefined' ? Classes : require('./classes.js');      // looked up late, because the class files use this one
   const AWAY = 10000;                                    // longer than this and you were probably forced to stop
   const q = (s, p) => s[Math.floor((s.length - 1) * p)], sorted = a => [...a].sort((x, y) => x - y), sum = a => a.reduce((x, y) => x + y, 0);
   const resource = p => p.cls === 'Rogue' || p.cls === 'Warrior' || (p.cls === 'Druid' && /feral|guardian/i.test(p.spec));
-  const gcdOf = p => p.cls === 'Rogue' || (p.cls === 'Druid' && /feral/i.test(p.spec) && p.buffs['Cat Form']) ? 1000 : 1500;
+  const gcdOf = C.gcdOf;
+
+  /* Time spent at full energy, where 10 energy a second goes to waste (20 with Adrenaline Rush). kit.cost and kit.back say what each ability takes and gives back.
+     Energy arrives 20 at a time, so half a step is allowed for. */
+  function full(p, kit) {
+    const l = p.casts.filter(c => !c.pet && c.energy).sort((x, y) => x.t - y.t), fast = C.union(Object.entries(p.buffs).filter(([k]) => base(k) === 'Adrenaline Rush').flatMap(([, b]) => b.bands)), out = [];
+    for (let i = 1; i < l.length; i++) {
+      const a = l[i - 1], b = l[i], dt = b.t - a.t, max = b.energy.max; if (dt <= 0 || dt > AWAY || b.energy.now < max - .5) continue;
+      const left = Math.min(max, Math.max(0, a.energy.now - (kit.cost(base(a.key)) || 0) + kit.back(base(a.key)))), came = (dt + C.length(C.clip(fast, a.t, b.t))) / 100, lost = left + came - max - 10; if (lost <= 0) continue;
+      const len = Math.min(dt, lost / came * dt); out.push({ t: b.t - len, len, lost });
+    }
+    return out;
+  }
 
   // Your own casts, with how long each one kept you busy.
   function timeline(p) {
@@ -55,7 +68,9 @@ const Rotation = (() => {
     const T = [timeline(P), timeline(Q)], sides = [P, Q], gcd = T[0].gcd;
     const bars = new Set(T.flatMap(t => t.own).filter(c => c.t - c.begin > 300).map(c => c.key));
     const seqs = [...T.map(t => t.own.map(c => [c.key, c.begin, c.t])), ...extra.map(s => s.filter(c => !bars.has(c[0])))];
-    const cd = cooldowns(seqs, gcd), dot = {};
+    const cd = cooldowns(seqs, gcd), dot = {}, m = classes().both(P, Q);
+    // A class with its own review knows its cooldowns, so they aren't guessed.
+    if (m?.cooldown) for (const k of new Set(T.flatMap(t => t.own.map(c => c.key)))) { const v = sides.map(p => m.cooldown(base(k), p)).filter(x => x != null); if (v.length) cd[k] = Math.min(...v); }
     for (const p of sides) for (const [k, d] of Object.entries(p.debuffs)) {
       const n = p.dmg.filter(e => e.key === k), len = sorted(d.own.filter(b => b[1] < p.dur - 50).map(b => b[1] - b[0]));
       if (len.length >= 3 && n.length && n.filter(e => e.tick).length / n.length > .6) dot[k] = Math.min(dot[k] || 1e9, q(len, .25));
@@ -90,7 +105,7 @@ const Rotation = (() => {
   }
 
   function review(p, t, facts, fill) {
-    const { on, off, own, gcd } = t, out = [], cast = {}, energy = resource(p);
+    const { on, off, own, gcd } = t, out = [], cast = {}, energy = resource(p), pool = energy && own.some(c => c.energy) ? classes().of(p)?.pool?.(p) : null;
     for (const c of own) (cast[c.key] ||= []).push(c);
     const lastBefore = (k, s) => { let r = null; for (const c of cast[k] || []) if (c.t <= s) r = c.t; else break; return r; };
     const readyAt = (k, s) => { let r = 0; for (const x of [k, ...facts[k].share]) { const l = lastBefore(x, s); if (l != null) r = Math.max(r, l + (x === k ? facts[k].every : facts[x].cd) + 150); } return r; };
@@ -110,11 +125,19 @@ const Rotation = (() => {
       if (gap > 0) {
         if (gap >= AWAY || (c.last && gap > 4000)) away += gap;
         else { empty += gap;
+          if (pool) { /* judged below by how long the energy bar was full */ } else
           if (gap < 1000) { if (gap > 100) out.push({ kind: 'small', t: at, len: gap, cost: gap * price(at) }); }
           else { const up = onCds.filter(k => isUp(k, at + 300)).sort((x, y) => facts[y].v - facts[x].v).slice(0, 3), stop = (p.stopped || []).find(x => x.begin >= at - 50 && x.begin < c.begin), m = manaAt(at);
             out.push({ kind: 'gap', t: at, len: gap, cost: gap * price(at + 300), up, stopped: stop?.key || null, lowMana: m != null && m < .1, missed: Math.max(1, Math.round(gap / gcd)) }); } }
       }
       at = Math.max(at, c.end); if (at >= dead) break;
+    }
+
+    // 1b. Energy classes: waiting for energy costs nothing, a full bar does. Priced at what your energy usually buys.
+    if (pool) {
+      const paid = own.filter(c => pool.cost(base(c.key)) > 0), spent = sum(paid.map(c => pool.cost(base(c.key)))), keys = new Set(paid.map(c => c.key)), worth = spent ? sum(p.dmg.filter(e => !e.pet && keys.has(e.key)).map(e => e.amt)) / spent : 0;
+      const b = C.median(paid.filter(c => pool.builder(base(c.key))).map(c => pool.cost(base(c.key)))) || 45;
+      for (const x of full(p, pool)) if (x.t < dead) out.push({ kind: 'cap', ...x, cost: x.lost * worth, builds: x.lost / b });
     }
 
     // 2. A weaker choice. Casting Y first makes X wait for Y, and the other way round, so the dearer wait should go first.
@@ -154,18 +177,18 @@ const Rotation = (() => {
       const x = facts[k], end = Math.min(p.dur, dead), l = cast[k].filter(c => c.t <= end); let idle = 0, prev = 0; for (const c of l) { idle += Math.max(0, c.t - prev); prev = c.t + x.cd; } idle += Math.max(0, end - prev);
       return { key: k, n: l.length, most: Math.max(l.length, Math.floor(end / x.cd) + 1), cd: x.cd, idle, situational: x.situational, v: x.v };
     });
-    return { list: out.sort((x, y) => y.cost - x.cost), use, away, empty, quiet, energy, gcd, casts: on.length };
+    return { list: out.sort((x, y) => y.cost - x.cost), use, away, empty, quiet, energy, pool: !!pool, gcd, casts: on.length };
   }
 
   // Mistakes inside one part of the fight, added up by kind.
   function totals(r, a, b) {
-    const list = r.list.filter(x => x.t >= a && x.t <= b), by = { gap: 0, small: 0, choice: 0, late: 0, early: 0, waste: 0, auto: 0 }; for (const x of list) by[x.kind] += x.cost;
-    return { list, by, cost: sum(Object.values(by)), missed: sum(list.filter(x => x.kind === 'gap' && !x.lowMana).map(x => x.missed)), n: k => list.filter(x => x.kind === k).length };
+    const list = r.list.filter(x => x.t >= a && x.t <= b), by = { gap: 0, cap: 0, small: 0, choice: 0, late: 0, early: 0, waste: 0, auto: 0 }; for (const x of list) by[x.kind] += x.cost;
+    return { list, by, cost: sum(Object.values(by)), missed: r.pool ? Math.round(sum(list.filter(x => x.kind === 'cap').map(x => x.builds))) : sum(list.filter(x => x.kind === 'gap' && !x.lowMana).map(x => x.missed)), n: k => list.filter(x => x.kind === k).length };
   }
   // The same mistake made many times is one habit.
   function habits(list) {
     const m = new Map();
-    for (const x of list) { const id = x.kind === 'gap' ? (x.lowMana ? 'mana' : 'gap') : x.kind === 'small' ? 'small' : [x.kind, x.key, x.x, x.by].join('|'), h = m.get(id) || { ...x, id, cost: 0, n: 0, at: [], total: 0, missedAll: 0 }; h.cost += x.cost; h.n++; h.at.push(x.t); h.total += x.len || 0; h.missedAll += x.missed || 0; h.ran = (h.ran || 0) + (x.ticks || 0); h.could = (h.could || 0) + (x.full || 0); m.set(id, h); }
+    for (const x of list) { const id = x.kind === 'gap' ? (x.lowMana ? 'mana' : 'gap') : x.kind === 'small' ? 'small' : [x.kind, x.key, x.x, x.by].join('|'), h = m.get(id) || { ...x, id, cost: 0, n: 0, at: [], total: 0, missedAll: 0 }; h.cost += x.cost; h.n++; h.at.push(x.t); h.total += x.len || 0; h.missedAll += x.missed || 0; h.lostAll = (h.lostAll || 0) + (x.lost || 0); h.buildsAll = (h.buildsAll || 0) + (x.builds || 0); h.ran = (h.ran || 0) + (x.ticks || 0); h.could = (h.could || 0) + (x.full || 0); m.set(id, h); }
     return [...m.values()].map(h => ({ ...h, at: sorted(h.at) })).sort((x, y) => y.cost - x.cost);
   }
   // What was going on between a and b: how far you moved, what the enemies cast and what hit you.
@@ -192,6 +215,6 @@ const Rotation = (() => {
     return { yards: (p.pos || []).length ? moved(p, Math.max(a, p.pos[0].t), b) : null, took: p.taken ? sum(t.map(x => x.amt)) : null, hits, foes, known: !!p.foes };
   }
   function both(P, Q, extra) { const k = kit(P, Q, extra); return { a: review(P, k.T[0], k.facts[0], k.fill[0]), b: review(Q, k.T[1], k.facts[1], k.fill[1]), facts: k.facts, cd: k.cd, dot: k.dot, share: k.share }; }
-  return { both, scene, conditions, totals, habits, cooldowns, sharing, timeline };
+  return { full, both, scene, conditions, totals, habits, cooldowns, sharing, timeline };
 })();
 if (typeof module !== 'undefined') module.exports = Rotation;
