@@ -22,3 +22,12 @@ The user wants comparisons only with players on almost the same talents (within 
 The user also asked for a top 100 made only of players with their setup. That's a separate baseline (key ends |like, base.like holds the setup) which works down up to 20 ranking pages, checking each player with the cheaper Peek query first.
 Building the zip: node build.mjs <client ID> <folder>, then zip the folder. Never commit that folder.
 
+
+## How a weaving Survival Hunter plays
+The user asked for this to be remembered. Movement is part of the rotation, not wasted time: the Hunter shoots from about 13 yards, walks in just after an Auto Shot fires, swings, and walks back out. Sources: the "How to weave" page in toxickevinferm/hunter-guide and the rotations in wowsims/forever (ui/specs/hunter/dps/apls), read 24 December 2026.
+- Walk in right after Auto Shot fires. A melee swing restarts the Auto Shot timer, so a late swing pushes the next shot back. Auto Shot needs the player standing still while it winds up.
+- The user's rule, "normal weave": walk in only while Arcane Shot and Aimed/Multi-Shot are cooling. "Max weave" goes in after every Auto Shot. The guide sims them within about 1% (1000 and 1008).
+- Aimed Shot and Multi-Shot share a 6 second cooldown. Multi-Shot casts in about 0.45 s, Aimed Shot in about 1.75 s. The sim's default: Multi-Shot with two or more targets, or when Raptor Strike is ready, so the walk in isn't delayed; otherwise Aimed Shot. A rotation that never uses Aimed Shot is within about 3% on one target, slightly ahead in the published test results. Never call Multi-Shot on one target a mistake just because Aimed Shot hits harder.
+- In melee: Raptor Strike, Strider Kick if talented, Mongoose Bite, a trap, then Wing Clip when nothing better is ready.
+- Volley at five or more targets. Serpent Sting on up to three targets while mana is above half.
+- Worth measuring: Aimed Shots started with Raptor Strike ready, melee trips started with a shot ready, and the time from Auto Shot to the melee swing.
