@@ -5,8 +5,9 @@ const Rotation = (() => {
   const ON_SWING = new Set(['Raptor Strike', 'Heroic Strike', 'Cleave', 'Maul']);           // these replace a white hit
   // These need something to happen first, and the log doesn't say when they lit up, so they're never called "ready".
   const REACTIVE = new Set(['Mongoose Bite', 'Counterattack', 'Overpower', 'Revenge', 'Riposte', 'Execute', 'Hammer of Wrath', 'Kill Shot', 'Victory Rush', 'Conflagrate', 'Swiftmend']);
-  const MELEE = new Set(['Raptor Strike', 'Mongoose Bite', 'Wing Clip', 'Counterattack']);   // a Hunter has to step in for these, so waiting for one isn't a slow press
+  const MELEE = new Set(['Raptor Strike', 'Mongoose Bite', 'Wing Clip', 'Counterattack', 'Strider Kick']);   // a Hunter has to step in for these, so waiting for one isn't a slow press
   const base = C.base;
+  const WALK = 1100;                                    // from shooting range to melee, 8 yards, takes about this long
   const AWAY = 10000;                                    // longer than this and you were probably forced to stop
   const q = (s, p) => s[Math.floor((s.length - 1) * p)], sorted = a => [...a].sort((x, y) => x - y), sum = a => a.reduce((x, y) => x + y, 0);
   const resource = p => p.cls === 'Rogue' || p.cls === 'Warrior' || (p.cls === 'Druid' && /feral|guardian/i.test(p.spec));
@@ -103,7 +104,9 @@ const Rotation = (() => {
     // 1. Empty time: nothing cast and the global cooldown is free.
     let at = 0, away = 0, empty = 0;
     for (const c of [...on, { begin: p.dur, end: p.dur, last: true }]) {
-      const gap = Math.min(c.begin, dead) - at;
+      let gap = Math.min(c.begin, dead) - at;
+      // Walking in to swing and back out is part of a Hunter's rotation, so one trip's walk isn't held against you.
+      if (gap > 0 && gap < AWAY && p.cls === 'Hunter' && own.some(x => MELEE.has(base(x.key)) && x.t > at - 300 && x.t <= c.begin + 200)) gap = Math.max(0, gap - WALK);
       if (gap > 0) {
         if (gap >= AWAY || (c.last && gap > 4000)) away += gap;
         else { empty += gap;

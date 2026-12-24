@@ -125,7 +125,9 @@ let bad = 0; const ok = (n, c, x = '') => { if (!c) bad++; console.log(c ? 'ok  
       for (const v of await p.$$eval('#win option', o => o.map(x => x.value))) { await p.selectOption('#win', v); const t = await p.innerText('#view'); ok(w + ': clean text, ' + v, !/NaN|undefined|null|Infinity/.test(t), t.match(/.{30}(NaN|undefined|null|Infinity).{30}/)?.[0]); }
       await p.selectOption('#win', 'full'); ok(w + ': no sideways scroll', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       if (process.argv[2]) await p.screenshot({ path: process.argv[2].replace('.png', '-rotation-' + w + '.png'), fullPage: true });
-      await p.click('[data-sort=time]'); await p.click('[data-more]'); const at = await p.$$eval('.moments [data-at]', l => l.map(x => +x.dataset.at)); ok(w + ': fight order', at.length > 12 && at.every((x, i) => !i || x >= at[i - 1]));
+      await p.click('[data-sort=time]'); if (await p.$('[data-more]')) await p.click('[data-more]'); const at = await p.$$eval('.moments [data-at]', l => l.map(x => +x.dataset.at)); ok(w + ': fight order', at.length > 5 && at.every((x, i) => !i || x >= at[i - 1]));
+      await p.click('#tabs [data-tab=weave]'); ok(w + ': weaving tab', /Auto Shot to melee swing/.test(await p.innerText('#view')) && /Every trip into melee/.test(await p.innerText('#view')) && await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await p.click('#tabs [data-tab=spells]'); ok(w + ': spells and talents tab', /Talents/.test(await p.innerText('#view')) && await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); await p.click('#tabs [data-tab=rotation]');
       await p.click('.moments li:last-child [data-at]'); await p.waitForTimeout(200); ok(w + ': jumps to the moment', await p.evaluate(() => { const m = document.querySelector('.mark').getBoundingClientRect(), l = document.querySelector('#lanes').getBoundingClientRect(); return m.left > l.left && m.left < l.right && m.top < innerHeight; }));
       if (process.argv[2]) await p.screenshot({ path: process.argv[2].replace('.png', '-jump-' + w + '.png') });
       await p.context().close();

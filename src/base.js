@@ -12,11 +12,11 @@ const Base = (() => {
     const m = C.measure(p, 0, p.dur), ab = {};
     for (const [k, x] of Object.entries(m.abilities)) if (!x.pet && !/^Pet: /.test(k))
       ab[k] = { n: x.casts.length, cpm: round(x.cpm), hpm: round(x.attempts / m.min), first: x.first, gap: x.gap, dps: round(x.dps, 1), auto: !!x.auto };
-    const buffs = {};
+    const H = typeof Hunter !== 'undefined' ? Hunter : require('./hunter.js'), weave = H.slim(H.weave(p)), buffs = {};
     for (const [n, v] of Object.entries(m.buffs)) buffs[n] = { up: round(v.up, 3), pull: v.pull, n: v.count };
     return {
       v: 2, tree: p.tree, hands: p.hands, name: p.name, code: p.code, fight: p.fightId, dur: p.dur, amt: amount ?? m.dps, cpm: round(m.castsPerMin), idle: round(m.idleShare, 3), crit: round(m.crit, 3), swaps: round(m.swaps, 1),
-      ab, buffs, seq: m.own.map(c => [c.key, Math.round(c.begin)]),
+      ...(weave ? { weave } : {}), ab, buffs, seq: m.own.map(c => [c.key, Math.round(c.begin)]),
       gear: p.gear.filter(Boolean).map(g => ({ slot: g.slot, id: g.id, name: g.name, ilvl: g.ilvl, enchant: g.enchant, temp: g.temp })),
       talents: p.talents.length === 3 && p.talents.every(t => t.id <= 61) ? p.talents.map(t => t.id).join(' / ') : null
     };
@@ -29,6 +29,7 @@ const Base = (() => {
     const N = logs.length; if (!N) return null;
     const out = { n: N, amt: range(logs.map(l => l.amt)), dur: range(logs.map(l => l.dur)), cpm: range(logs.map(l => l.cpm)), idle: range(logs.map(l => l.idle)), crit: range(logs.map(l => l.crit)),
       swaps: range(logs.map(l => l.swaps)), ilvl: range(logs.map(ilvl).filter(Boolean)), ab: {}, buffs: {}, slots: [], talents: tally(logs.filter(l => l.talents).map(l => ({ k: l.talents }))) };
+    const wv = logs.map(l => l.weave).filter(Boolean); if (wv.length >= 5) { out.weave = { n: wv.length }; for (const k of ['tpm', 'wait', 'early', 'slow', 'bare', 'multi']) out.weave[k] = range(wv.map(w => w[k]).filter(v => v != null)); }
     for (const k of new Set(logs.flatMap(l => Object.keys(l.ab)))) {
       const u = logs.map(l => l.ab[k]).filter(x => x && (x.n || x.auto)); if (!u.length) continue;
       const times = logs.map(l => l.seq.filter(s => s[0] === k).map(s => s[1])).filter(t => t.length), uses = [];
@@ -110,6 +111,13 @@ const Base = (() => {
     });
     if (bare.length) todo.push({ tab: 'gear', title: 'Enchant your ' + bare.map(x => x[0]).join(', '), text: 'Most popular choices. ' + bare.map(x => x[1]).join(', ') + '.' });
     if (y.idle > b.idle.hi + .03) todo.push({ tab: 'when', title: 'Leave fewer gaps between casts', text: `Goal: about ${pct(b.idle.med)} of the fight not casting. You: about ${pct(y.idle)}.` });
+    if (b.weave && y.weave) {
+      const w = b.weave, m = y.weave, sec = v => f1(v / 1000) + ' s', put = (title, text) => todo.push({ tab: 'when', title, text });
+      if (w.tpm.med && m.tpm < w.tpm.lo * .95) put('Weave into melee more often', `Goal: ${f1(w.tpm.med)} trips a minute. You: ${f1(m.tpm)}.`);
+      if (w.wait.med && m.wait > w.wait.hi + 100) put('Swing sooner after Auto Shot', `Goal: ${sec(w.wait.med)}. You: ${sec(m.wait)}.`);
+      if (w.early.med != null && m.early > w.early.hi + .05) put('Shoot before you walk in', `You left a shot ready on ${pct(m.early)} of your trips. They do on ${pct(w.early.med)}.`);
+      if (w.multi.med != null && m.multi != null && m.multi < w.multi.lo - .05) put('Swap some Aimed Shots for Multi-Shot', `Multi-Shot is ${pct(w.multi.med)} of their Aimed Shot and Multi-Shot casts, and ${pct(m.multi)} of yours. The shorter cast lets them walk in sooner.`);
+    }
     todo.sort((x, z) => (z.impact || 0) - (x.impact || 0));
     return { todo, ok };
   }

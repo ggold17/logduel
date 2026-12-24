@@ -108,12 +108,12 @@ const Core = (() => {
         t, begin: b != null && t - b < 12000 ? b : t, key: a.key, id: a.id, pet: a.pet,
         auto: AUTO_IDS.has(a.id) || AUTO_NAMES.has(a.name),
         target: e.targetID != null && e.targetID > 0 ? actors.get(e.targetID)?.name || null : null,
-        mana: mana && !a.pet && (e.resourceActor ?? 1) === 1 ? mana.amount / mana.max : null
+        mana: mana && !a.pet && (e.resourceActor ?? 1) === 1 ? mana.amount / mana.max : null, ap: !a.pet && (e.resourceActor ?? 1) === 1 && e.attackPower || null
       });
     }
     const dmg = raw.damage.filter(e => e.type === 'damage' && !e.targetIsFriendly).map(e => {
       const a = tag(e);
-      return { t: T(e.timestamp), key: a.key, id: a.id, pet: a.pet, amt: (e.amount || 0) + (e.absorbed || 0), hit: e.hitType, tick: !!e.tick,
+      return { t: T(e.timestamp), key: a.key, id: a.id, pet: a.pet, amt: (e.amount || 0) + (e.absorbed || 0), hit: e.hitType, tick: !!e.tick, raw: e.unmitigatedAmount || null,
         crit: CRIT.has(e.hitType), miss: AVOID.has(e.hitType) && !(e.amount || e.absorbed), target: actors.get(e.targetID)?.name || 'Unknown' };
     }).sort((x, y) => x.t - y.t);
 

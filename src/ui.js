@@ -140,7 +140,9 @@ function show(raw) {
 }
 
 /* ---------- results ---------- */
-const TABS = [['rotation', 'Rotation'], ['summary', 'What to change'], ['damage', 'Damage and crit'], ['casts', 'Casts and timing'], ['buffs', 'Buffs and debuffs'], ['gear', 'Gear and stats']];
+const TABS = [['rotation', 'Rotation'], ['summary', 'What to change'], ['damage', 'Damage and crit'], ['casts', 'Casts and timing'], ['buffs', 'Buffs and debuffs'], ['gear', 'Gear and stats']], HTABS = [['weave', 'Weaving'], ['spells', 'Spells and talents']];
+// Hunters get two more tabs, right after Rotation.
+const tabsNow = () => S.P?.cls === 'Hunter' ? [TABS[0], ...HTABS, ...TABS.slice(1)] : TABS;
 function windows() {
   const { P, Q, win } = S;
   if (win[0] === 'p') { const get = p => { const x = p.phases.find(z => 'p' + z.id === win); return [x.a, x.b]; }; return [get(P), get(Q)]; }
@@ -159,7 +161,8 @@ function draw() {
   $('head').textContent = Math.abs(g) < 1 ? `You and ${Q.name} did the same damage` : g < 0 ? `${Q.name} did ${f0(-g)} more DPS than you` : `You did ${f0(g)} more DPS than ${Q.name}`;
   const line = p => `${esc(p.name)}, ${esc(p.spec)} ${esc(p.cls)}, ${p.kill ? 'kill' : 'wipe'} in ${clock(p.dur)}`;
   $('who').innerHTML = `<strong>${esc(P.boss)}</strong><span class="y">${line(P)}</span><span class="t">${line(Q)}</span>${setupLine(P, Q)}${/^SAMPLE/.test(P.code) ? '<span class="soft">Sample data with invented players</span>' : ''}`;
-  $('tabs').innerHTML = TABS.map(([k, n]) => `<button role="tab" aria-selected="${k === S.tab}" data-tab="${k}">${n}</button>`).join('');
+  if (!tabsNow().some(t => t[0] === S.tab)) S.tab = 'rotation';
+  $('tabs').innerHTML = tabsNow().map(([k, n]) => `<button role="tab" aria-selected="${k === S.tab}" data-tab="${k}">${n}</button>`).join('');
   hide(); try { $('view').innerHTML = VIEWS[S.tab](); } catch (e) { console.error(e); $('view').innerHTML = `<p>${esc(odd(e))} The other tabs may still work.</p>`; return; } if (S.tab === 'summary') chart(); if (S.tab === 'casts' && S.view === 'time') linkScroll();
 }
 /* ---------- rotation ---------- */
@@ -197,6 +200,15 @@ function conditions() {
   if (x.yards == null && !x.known) return '';
   return `<h2>Movement, enemy casts and damage taken</h2><p><span class="y">You</span> &nbsp; <span class="t">${esc(Q.name)}</span></p><div class="scroll"><table><tbody><tr><td><b>Distance moved</b></td><td>${two(n(x.yards, ' yards'), n(y.yards, ' yards'))}</td></tr><tr><td><b>Damage taken</b></td><td>${two(n(x.took), n(y.took))}</td></tr>${hits.map(h => `<tr><td>${esc(h)}</td><td>${two(n(x.hits[h] || 0), n(y.hits[h] || 0))}</td></tr>`).join('')}</tbody></table></div>
     ${foes.length ? `<p class="soft">Distance is the average moved in the 5 seconds after each cast. Casts that moved you most come first.</p><div class="scroll"><table><thead><tr><th>Enemy cast</th><th>Times</th><th>Moved after</th></tr></thead><tbody>${foes.map(([k, u, v]) => `<tr><td><b>${esc(k)}</b><br><small class="soft">${esc((u || v).by)}, ${(u || v).at.slice(0, 6).map(t => clock(t)).join(', ')}${(u || v).at.length > 6 ? '…' : ''}</small></td><td>${two(u ? u.at.length : 0, v ? v.at.length : 0)}</td><td>${two(n(u?.yards, ' yd'), n(v?.yards, ' yd'))}</td></tr>`).join('')}</tbody></table></div>` : !x.known ? '<p class="soft">This comparison was saved before LogDuel read enemy casts and damage taken. Load the two logs again to see them.</p>' : '<p class="soft">The log shows no enemy casts here.</p>'}`;
+}
+function weaveTable([x, y], who) {
+  const no = '–', of = (a, b) => b ? `${a} of ${b}` : no, row = (n, f, why) => `<tr><td><b>${n}</b><br><small class="soft">${why}</small></td><td>${two(x ? f(x) : no, y ? f(y) : no)}</td></tr>`;
+  return `<p><span class="y">You</span> &nbsp; <span class="t">${esc(who)}</span></p><div class="scroll"><table class="spells"><tbody>${[
+    row('Trips into melee a minute', w => f1(w.trips / w.min), 'More trips mean more Raptor Strikes, as long as your shots don\'t wait.'),
+    row('Auto Shot to melee swing', w => w.wait == null ? no : f1(w.wait / 1000) + ' s', `About ${Hunter.BEST / 1000} s is possible. Your swing restarts the Auto Shot timer.`),
+    row('Trips with a shot still ready', w => of(w.early, w.trips), 'Shoot first, then walk in while the shots are on cooldown.'),
+    row('Aimed Shots with Raptor Strike ready', w => of(w.slow, w.aimed), 'Multi-Shot lets you walk in sooner. They share a cooldown.'),
+    row('Trips where you only swung', w => of(w.bare, w.trips), 'Mongoose Bite, a trap or Wing Clip would have fitted in.')].join('')}</tbody></table></div>`;
 }
 const VIEWS = {
   rotation() {
@@ -240,6 +252,23 @@ const VIEWS = {
     const { a, b, Q } = S, seg = [['time', 'Timeline'], ['order', 'Order, step by step'], ['ability', 'By ability']];
     return `<div class="seg">${seg.map(([k, n]) => `<button data-view="${k}" aria-pressed="${S.view === k}">${n}</button>`).join('')}</div>${CASTS[S.view]()}
     ${S.view === 'ability' ? '' : `<h2>Longest gaps between casts</h2><p class="soft">An estimate that assumes a 1.5 second global cooldown. Movement and boss mechanics can cause these too.</p><div class="pair">${[[a, 'y', 'You'], [b, 't', Q.name]].map(([m, c, n]) => `<div><b class="${c}">${esc(n)}</b><p>${m.holes.slice(0, 5).map(h => `${f1((h[1] - h[0]) / 1000)} s at ${clock(h[0])}`).join('<br>') || 'None over 1.5 seconds'}</p></div>`).join('')}</div>`}`;
+  },
+  weave() {
+    const { P, Q } = S, x = Hunter.weave(P), y = Hunter.weave(Q), tips = Hunter.advice(P, Hunter.sheet(P), x);
+    const todo = tips.length ? `<h2>What to change</h2><ul class="todo">${tips.map(t => `<li><b>${esc(t.title)}</b>${t.dps >= 1 ? `<em>~${f0(t.dps)} DPS</em>` : ''}<span>${esc(t.text)}${t.at?.length ? ` First at ${t.at.slice(0, 5).map(v => clock(v)).join(', ')}.` : ''}</span></li>`).join('')}</ul>` : '';
+    if (!x) return `<h2>Weaving</h2><p>You didn't step into melee often enough in this fight to judge your weaving.</p>${todo}`;
+    return `<h2>Weaving</h2><p class="soft">Shoot from about 13 yards. Walk in as soon as Auto Shot fires, once your shots are on cooldown. Swing, then walk straight back out. This covers the whole fight, and walking time isn't counted as a missed cast.</p>${weaveTable([Hunter.weaves([x]), Hunter.weaves([y])], Q.name)}${todo}
+    <h2>Every trip into melee</h2><div class="scroll"><table><thead><tr><th>Time</th><th>After Auto Shot</th><th>Shots left ready</th><th>Used in melee</th></tr></thead><tbody>${x.trips.map(t => `<tr><td>${clock(t.a)}</td><td class="${t.wait > Hunter.BEST + 700 ? 'neg' : ''}">${t.wait == null ? '–' : f1(t.wait / 1000) + ' s'}</td><td class="${t.up.length ? 'neg' : ''}">${t.up.length ? esc(names(t.up)) : 'None'}</td><td>${esc(names([...new Set(t.did)]))}</td></tr>`).join('')}</tbody></table></div>`;
+  },
+  spells() {
+    const { P, Q } = S, x = Hunter.sheet(P), y = Q.cls === 'Hunter' ? Hunter.sheet(Q) : null, t = [Hunter.talents(P.tree), Q.cls === 'Hunter' ? Hunter.talents(Q.tree) : null], n = v => v == null ? '–' : f0(v), d = v => v == null ? '–' : f1(v);
+    const rows = x ? Object.keys(Hunter.SPELLS).filter(k => x.rows[k].casts || y?.rows[k].casts || k === 'Strider Kick') : [];
+    const all = [...Hunter.T.values()].filter(v => t[0]?.has(v.name) || t[1]?.has(v.name)), KIND = { damage: 'Damage', cooldown: 'Cooldown', mana: 'Mana', pet: 'Pet only' };
+    const lost = [t[0], t[1]].flatMap(v => v?.unknown || []);
+    return `<h2>What each spell should hit for</h2>${x ? `<p class="soft">A normal hit before armor, worked out from the tooltip, your weapon, ${f0(x.rap)} ranged attack power and your talents, next to what the log shows. A real hit well below the estimate usually means a missing buff, the wrong tracking or no Hunter's Mark.</p><p><span class="y">You</span> &nbsp; <span class="t">${esc(Q.name)}</span></p>
+    <div class="scroll"><table class="spells"><thead><tr><th>Spell</th><th>Before talents</th><th>Talents</th><th>Should hit</th><th>Did hit</th><th>Damage a cast</th><th>Mana paid</th><th>Damage per mana</th></tr></thead><tbody>${rows.map(k => { const a = x.rows[k], b = y?.rows[k] || {}; return `<tr><td><b>${esc(k)}</b><br><small class="soft">${esc(Hunter.SPELLS[k].tip)}</small></td><td>${two(n(a.base), n(b.base))}</td><td>${two('×' + a.mult.toFixed(2), b.mult ? '×' + b.mult.toFixed(2) : '–')}</td><td>${two(n(a.should), n(b.should))}</td><td>${two(n(a.did), n(b.did))}</td><td>${two(n(a.each), n(b.each))}</td><td>${two(n(a.mana), n(b.mana))}</td><td>${two(d(a.perMana), d(b.perMana))}</td></tr>`; }).join('')}</tbody></table></div>
+    <p class="soft small">Serpent Sting and Immolation Trap show one tick. Multi-Shot shows one target, but damage a cast counts everything it hit, after armor and with crits. Auto Shot and Raptor Strike set the ammo and melee attack power the others use, so those two match closely by design. Raptor Strike's damage includes the normal swing it replaces. Volley's share of attack power isn't known well enough to predict.</p>` : '<p>This log doesn\'t hold the attack power and weapon needed to work this out.</p>'}
+    <h2>Talents</h2>${t[0] ? `<p class="soft">Rows in bold differ between you and ${esc(Q.name)}.</p><div class="scroll"><table class="spells"><thead><tr><th>Talent</th><th>Points</th><th>Helps</th></tr></thead><tbody>${all.map(v => { const a = t[0].has(v.name), b = t[1]?.has(v.name) ?? 0, f = Hunter.FOR[v.name]; return `<tr><td>${a !== b ? `<b>${esc(v.name)}</b>` : esc(v.name)}<br><small class="soft">${esc(v.tree)}. ${esc(Hunter.textOf(v.name, a || b))}</small></td><td>${two(`${a}/${v.max}`, t[1] ? `${b}/${v.max}` : '–')}</td><td>${KIND[f] || 'Not raid damage'}</td></tr>`; }).join('')}</tbody></table></div>${lost.length ? `<p class="soft">${plus(lost.length, 'talent')} in these logs isn't in LogDuel's list, so it's left out here.</p>` : ''}` : '<p>This log doesn\'t include talents.</p>'}`;
   },
   buffs() {
     const { a, b, Q } = S, E = { up: 0, count: 0, bands: [], share: null };
@@ -310,7 +339,7 @@ const hide = () => { tip.hidden = true; };
 let keep = 0; function linkScroll() { const l = $('lanes'); l.scrollLeft = keep; l.onscroll = () => { keep = l.scrollLeft; hide(); }; }
 
 /* ---------- events ---------- */
-const route = () => { const h = location.hash.slice(1); if (TABS.some(t => t[0] === h)) S.tab = h; };
+const route = () => { const h = location.hash.slice(1); if ([...TABS, ...HTABS].some(t => t[0] === h)) S.tab = h; };
 const go = t => { S.tab = t; try { history.replaceState(null, '', '#' + t); } catch { /* not allowed here */ } draw(); };
 $('out').addEventListener('click', e => {
   const b = e.target.closest('button'); const c = e.target.closest('[data-pop]'); if (c) return pop(c.dataset.pop, e); if (!b) return hide();
@@ -368,6 +397,7 @@ function drawWhole() {
     <h2>Where the gap comes from</h2><p class="soft">These add up to your ${signed(gap)} DPS difference over all of these pulls.</p><div class="why">${F.map(([k, n]) => `<div><span>${n}</span><i><u class="${s.tot[k] > 0 ? 'up' : ''}" style="width:${Math.abs(s.tot[k]) / m * 50}%"></u></i><span class="${sgn(s.tot[k])}">${signed(s.tot[k])}</span></div>`).join('')}</div>
     <p class="soft">${s.luck ? 'Over this many hits, the crit difference is still small enough to be luck.' : 'The crit difference is bigger than luck usually gives.'} You had ${f0(s.crit[0].critN)} direct hits and ${esc(them)} had ${f0(s.crit[1].critN)}.</p>
     <h2>Habits that cost you most</h2><ul class="todo">${s.habits[0].slice(0, 8).map(h => { const o = theirs.get(h.id), [t, d] = slip(h, true); return `<li><b>${esc(t)}</b><em>~${f0(h.dps)} DPS</em><span>${esc(d)} In ${h.fights} of ${plus(s.rows.length, 'pull')}. <span class="t">~${f0(o?.dps || 0)} DPS</span></span></li>`; }).join('')}</ul>
+    ${s.weave[0] ? `<h2>Weaving</h2>${weaveTable(s.weave, them)}` : ''}${s.tips.length ? `<h2>Hunter checks</h2><ul class="todo">${s.tips.map(t => `<li><b>${esc(t.title)}</b>${t.dps >= 1 ? `<em>~${f0(t.dps)} DPS</em>` : ''}<span>On ${t.n} of ${plus(s.rows.length, 'pull')}.</span></li>`).join('')}</ul>` : ''}
     <h2>By ability</h2><p class="soft">DPS you gain or lose from each cause.</p><div class="scroll"><table><thead><tr><th>Ability</th><th>DPS</th><th>Gap</th><th>Attacks</th><th>Hit size</th><th>Crit</th><th>Misses</th></tr></thead><tbody>${s.abilities.filter(x => Math.max(x.you, x.them) >= 1).map(x => `<tr><td><b>${esc(x.key)}</b></td><td>${two(f0(x.you), f0(x.them))}</td>${['gap', 'use', 'size', 'crit', 'land'].map(k => `<td class="${sgn(x[k])}">${signed(x[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
     <h2>Pull by pull</h2><div class="scroll"><table><thead><tr><th>Boss</th><th>Length</th><th>DPS</th><th>Gap</th><th>Crit</th></tr></thead><tbody>${s.rows.map(r => `<tr><td><b>${esc(r.boss)}</b><br><small class="soft">${r.kill ? 'Kill' : 'Wipe'}${r.died[0] != null ? `, you died at ${clock(r.died[0])}` : ''}${r.died[1] != null ? `, ${esc(them)} died at ${clock(r.died[1])}` : ''}</small></td><td>${clock(r.dur)}</td><td>${two(f0(r.you), f0(r.them))}</td><td class="${sgn(r.you - r.them)}">${signed(r.you - r.them)}</td><td>${two(r.crit[0] == null ? '–' : pct(r.crit[0]), r.crit[1] == null ? '–' : pct(r.crit[1]))}</td></tr>`).join('')}</tbody></table></div>${s.failed.length ? `<p class="soft">Couldn't make sense of ${esc(names(s.failed))}. The saved file still includes ${s.failed.length > 1 ? 'them' : 'it'}.</p>` : ''}`;
 }
@@ -454,6 +484,10 @@ const span = (r, f = f1) => f(r.lo) === f(r.hi) ? f(r.med) : `${f(r.lo)} to ${f(
 const noLog = '<p class="job">Load your own log from Change logs, then choose Compare mine with the top 100. Your numbers and goals will show up here.</p>';
 const wh = g => `<a href="https://www.wowhead.com/forever/item=${+g.id}" target="_blank" rel="noopener">${esc(g.name)}</a>`;
 const mainAb = a => Object.entries(a.ab).filter(([, v]) => !v.auto && v.share >= .1).sort((x, y) => (y[1].share >= .5) - (x[1].share >= .5) || y[1].cpm.med * y[1].share - x[1].cpm.med * x[1].share);
+function baseWeave(a, me) {
+  const w = a.weave, m = me?.weave; if (!w) return ''; const sec = v => f1(v / 1000) + ' s', row = (n, k, f) => w[k].med == null ? '' : `<tr><td><b>${n}</b></td><td>${span(w[k], f)}</td>${me ? `<td>${m && m[k] != null ? f(m[k]) : '–'}</td>` : ''}</tr>`;
+  return `<h2>Weaving</h2><p class="soft">From the ${w.n} of these ${a.n} players who weave. The ranges cover the middle half of them.</p><div class="scroll"><table><thead><tr><th></th><th>Them</th>${me ? '<th><span class="y">You</span></th>' : ''}</tr></thead><tbody>${row('Trips into melee a minute', 'tpm', f1)}${row('Auto Shot to melee swing', 'wait', sec)}${row('Trips with a shot still ready', 'early', pct)}${row('Aimed Shots with Raptor Strike ready', 'slow', pct)}${row('Trips where they only swung', 'bare', pct)}${row('Multi-Shot instead of Aimed Shot', 'multi', pct)}</tbody></table></div>`;
+}
 const BV = {
   goals(b, a, me) {
     const st = (n, g, y) => `<div><span class="soft">${n}</span><strong>${g}</strong>${y != null ? `<span class="y">${y}</span>` : ''}</div>`, g = me && Base.goals(me, a);
@@ -466,7 +500,7 @@ const BV = {
     for (let t = 0; t < end - step / 2; t += step) x.push(t); x.push(end);
     return `${opening(b, me)}<h2>When they press each ability</h2><p class="soft">Stronger colour means more of them cast it at that moment.${me ? ' The blue dots are your casts.' : ''}</p><div class="seg"><button data-full="" aria-pressed="${!B.full}">First minute</button><button data-full="1" aria-pressed="${B.full}">Whole fight</button></div>
     ${mainAb(a).slice(0, 18).map(([k]) => { const h = Base.heat(b.logs, k, end, bins); return `<div class="ht"><span class="ab">${icon(k)}${esc(k)}</span><div class="c">${h.map((v, i) => v ? `<b style="left:${i / bins * 100}%;width:${100 / bins}%;opacity:${(.12 + v * .88).toFixed(2)}" data-pop="${esc(k)}\n${clock(i * end / bins)} to ${clock((i + 1) * end / bins)}: ${pct(v)} of them"></b>` : '').join('')}${me ? me.seq.filter(s => s[0] === k && s[1] <= end).map(s => `<i style="left:${s[1] / end * 100}%"></i>`).join('') : ''}</div></div>`; }).join('')}
-    <div class="ht ax"><div></div><div class="c">${x.map(t => `<span style="left:${t / end * 100}%">${clock(t)}</span>`).join('')}</div></div>${abTable(a, me)}`;
+    <div class="ht ax"><div></div><div class="c">${x.map(t => `<span style="left:${t / end * 100}%">${clock(t)}</span>`).join('')}</div></div>${baseWeave(a, me)}${abTable(a, me)}`;
   },
   buffs(b, a, me) {
     const row = (n, share, note, you) => `<div class="has"><span class="ab" style="text-align:left">${icon(n)}${esc(n)}</span><i><u style="width:${share * 100}%"></u></i><span>${pct(share)}</span><span class="${you === 'No' && share >= .5 ? 'neg' : ''}">${you ?? note}</span></div>`;

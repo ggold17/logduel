@@ -28,6 +28,16 @@ The user asked for this to be remembered. Movement is part of the rotation, not 
 - Walk in right after Auto Shot fires. A melee swing restarts the Auto Shot timer, so a late swing pushes the next shot back. Auto Shot needs the player standing still while it winds up.
 - The user's rule, "normal weave": walk in only while Arcane Shot and Aimed/Multi-Shot are cooling. "Max weave" goes in after every Auto Shot. The guide sims them within about 1% (1000 and 1008).
 - Aimed Shot and Multi-Shot share a 6 second cooldown. Multi-Shot casts in about 0.45 s, Aimed Shot in about 1.75 s. The sim's default: Multi-Shot with two or more targets, or when Raptor Strike is ready, so the walk in isn't delayed; otherwise Aimed Shot. A rotation that never uses Aimed Shot is within about 3% on one target, slightly ahead in the published test results. Never call Multi-Shot on one target a mistake just because Aimed Shot hits harder.
-- In melee: Raptor Strike, Strider Kick if talented, Mongoose Bite, a trap, then Wing Clip when nothing better is ready.
+- In melee: Raptor Strike, Mongoose Bite, a trap, then Wing Clip when nothing better is ready. Strider Kick gives no speed boost (the user, 24 December 2026; build 1.60.1.71619's data still lists 30%) and has an 8 second cooldown shared with Aimed Shot and Multi-Shot, so it replaces a shot. The guide's build doesn't take it.
 - Volley at five or more targets. Serpent Sting on up to three targets while mana is above half.
 - Worth measuring: Aimed Shots started with Raptor Strike ready, melee trips started with a shot ready, and the time from Auto Shot to the melee swing.
+
+## Spells, talents and weaving in the app
+The user wants LogDuel to know tooltip damage, base damage and every talent. src/hunter-data.js holds all 50 talents, the numbers logs use for them, and weapon damage; src/hunter.js holds the spell formulas, the weave checks and the advice. The Weaving and Spells and talents tabs, the whole-report page and the top 100 use them.
+- Talent numbers: a log's talentTree id is a TraitNodeEntry ID. Take the name through TraitNodeEntry, then TraitDefinition, then SpellID, from wago.tools/db2/<table>/csv?build=<build>. Never guess names from ranks: a guess from ranks alone got 15 of 18 wrong. Text and weapons come from wowsims/forever (MIT).
+- Formulas were checked against 32 real pulls, before armor: the usual hit was within about 5% for every spell except Volley, whose attack power share is unknown. Ammo and melee attack power aren't logged, so Auto Shot and Raptor Strike set them.
+- Logged attackPower on casts is ranged attack power plus 14 x main hand DPS plus a constant 88 (measured, not explained). unmitigatedAmount is before armor and before the crit.
+- Resourcefulness 2/2 cuts trap and melee mana by 60%. Logged costs are before that cut.
+- Multi-Shot on one target isn't a mistake, and one trip's walk (Rotation's WALK) isn't idle time.
+- Serpent Sting Rank 9 and Aspect of the Hawk Rank 7 come from books. Whether they drop yet wasn't checked.
+- Some targets give nobody the 5% tracking bonus, so a missing bonus is only worth raising when the hits show it.

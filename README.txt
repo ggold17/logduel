@@ -28,6 +28,13 @@ The first tab after comparing. It lists missed casts, weaker spells cast while a
 - These are estimates. Each gap says how far you moved, what the enemies cast and what hit you, but LogDuel can't tell whether a mechanic forced you to stop. It reads cooldowns from the log itself.
 - Rogues, warriors and feral druids get gaps only for now, because rage and energy aren't followed yet.
 
+WEAVING (Hunters)
+Shows how often you walk into melee, how long after Auto Shot you swing, whether you left a shot ready, and every trip one by one, next to the other player. One trip's walk isn't counted as idle time.
+The top 100 shows the same numbers for top players. Refresh a baseline you collected before 24 December 2026 to get them.
+
+SPELLS AND TALENTS (Hunters)
+Shows each spell's tooltip, what it should hit for with your weapon, attack power and talents, what it did hit for, and its damage per mana. Below that are both players' talents by name.
+
 FIND A PLAYER LIKE YOU
 Load your own log and choose Find one like me, or choose Find a similar player from any comparison.
 It searches the rankings for your class and spec on that boss, highest DPS first. It keeps to players within 3 talent points of you who use the same weapon style, such as a two-hander. You can loosen either one. Kill time, team comp and gear are each optional.
