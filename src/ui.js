@@ -38,6 +38,7 @@ function moreSignIn() {
   $('b-in').onclick = () => Api.signIn(Api.client(), true).catch(e => say(e.message));
 }
 const fill = (el, opts, val) => { el.innerHTML = opts.map(o => `<option value="${esc(o[0])}">${esc(o[1])}</option>`).join(''); el.disabled = !opts.length; if (val != null && opts.some(o => o[0] == val)) el.value = val; };
+const W = { on: false, items: [], names: ['You', 'Them'] };   // every boss in one report
 const links = [null, null], ticket = [0, 0];
 S.pick = {};                                               // what you chose for yourself, kept while the other log changes
 async function loadLog(i, preset) {
@@ -70,7 +71,7 @@ $('diag').hidden = Api.embedded;
 $('b-check').onclick = async () => { const b = $('b-check'), l = $('diag-list'); b.disabled = true; l.innerHTML = '<li><b>Checking…</b></li>'; await Api.check(o => { l.innerHTML = o.map(x => `<li><b>${esc(x.name)}</b><em class="${x.good ? 'pos' : ''}">${x.good ? 'OK' : 'Problem'}</em><span>${esc(x.note)}</span></li>`).join(''); }).then(o => { const d = o.filter(x => /^Data/.test(x.name)); if (d.length && !d.some(x => x.good) && Api.client()) l.insertAdjacentHTML('beforeend', '<li><b>Try another sign-in</b><span>This uses the same client ID on www.warcraftlogs.com. Then choose Check connection again.</span><button id="b-main">Sign in on main site</button></li>'); }); b.disabled = false; };
 $('diag-list').onclick = e => { if (e.target.id === 'b-main') Api.signIn(Api.client(), true).catch(x => say(x.message)); };
 function drawBosses() {
-  const [a, b] = S.reps; $('b-go').disabled = $('b-top').disabled = $('b-topme').disabled = $('b-find').disabled = true;
+  $('b-all').disabled = true; const [a, b] = S.reps; $('b-go').disabled = $('b-top').disabled = $('b-topme').disabled = $('b-find').disabled = true;
   if (a && !b) {                                          // your log alone is enough for a baseline
     fill($('a-1'), []); fill($('p-1'), []); S.roster[1] = [];
     const f = links[0].fight, list = [...new Map(a.fights.filter(x => x.encounterID).map(x => [x.encounterID, x.name]))];
@@ -102,7 +103,7 @@ async function drawPlayers(i) {
     S.roster[i] = list; showPlayers(i, old);
     if (!i && S.roster[1].length) showPlayers(1, $('p-1').value);
   } catch (e) { if (me === turn[i]) say(e.message); }
-  $('b-go').disabled = !($('p-0').value && $('p-1').value); $('b-top').disabled = $('b-topme').disabled = $('b-find').disabled = !$('p-0').value;
+  $('b-go').disabled = !($('p-0').value && $('p-1').value); $('b-top').disabled = $('b-topme').disabled = $('b-find').disabled = !$('p-0').value; canAll();
 }
 function showPlayers(i, old) {
   const list = S.roster[i], name = Api.store.get('me'); let pick = (!i && list.find(p => p.id === S.pick.pl)) || list.find(p => p.id === links[i].source) || list.find(p => p.id == old);
@@ -110,8 +111,10 @@ function showPlayers(i, old) {
   if (!i) pick ||= list.find(p => p.name === name) || list.find(p => p.cls === 'Hunter');
   else if (you) { const ok = p => p.cls === you.cls && !(S.reps[0].code === S.reps[1].code && p.id === you.id); if (!pick || (!links[1].source && pick.cls !== you.cls)) pick = list.find(p => ok(p) && p.spec === you.spec) || list.find(ok) || pick; }
   fill($('p-' + i), list.map(p => [p.id, `${p.name}, ${p.spec} ${p.cls}, ${f0(p.dps)} DPS`]), (pick || list[0])?.id);
-  if (!i) note();
+  if (!i) note(); canAll();
 }
+// Every boss needs both of you in the same report.
+const canAll = () => { $('b-all').disabled = W.on || !(S.reps[0] && S.reps[1] && S.reps[0].code === S.reps[1].code && $('p-0').value && $('p-1').value && $('p-0').value !== $('p-1').value); };
 const note = () => { S.pick = { boss: +$('boss').value, att: +$('a-0').value, pl: +$('p-0').value }; };
 async function compare() {
   $('b-go').disabled = true; say('Reading every cast, hit and buff from both fights…');
@@ -323,7 +326,7 @@ $('out').addEventListener('change', e => { if (e.target.id === 'win') { S.win = 
 for (const i of [0, 1]) { $('u-' + i).addEventListener('change', () => loadLog(i)); $('a-' + i).addEventListener('change', () => drawPlayers(i)); }
 $('p-0').addEventListener('change', () => { note(); if (S.roster[1].length) showPlayers(1, $('p-1').value); });
 $('boss').addEventListener('change', drawAttempts); $('b-go').onclick = compare;
-function screen(w) { for (const x of ['setup', 'out', 'base', 'find']) $(x).hidden = x !== w; $('b-change').hidden = w === 'setup'; $('b-like').hidden = w !== 'out'; $('b-save').hidden = w !== 'out' || Api.embedded; hide(); }
+function screen(w) { for (const x of ['setup', 'out', 'base', 'find', 'whole']) $(x).hidden = x !== w; $('b-change').hidden = w === 'setup'; $('b-like').hidden = w !== 'out'; $('b-save').hidden = w !== 'out' || Api.embedded; hide(); }
 $('b-change').onclick = () => screen('setup');
 $('b-out').onclick = () => { Api.signOut(); drawAuth(); $('b-change').onclick(); };
 $('b-demo').onclick = sample;
@@ -331,10 +334,46 @@ async function sample() {
   try { const raw = await Promise.all([Demo.YOURS, Demo.THEIRS].map(async c => { const r = await Api.report(c), f = r.fights[1], p = (await Api.roster(c, f, r)).find(x => x.cls === 'Hunter'); return Api.player(c, r, f, p); })); say(''); show(raw); } catch (e) { say(e.message); }
 }
 $('b-open').onclick = () => $('f-open').click();
-$('f-open').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const j = JSON.parse(await f.text()); if (j.app === 'logduel-baselines' && Array.isArray(j.items)) return await takeBaselines(j.items); if (j.app !== 'logduel' || !Array.isArray(j.raw)) throw 0; say(''); show(j.raw); } catch (x) { say(x?.message?.startsWith('LogDuel downloaded') ? x.message : 'That file isn\'t a saved LogDuel comparison.'); } };
+$('f-open').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const j = JSON.parse(await f.text()); if (j.app === 'logduel-baselines' && Array.isArray(j.items)) return await takeBaselines(j.items); if (j.app === 'logduel-whole' && Array.isArray(j.items)) { W.items = j.items; W.names = j.names; W.saved = true; W.note = ''; say(''); return drawWhole(); } if (j.app !== 'logduel' || !Array.isArray(j.raw)) throw 0; say(''); show(j.raw); } catch (x) { say(x?.message?.startsWith('LogDuel downloaded') ? x.message : 'That file isn\'t a saved LogDuel comparison.'); } };
 $('b-save').onclick = () => { const u = URL.createObjectURL(new Blob([JSON.stringify({ app: 'logduel', v: 1, raw: S.raw })], { type: 'application/json' })), l = document.createElement('a'); l.href = u; l.download = (S.P && S.Q ? `LogDuel ${S.P.boss} ${S.P.name} and ${S.Q.name}` : 'LogDuel unread logs').replace(/[^\p{L}\d ._-]/gu, '') + '.json'; l.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); };
 addEventListener('hashchange', () => { route(); if (S.raw && !$('out').hidden) draw(); });
 let size = innerWidth; addEventListener('resize', () => { if (innerWidth !== size) { size = innerWidth; hide(); if (S.raw && S.tab === 'summary') chart(); } });
+
+/* ---------- every boss in one report ---------- */
+async function readAll(carryOn) {
+  const code = carryOn ? W.code : links[0].code, rep = carryOn ? W.rep : S.reps[0];
+  if (!carryOn) { const ids = [0, 1].map(i => +$('p-' + i).value); Object.assign(W, { code, rep, ids, names: ids.map(id => rep.masterData.actors.find(a => a.id === id)?.name || 'Player ' + id), items: [], skipped: 0, saved: false }); if (!/^SAMPLE/.test(code)) Api.store.set('me', W.names[0]); }
+  const todo = rep.fights.filter(f => f.encounterID && !f.inProgress && f.endTime - f.startTime >= 15000), had = new Set(W.items.map(x => x.fight.id)); W.on = true; W.stop = false; W.all = todo.length; W.note = ''; if (!carryOn) W.done = new Set(); drawWhole();
+  try {
+    for (const f of todo) {
+      if (W.stop) break; if (had.has(f.id) || W.done.has(f.id)) continue; W.now = f.name; progress();
+      const list = await Api.roster(code, f, rep), who = W.ids.map(id => list.find(p => p.id === id));
+      if (who.every(Boolean)) { try { W.items.push(Whole.pack(await Promise.all(who.map(p => Api.player(code, rep, f, p))))); } catch (e) { if (e.signIn || e.limited || e.offline) throw e; W.skipped++; } finally { Api.forget(code, f.id); } }
+      W.done.add(f.id);
+    }
+  } catch (e) { W.note = e.limited ? 'You\'ve used this hour\'s Warcraft Logs allowance. Choose Carry on once it resets. Save the file first if you want to close LogDuel.' : e.message; if (e.signIn) drawAuth(); }
+  W.on = false; canAll(); if (!$('whole').hidden) drawWhole();
+}
+function progress() {
+  const left = W.all - (W.done?.size || 0);
+  $('wj').innerHTML = W.on ? `<div class="job"><b>Reading ${esc(W.now || 'your report')}</b><p>${W.done.size} of ${W.all} boss pulls checked, ${W.items.length} with both of you in them. Keep LogDuel open.</p><div class="prog"><i style="width:${W.done.size / Math.max(1, W.all) * 100}%"></i></div><button class="btn plain" data-w="stop">Stop</button></div>`
+    : `${W.note ? `<p class="job">${esc(W.note)}</p>` : ''}<div class="go">${W.items.length && !W.saved && !Api.embedded ? '<button class="btn" data-w="save">Save the whole report</button>' : ''}${!W.saved && left > 0 ? '<button class="btn plain" data-w="more">Carry on</button>' : ''}</div>${W.skipped ? `<p class="soft">${plus(W.skipped, 'pull')} couldn't be read.</p>` : ''}`;
+}
+function drawWhole() {
+  screen('whole'); progress(); const [me, them] = W.names; $('wh').textContent = 'Every boss you share'; $('ww').innerHTML = `<span class="y">${esc(me)}</span><span class="t">${esc(them)}</span>`;
+  if (W.on) { $('wv').innerHTML = ''; return; } const s = Whole.summary(W.items); if (!s.span) { $('wv').innerHTML = '<p>No boss pulls with both of you have been read yet.</p>'; return; }
+  const F = [['use', 'Number of attacks'], ['size', 'Size of each hit'], ['crit', 'Crit'], ['land', 'Misses and dodges']], m = Math.max(1, ...F.map(([k]) => Math.abs(s.tot[k]))), gap = s.dps[0] - s.dps[1], theirs = new Map(s.habits[1].map(h => [h.id, h])), stat = (n, x, y) => `<div><span class="soft">${n}</span><strong>${x}</strong><span class="t">${y}</span></div>`;
+  $('wh').textContent = Math.abs(gap) < 1 ? `You and ${them} did the same damage` : `${gap < 0 ? them : 'You'} did ${f0(Math.abs(gap))} more DPS over ${plus(s.rows.length, 'pull')}`;
+  $('wv').innerHTML = `<div class="big">${stat('DPS', f0(s.dps[0]), f0(s.dps[1]))}${stat('Crit rate, direct hits', pct(s.crit[0].crit), pct(s.crit[1].crit))}${stat('Time not casting', '~' + pct(s.idle[0]), '~' + pct(s.idle[1]))}${stat('Pulls you won', s.rows.filter(r => r.you > r.them).length, s.rows.filter(r => r.you < r.them).length)}</div>
+    <h2>Where the gap comes from</h2><p class="soft">These add up to your ${signed(gap)} DPS difference over all of these pulls.</p><div class="why">${F.map(([k, n]) => `<div><span>${n}</span><i><u class="${s.tot[k] > 0 ? 'up' : ''}" style="width:${Math.abs(s.tot[k]) / m * 50}%"></u></i><span class="${sgn(s.tot[k])}">${signed(s.tot[k])}</span></div>`).join('')}</div>
+    <p class="soft">${s.luck ? 'Over this many hits, the crit difference is still small enough to be luck.' : 'The crit difference is bigger than luck usually gives.'} You had ${f0(s.crit[0].critN)} direct hits and ${esc(them)} had ${f0(s.crit[1].critN)}.</p>
+    <h2>Habits that cost you most</h2><ul class="todo">${s.habits[0].slice(0, 8).map(h => { const o = theirs.get(h.id), [t, d] = slip(h, true); return `<li><b>${esc(t)}</b><em>~${f0(h.dps)} DPS</em><span>${esc(d)} In ${h.fights} of ${plus(s.rows.length, 'pull')}. <span class="t">~${f0(o?.dps || 0)} DPS</span></span></li>`; }).join('')}</ul>
+    <h2>By ability</h2><p class="soft">DPS you gain or lose from each cause.</p><div class="scroll"><table><thead><tr><th>Ability</th><th>DPS</th><th>Gap</th><th>Attacks</th><th>Hit size</th><th>Crit</th><th>Misses</th></tr></thead><tbody>${s.abilities.filter(x => Math.max(x.you, x.them) >= 1).map(x => `<tr><td><b>${esc(x.key)}</b></td><td>${two(f0(x.you), f0(x.them))}</td>${['gap', 'use', 'size', 'crit', 'land'].map(k => `<td class="${sgn(x[k])}">${signed(x[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+    <h2>Pull by pull</h2><div class="scroll"><table><thead><tr><th>Boss</th><th>Length</th><th>DPS</th><th>Gap</th><th>Crit</th></tr></thead><tbody>${s.rows.map(r => `<tr><td><b>${esc(r.boss)}</b><br><small class="soft">${r.kill ? 'Kill' : 'Wipe'}${r.died[0] != null ? `, you died at ${clock(r.died[0])}` : ''}${r.died[1] != null ? `, ${esc(them)} died at ${clock(r.died[1])}` : ''}</small></td><td>${clock(r.dur)}</td><td>${two(f0(r.you), f0(r.them))}</td><td class="${sgn(r.you - r.them)}">${signed(r.you - r.them)}</td><td>${two(r.crit[0] == null ? '–' : pct(r.crit[0]), r.crit[1] == null ? '–' : pct(r.crit[1]))}</td></tr>`).join('')}</tbody></table></div>${s.failed.length ? `<p class="soft">Couldn't make sense of ${esc(names(s.failed))}. The saved file still includes ${s.failed.length > 1 ? 'them' : 'it'}.</p>` : ''}`;
+}
+$('b-all').onclick = () => readAll(false);
+$('whole').addEventListener('click', e => { const b = e.target.closest('[data-w]'); if (!b) return; if (b.dataset.w === 'stop') { W.stop = true; b.disabled = true; b.textContent = 'Stopping…'; } else if (b.dataset.w === 'more') readAll(true);
+  else { const u = URL.createObjectURL(new Blob([JSON.stringify({ app: 'logduel-whole', v: 1, names: W.names, items: W.items })], { type: 'application/json' })), l = document.createElement('a'); l.href = u; l.download = 'LogDuel whole report.json'; l.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); } });
 
 /* ---------- baselines: storage ---------- */
 const DB = (() => {

@@ -1,7 +1,7 @@
 // Browser checks for saved links, live logs and the baseline queue, against a stand-in for Warcraft Logs.
 // Needs Playwright: node test/browser.check.cjs
 const http = require('http'), fs = require('fs'), path = require('path'), { chromium } = require('playwright'), D = require('../src/demo.js');
-const map = { AAAAbbbbCCCCdddd: 'SAMPLEYOURS0001', EEEEffffGGGGhhhh: 'SAMPLETHEIRS001' }, seen = []; let live = 1, down = false, slow = 0, cold = 0, blocked = false, extra = null;
+const map = { AAAAbbbbCCCCdddd: 'SAMPLEYOURS0001', EEEEffffGGGGhhhh: 'SAMPLETHEIRS001' }, seen = []; let live = 1, down = false, slow = 0, cold = 0, blocked = false, extra = null, twin = -1;
 const PORT = +process.env.PORT || 8787, U = `http://localhost:${PORT}/`, page = path.join(__dirname, '../index.html');
 const srv = http.createServer((q, r) => { let b = ''; q.on('data', d => b += d).on('end', async () => {
   const j = (c, o) => { r.writeHead(c, { 'content-type': 'application/json' }); r.end(JSON.stringify(o)); };
@@ -18,6 +18,7 @@ const srv = http.createServer((q, r) => { let b = ''; q.on('data', d => b += d).
   const c = map[v.code] || (/^TOPL/.test(v.code || '') ? 'SAMPLETOPLOG' + v.code.slice(-3) : null);
   if (!c || (down && op === 'Report')) return j(200, { errors: [{ message: 'No such report.' }], data: { reportData: { report: null } } });
   let a = D.answer(op, { ...v, code: c, fight: v.fight });
+  if (v.player === twin) { const id = D.answer('Roster', { code: 'SAMPLETHEIRS001', fight: v.fight }).table.data.entries[0].id; a = JSON.parse(JSON.stringify(D.answer(op, { ...v, code: 'SAMPLETHEIRS001', player: id })).replaceAll(`"sourceID":${id},`, `"sourceID":${twin},`).replaceAll(`"id":${id},"name"`, `"id":${twin},"name"`)); }
   if (op === 'Events' && v.type === 'DamageTaken' && extra === 'refuse') return j(200, { errors: [{ message: 'Not available' }] });
   if (op === 'Events' && extra && (v.type === 'DamageTaken' || v.type === 'Casts' && v.side === 'Enemies')) { const t0 = v.from, me = v.code[0] === 'A' ? D.answer('Roster', { code: c, fight: v.fight }).table.data.entries[0].id : 0;
     a = { events: { nextPageTimestamp: null, data: v.type === 'Casts' ? [3000, 40000].map(t => ({ timestamp: t0 + t, type: 'cast', sourceID: 90, targetID: -1, abilityGameID: 75, x: 0, y: 0, resourceActor: 1 })) : [{ timestamp: t0 + 5000, type: 'damage', sourceID: 90, targetID: me, abilityGameID: 1, amount: 1234, x: 100, y: 100, resourceActor: 2 }, { timestamp: t0 + 6000, type: 'damage', sourceID: 90, targetID: 77777, abilityGameID: 1, amount: 99999 }] } }; }
@@ -58,6 +59,12 @@ let bad = 0; const ok = (n, c, x = '') => { if (!c) bad++; console.log(c ? 'ok  
   for (const mode of ['yes', 'refuse']) await step('enemy casts and damage taken: ' + mode, async () => {
     live = 2; blocked = false; extra = mode; const p = await fresh(both); await p.waitForFunction(() => !document.querySelector('#b-go').disabled); await p.click('#b-go'); await p.waitForSelector('#out:not([hidden])'); const t = await p.innerText('#view');
     ok(mode + ': enemy casts shown', /Enemy cast/.test(t) && /Onyxia, 0:03, 0:40/.test(t), t.slice(-900)); ok(mode + ': damage taken', mode === 'yes' ? /1,234/.test(t) && !/99,999/.test(t) : !/1,234/.test(t)); extra = null; await p.context().close();
+  });
+  await step('every boss in one report', async () => {
+    live = 2; const p = await fresh({ url0: both.url0, url1: both.url0 }); await p.waitForFunction(() => !document.querySelector('#b-all').disabled); twin = +(await p.$eval('#p-1', e => e.value)); await p.click('#b-all');
+    await p.waitForSelector('[data-w=save]', { timeout: 20000 }); const t = await p.innerText('#whole'); ok('whole: adds up both pulls', /over 2 pulls/.test(t) && /Where the gap comes from/.test(t) && /Pull by pull/.test(t), t.slice(0, 600));
+    const [d] = await Promise.all([p.waitForEvent('download'), p.click('[data-w=save]')]), file = await d.path(), j = JSON.parse(fs.readFileSync(file, 'utf8')); ok('whole: file holds both players', j.app === 'logduel-whole' && j.items.length === 2 && j.items[0].sides.every(s => s.casts.length > 20), JSON.stringify(j).length); console.log('     size', JSON.stringify(j).length);
+    await p.click('#b-change'); await p.setInputFiles('#f-open', { name: 'x.json', mimeType: 'application/json', buffer: fs.readFileSync(file) }); await p.waitForFunction(() => !document.querySelector('#whole').hidden); ok('whole: the file opens again', /over 2 pulls/.test(await p.innerText('#wh'))); twin = -1; await p.context().close();
   });
   await step('a copy with a client ID built in', async () => {
     live = 2; const c = await br.newContext(), p = await c.newPage(); p.setDefaultTimeout(15000); p.on('pageerror', e => errs.push(String(e))); let forever = 404; const H = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization,content-type,accept', 'content-type': 'application/json' }, ids = []; blocked = true;

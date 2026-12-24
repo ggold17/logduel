@@ -186,6 +186,8 @@ const Api = (() => {
     for (const k of [...cache.keys()]) { const v = JSON.parse(k.slice(k.indexOf('{'))); if (v.code === code && going.has(v.fight)) cache.delete(k); }
     cache.set('Report' + JSON.stringify({ code }), Promise.resolve(r)); return r;
   }
+  // Lets go of one fight's events, so reading a whole report doesn't fill a phone's memory.
+  const forget = (code, fight) => { for (const k of [...cache.keys()]) if (/^(Events|Player)/.test(k)) { const v = JSON.parse(k.slice(k.indexOf('{'))); if (v.code === code && v.fight === fight) cache.delete(k); } };
   async function roster(code, fight, rep) {
     const r = await get('Roster', { code, fight: fight.id }), sec = (fight.endTime - fight.startTime) / 1000;
     const known = new Map(rep.masterData.actors.map(a => [a.id, a]));
@@ -243,5 +245,5 @@ const Api = (() => {
     return { sum: Base.summarize(p, e.amount), icons: p.icons };
   }
   const peek = async (code, fight, who) => Match.read((await get('Peek', { code, fight })).details, who);
-  return { preset, client, works, onMain: () => authHost() === MAIN, check, peek, left, world, ranks, topLog, HOST, Q, store, redirect, local, embedded, token, signIn, finishSignIn, signOut: () => store.set('token', null), report, refresh, roster, player };
+  return { forget, preset, client, works, onMain: () => authHost() === MAIN, check, peek, left, world, ranks, topLog, HOST, Q, store, redirect, local, embedded, token, signIn, finishSignIn, signOut: () => store.set('token', null), report, refresh, roster, player };
 })();
