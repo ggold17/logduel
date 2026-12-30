@@ -65,3 +65,6 @@ Sources: wowsims/forever (sim/rogue, its rotation in ui/specs/rogue/dps/apls and
 - Subtlety (Death Mark): Garrote always up through Ghostly Strike, Rupture at 4 or more, Death Mark every 10 s at 4 or more, Hemorrhage to build. The simulator leaves out Slice and Dice and Eviscerate; wow.gg keeps Slice and Dice once the bleeds are up. Death Mark stores 12% of physical damage a point, bleeds twice, poisons never.
 - Average in Barrow Deeps on wow.gg, 23 December 2026: Subtlety 1,060 DPS, Assassination 952, Combat 874.
 - src/rogue.js hasn't been checked against a real Rogue log in LogDuel. Do that first when one arrives: energy, combo points, buff names, hit types, and should-hit against did-hit.
+
+## The raid sheet
+raid/index.html is a separate page the user asked to have online (/logduel/raid/): a weaving trainer, boss cards, a shopping list and a gear plan. It stands alone, isn't built from src/ and isn't linked from LogDuel. Edit it directly. Keep character names and report links out of it.
