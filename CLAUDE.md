@@ -21,6 +21,7 @@ The user wants comparisons only with players on almost the same talents (within 
 
 The user also asked for a top 100 made only of players with their setup. That's a separate baseline (key ends |like, base.like holds the setup) which works down up to 20 ranking pages, checking each player with the cheaper Peek query first.
 Building the zip: node build.mjs <client ID> <folder>, then zip the folder. Never commit that folder.
+On 30 December 2026 the user asked for their client ID to be built into the website so visitors needn't make one, and not shown on the page. It's in src/page.html. It's a public PKCE client: there is no secret, and none may ever be added. Whether visitors share one hourly allowance isn't documented; Check connection shows the points used.
 
 
 ## How a weaving Survival Hunter plays

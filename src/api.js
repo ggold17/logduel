@@ -69,8 +69,10 @@ const Api = (() => {
       client_id: clientId, code_challenge: challenge, code_challenge_method: 'S256', state, redirect_uri: redirect(), response_type: 'code'
     }));
   }
-  // A copy made with a client ID built in (see build.mjs) never asks for one.
-  const preset = document.querySelector('meta[name="logduel-client"]')?.content.trim() || '', client = () => store.get('client') || preset;
+  // LogDuel's own client ID, so nobody has to make one. It's a public one: it names the app and has no secret, and everyone
+  // still signs in as themselves. Warcraft Logs only takes it from these addresses, so a copy hosted anywhere else asks for its own.
+  const OWN = ['https://ggold17.github.io/logduel/', 'http://localhost:8787/'];
+  const preset = OWN.includes(redirect()) && document.querySelector('meta[name="logduel-client"]')?.content.trim() || '', client = () => store.get('client') || preset;
   // Whether a fresh sign-in can read data. null: couldn't tell. A brand-new one can be refused for a moment, so it's given a few tries.
   async function works() {
     for (let i = 0; i < 5; i++) {
@@ -147,7 +149,7 @@ const Api = (() => {
         if (attempt < 5) { await new Promise(z => setTimeout(z, 500 * (attempt + 1))); continue; }
         throw Object.assign(new Error('Warcraft Logs refused the request (404). Choose Sign out, then sign in again. If it still happens, choose Check connection and send Claude a screenshot.'), { signIn: true });
       }
-      if (r.status === 429) throw limitError('You\'ve used up this hour\'s Warcraft Logs allowance. It resets within the hour.');
+      if (r.status === 429) throw limitError('This hour\'s Warcraft Logs allowance is used up. It resets within the hour.');
       if (r.status >= 500 && attempt < 3) { await new Promise(z => setTimeout(z, 600 * (attempt + 1))); continue; }
       const j = await r.json().catch(() => null);
       if (!j) throw Object.assign(new Error('Warcraft Logs sent back something unreadable (' + r.status + '). Try again in a minute.'), { offline: true });

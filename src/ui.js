@@ -29,7 +29,7 @@ function drawAuth() {
     <li>Open <a href="${Api.HOST}/api/clients/" target="_blank" rel="noopener">your Warcraft Logs API clients</a>, sign in and choose Create Client.</li>
     <li>Name it LogDuel. Set the redirect URL to <code>${esc(Api.redirect())}</code> and tick Public Client.</li>
     <li>Paste the client ID here. There's no secret to copy.</li></ol>
-    <div class="go"><label style="flex:1 1 280px">Client ID<input type="text" id="cid" autocomplete="off" value="${esc(Api.client() || '')}"></label><button class="btn" id="b-in" style="align-self:end">Sign in</button></div>`;
+    <div class="go"><label style="flex:1 1 280px">Client ID<input type="text" id="cid" autocomplete="off" value="${esc(Api.store.get('client') || '')}"></label><button class="btn" id="b-in" style="align-self:end">Sign in</button></div>`;
   $('b-in').onclick = () => { const v = $('cid').value.trim(); if (!v) return say('Paste your client ID first.'); Api.store.set('client', v); Api.signIn(v).catch(e => say(e.message)); };
 }
 // Some sign-ins from the Forever site can't read data, but the same client works through the main site.
@@ -404,7 +404,7 @@ async function readAll(carryOn) {
       if (who.every(Boolean)) { try { W.items.push(Whole.pack(await Promise.all(who.map(p => Api.player(code, rep, f, p))))); } catch (e) { if (e.signIn || e.limited || e.offline) throw e; W.skipped++; } finally { Api.forget(code, f.id); } }
       W.done.add(f.id);
     }
-  } catch (e) { W.note = e.limited ? 'You\'ve used this hour\'s Warcraft Logs allowance. Choose Carry on once it resets. Save the file first if you want to close LogDuel.' : e.message; if (e.signIn) drawAuth(); }
+  } catch (e) { W.note = e.limited ? 'This hour\'s Warcraft Logs allowance is used up. Choose Carry on once it resets. Save the file first if you want to close LogDuel.' : e.message; if (e.signIn) drawAuth(); }
   W.on = false; canAll(); if (!$('whole').hidden) drawWhole();
 }
 function progress() {
@@ -647,7 +647,7 @@ async function find(again) {
   try {
     m.info ||= await Api.peek(m.code, m.fight.id, m); if (!m.info) throw new Error('Couldn\'t read your team and gear from this log.');
     F.st = st; await Match.search(st, m, opt, { ranks: p => Api.ranks(job, p), peek: e => Api.peek(e.code, e.fight, { name: e.name, cls: m.cls, spec: m.spec }), stopped: () => F.stop || !mine(), tick: () => { if (mine()) drawFinder(); } });
-  } catch (e) { if (mine()) { F.note = e.limited ? 'You\'ve used this hour\'s Warcraft Logs allowance. Choose Keep looking once it resets.' : e.message; if (e.signIn) drawAuth(); } }
+  } catch (e) { if (mine()) { F.note = e.limited ? 'This hour\'s Warcraft Logs allowance is used up. Choose Keep looking once it resets.' : e.message; if (e.signIn) drawAuth(); } }
   F.on = false; if (!$('find').hidden) drawFinder();
 }
 async function versusOne(r, btn) {

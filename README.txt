@@ -6,9 +6,8 @@ START (Windows)
 3. LogDuel opens at http://localhost:8787/ in your browser. Keep the black window open while you use it.
 
 FIRST TIME ON EACH PC
-1. Go to https://forever.warcraftlogs.com/api/clients/ and choose Create Client.
-2. Name: LogDuel. Redirect URL: http://localhost:8787/   Tick Public Client.
-3. Paste the client ID into LogDuel and choose Sign in. You can use the same client ID on both PCs.
+Choose Sign in, use your own Warcraft Logs account, then choose Approve. If you're already signed in to Warcraft Logs in that browser, there's no password to type.
+If LogDuel says One more step, choose Continue and approve it once more.
 
 IF IT DOESN'T WORK
 Choose Check connection at the bottom of the first screen. It tests each step and says which one failed.

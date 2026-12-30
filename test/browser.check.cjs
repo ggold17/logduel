@@ -2,10 +2,10 @@
 // Needs Playwright: node test/browser.check.cjs
 const http = require('http'), fs = require('fs'), path = require('path'), { chromium } = require('playwright'), D = require('../src/demo.js');
 const map = { AAAAbbbbCCCCdddd: 'SAMPLEYOURS0001', EEEEffffGGGGhhhh: 'SAMPLETHEIRS001' }, seen = []; let live = 1, down = false, slow = 0, cold = 0, blocked = false, extra = null, twin = -1;
-const PORT = +process.env.PORT || 8787, U = `http://localhost:${PORT}/`, page = path.join(__dirname, '../index.html');
+const PORT = +process.env.PORT || 8787, U = `http://localhost:${PORT}/`, page = path.join(__dirname, '../index.html'), SLOT = /<meta name="logduel-client" content="[^"]*">/; let bare = true;
 const srv = http.createServer((q, r) => { let b = ''; q.on('data', d => b += d).on('end', async () => {
   const j = (c, o) => { r.writeHead(c, { 'content-type': 'application/json' }); r.end(JSON.stringify(o)); };
-  if (!q.url.startsWith('/wcl')) { r.writeHead(200, { 'content-type': 'text/html' }); return r.end(fs.readFileSync(page)); }
+  if (!q.url.startsWith('/wcl')) { r.writeHead(200, { 'content-type': 'text/html' }); return r.end(fs.readFileSync(page, 'utf8').replace(SLOT, bare ? '<meta name="logduel-client" content="">' : '$&')); }
   if (q.url === '/wcl/ping') { r.writeHead(200, { 'content-type': 'text/plain' }); return r.end('LogDuel launcher 2, test'); }
   if (blocked && !q.headers['x-direct']) return j(404, { message: '' });
   const { query, variables: v = {} } = JSON.parse(b), op = query.match(/query (\w+)/)?.[1]; seen.push([op, v]);
@@ -77,6 +77,13 @@ let bad = 0; const ok = (n, c, x = '') => { if (!c) bad++; console.log(c ? 'ok  
     await p.goto(U); ok('built in: no client ID asked for', !(await p.locator('#cid').count()) && /no password to type/.test(await p.innerText('#auth'))); await p.click('#b-in'); await p.waitForFunction(() => /One more step/.test(document.querySelector('#auth')?.innerText || '')); ok('built in: offers the second sign-in by itself', true);
     await p.click('#b-in'); await p.waitForFunction(() => /second/.test(localStorage['logduel.token'] || '') && document.querySelector('#auth').hidden); ok('built in: same client both times', ids.join() === 'forever built-in,main built-in', ids.join());
     for (const i of [0, 1]) { await p.fill('#u-' + i, both['url' + i]); await p.press('#u-' + i, 'Tab'); await p.waitForTimeout(300); } await p.waitForFunction(() => !document.querySelector('#b-go').disabled); await p.click('#b-go'); await p.waitForSelector('#out:not([hidden])'); ok('built in: compares', true); blocked = false; await c.close();
+  });
+  await step('the page as it is online', async () => {
+    bare = false; const c = await br.newContext(), p = await c.newPage(), html = fs.readFileSync(page, 'utf8'), id = html.match(/logduel-client" content="([^"]*)"/)[1], shown = async () => (await p.evaluate(() => document.body.innerText + [...document.querySelectorAll('input')].map(x => x.value).join())).includes(id);
+    p.on('pageerror', e => errs.push(String(e))); let went = null; await c.route(/^https:/, r => { const u = r.request().url(); if (u.includes('/oauth/authorize')) went = new URL(u).searchParams; return r.abort(); });
+    await p.goto(U); ok('online: asks for no client ID', !!id && !(await p.locator('#cid').count()) && /Sign in with your own/.test(await p.innerText('#auth'))); ok('online: never shows it', !(await shown()));
+    await p.click('#b-own'); ok('online: your own box starts empty', (await p.inputValue('#cid')) === '' && !(await shown())); await p.goto(U); await p.click('#b-in'); await p.waitForTimeout(400); ok('online: signs in with it', went?.get('client_id') === id && went.get('redirect_uri') === U && !went.has('client_secret'));
+    await p.goto(U + 'somewhere-else/'); ok('a copy at another address asks for its own', (await p.locator('#cid').count()) === 1 && !(await shown())); bare = true; await c.close();
   });
   await step('link to a fight that is not a boss', async () => { const p = await fresh({ url0: both.url0 + '?fight=33' }); await p.waitForFunction(() => /Fight 33 in that link/.test(document.querySelector('#msg').innerText)); ok('says the linked fight was not a boss', true); await p.context().close(); });
   await step('damaged logs', async () => {
