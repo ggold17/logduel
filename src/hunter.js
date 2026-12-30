@@ -61,7 +61,7 @@ const Hunter = (() => {
   function tracking(p, s) {
     if (!s || !(s.track > 1) || !(s.lone > 1)) return null; const off = TA.fromWeapon(W[p.gear[15].id]), st = [1, 1.06, 1.13, 1.2][s.talents.has('Improved Stings')], by = {}; let k = 0, ap = null;
     const casts = p.casts.filter(c => c.ap && !c.pet);
-    for (const e of p.dmg) { while (k < casts.length && casts[k].t <= e.t + 50) ap = casts[k++].ap; const n = base(e.key); if (!ap || !(e.raw > 0) || e.pet || n !== 'Arcane Shot' && !(n === 'Serpent Sting' && e.tick && !/Rank 9/.test(e.key))) continue;
+    for (const e of p.dmg) { while (k < casts.length && casts[k].t <= e.t + 50) ap = casts[k++].ap; const n = base(e.key); if (!ap || !(e.raw > 0) || e.pet || n !== 'Arcane Shot' && !(n === 'Serpent Sting' && e.tick && e.id !== 25295 && !/Rank 9/.test(e.key))) continue;
       const r = e.raw / ((n === 'Arcane Shot' ? 196 + .105 * (ap - off) : (100 + .05 * (ap - off)) * st) * s.lone), x = by[e.target] ||= { n: 0, not: 0 }; x.n++; if (r < 1 + (s.track - 1) * .3) x.not++; }
     const list = Object.entries(by).filter(([, x]) => x.n >= 4 && x.not / x.n > .7).map(([name]) => { const d = sum(p.dmg.filter(e => !e.pet && e.target === name).map(e => e.amt)); return { name, dmg: d, lost: d * (s.track - 1) }; }).sort((x, y) => y.lost - x.lost);
     return { list, lost: sum(list.map(x => x.lost)), checked: sum(Object.values(by).map(x => x.n)) };
@@ -142,8 +142,8 @@ const Hunter = (() => {
 
   /* ---- plain advice from spells and talents ---- */
   function advice(p, s, w) {
-    const out = [], span = p.dur / 1000, n9 = p.casts.some(c => /Serpent Sting \(Rank 9\)/.test(c.key)), st = sum(p.dmg.filter(e => /^Serpent Sting/.test(e.key) && !e.pet).map(e => e.amt));
-    if (s && st && !n9 && p.casts.some(c => /Serpent Sting \(Rank 8\)/.test(c.key))) { const up = (135 + .05 * s.rap) / (100 + .05 * s.rap) - 1; out.push({ dps: st * up / span, title: 'Learn Serpent Sting Rank 9', text: `Each tick starts from 135 damage instead of 100, about ${Math.round(up * 100)}% more at your attack power, for 20 more mana. It's taught by a book, Guide: Serpent Sting IX, not a trainer. Check that the book can be found yet.` }); }
+    const out = [], span = p.dur / 1000, n9 = p.casts.some(c => c.id === 25295 || /Serpent Sting \(Rank 9\)/.test(c.key)), st = sum(p.dmg.filter(e => /^Serpent Sting/.test(e.key) && !e.pet).map(e => e.amt));
+    if (s && st && !n9 && p.casts.some(c => c.id === 13555 || /Serpent Sting \(Rank 8\)/.test(c.key))) { const up = (135 + .05 * s.rap) / (100 + .05 * s.rap) - 1; out.push({ dps: st * up / span, title: 'Learn Serpent Sting Rank 9', text: `Each tick starts from 135 damage instead of 100, about ${Math.round(up * 100)}% more at your attack power, for 20 more mana. It's taught by a book, Guide: Serpent Sting IX, not a trainer. Check that the book can be found yet.` }); }
     const t = tracking(p, s); if (t?.lost / span >= 1) out.push({ dps: t.lost / span, title: 'Switch tracking for ' + t.list.slice(0, 2).map(x => x.name).join(' and '), text: `Improved Tracking adds ${Math.round((s.track - 1) * 100)}% damage only to the creature type you're tracking. Your hits on ${t.list.length > 1 ? 'these' : 'this one'} landed without it. Switching uses a global cooldown, so it's worth it only for a target you'll stay on.` });
     // Your own aura would never leave you, so losing it while alive means the one you had was someone else's.
     const tr = Object.keys(p.buffs).filter(k => /^Trueshot Aura/.test(k)), z = p.deaths[0] ?? p.dur, held = C.union(tr.flatMap(k => p.buffs[k].bands)), gone = tr.length ? sum(held.map((x, i) => Math.max(0, Math.min(held[i + 1]?.[0] ?? z, z) - x[1])).filter(x => x > 3000)) : 0;

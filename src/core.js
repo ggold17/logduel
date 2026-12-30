@@ -92,7 +92,7 @@ const Core = (() => {
     const abOf = e => {
       const id = e.abilityGameID ?? e.ability?.guid;
       const a = abil.get(id) || (e.ability ? { name: e.ability.name, icon: e.ability.abilityIcon, type: e.ability.type } : null);
-      return { id, name: a?.name || (id === 1 ? 'Melee' : 'Spell ' + id), icon: a?.icon || null };
+      return { id, name: a?.name || (id === 1 ? 'Melee' : 'Spell ' + id), icon: a?.icon || null, phys: String(a?.type) === '1' };
     };
     const petName = e => e.sourceID != null && e.sourceID !== playerId ? (actors.get(e.sourceID)?.name || 'Pet') : null;
     const T = t => t - start;
@@ -124,7 +124,7 @@ const Core = (() => {
     }
     const dmg = raw.damage.filter(e => e.type === 'damage' && !e.targetIsFriendly).map(e => {
       const a = tag(e);
-      return { t: T(e.timestamp), key: a.key, id: a.id, pet: a.pet, amt: (e.amount || 0) + (e.absorbed || 0), hit: e.hitType, tick: !!e.tick, raw: e.unmitigatedAmount || null,
+      return { t: T(e.timestamp), key: a.key, id: a.id, pet: a.pet, ...(a.phys ? { phys: true } : {}), tid: e.targetID, amt: (e.amount || 0) + (e.absorbed || 0), hit: e.hitType, tick: !!e.tick, raw: e.unmitigatedAmount || null,
         crit: CRIT.has(e.hitType), miss: AVOID.has(e.hitType) && !(e.amount || e.absorbed), target: actors.get(e.targetID)?.name || 'Unknown', ...(health(e) != null ? { hp: health(e), boss: actors.get(e.targetID)?.subType === 'Boss' } : {}) };
     }).sort((x, y) => x.t - y.t);
     // Your healing, with shields counted as they absorb. amt is what was needed and over is what was wasted. Only loaded for classes that heal.

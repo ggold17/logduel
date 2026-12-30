@@ -1,7 +1,7 @@
 /* rows.js: helpers every class review can use. Rows keep each number as two parts, so several fights can be added up. No page code. */
 const Rows = (() => {
   const C = typeof Core !== 'undefined' ? Core : require('./core.js'), { pct, f0, f1 } = C, sum = a => a.reduce((x, y) => x + y, 0);
-  const plural = (n, w) => `${f0(n)} ${w}${n === 1 ? '' : 's'}`, used = n => n ? `used it ${n === 1 ? 'once' : n + ' times'}` : 'never used it', secs = ms => f1(ms / 1000) + ' s', r3 = v => v == null ? null : +v.toFixed(3);
+  const plural = (n, w) => `${f0(n)} ${w}${Math.round(n) === 1 ? '' : 's'}`, used = n => n ? `used it ${n === 1 ? 'once' : n + ' times'}` : 'never used it', secs = ms => f1(ms / 1000) + ' s', r3 = v => v == null ? null : +v.toFixed(3);
   // kind 'use': { n, room }, shown as "n of room". kind 'up': { up, of }, shown as a share, or as anything else up / of means.
   const value = (kind, v) => !v ? null : kind === 'use' ? v.room ? v.n / v.room : null : v.of ? v.up / v.of : null;
   const row = (kind, k, name, why, aim, fmt = pct) => ({ kind, k, name, why, fmt, ...(aim ? { aim } : {}), show: w => { const v = w?.[k], x = value(kind, v); return x == null ? null : kind === 'use' ? `${v.n} of ${v.room}` : fmt(x); } });

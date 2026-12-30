@@ -69,8 +69,8 @@ src/rows.js holds what class modules share: rows that keep each number as two pa
 
 ## How a Rogue plays
 Sources: wowsims/forever (sim/rogue, its rotation in ui/specs/rogue/dps/apls and evidence notes measured on hundreds of real logs), game tables from wago.tools (build 1.60.1.71619), wow.gg's guides (21 December 2026).
-- Energy arrives 20 every 2 seconds, 40 with Adrenaline Rush. The bar holds 100, or 110 with Vigor. Waiting for energy is fine; a full bar is waste. A cast's logged energy is from just before it paid.
-- Finishers cost combo points as a player resource (power type 4), so logs should stamp points on them. Not yet seen in a real log. A finisher that misses keeps the points and gives back 80% of its energy.
+- Energy arrives 10 a second, 20 with Adrenaline Rush. The bar holds 100, or 110 with Vigor. Waiting for energy is fine; a full bar is waste. A cast's logged energy is from just before it paid.
+- Finishers are stamped with the combo points they spent (power type 4), as real logs confirm. A finisher that misses keeps the points and gives back 80% of its energy.
 - Every build: Shank whenever the bar has room (10 s cooldown, 8 s with Flash of Steel 5/5; 5 energy for 25 to 40 back). With Boot Knife, only at 3 points or fewer.
 - Combat: Sinister Strike or Backstab, Slice and Dice always up at any points, Eviscerate at 5 (4 with Backstab), Adrenaline Rush at 50 energy or less with Slice and Dice up, Blade Flurry on cooldown even on one target. Slow main hand for Sinister Strike.
 - Mutilate: Slice and Dice always up, Eviscerate at 3 or more, Cold Blood at 4 or more. No Rupture with Flawless Execution.
@@ -78,7 +78,14 @@ Sources: wowsims/forever (sim/rogue, its rotation in ui/specs/rogue/dps/apls and
 - Average in Barrow Deeps on wow.gg, 23 December 2026: Subtlety 1,060 DPS, Assassination 952, Combat 874.
 - Rechecked 30 December 2026 against wowsims/forever's current code (its Rogue rotation hadn't changed since 24 December) and build 1.60.1.71619, still the newest: every energy cost and cooldown matches. Corrected: Rupture is worth keeping up with Blood Splatter or Hemorrhage, not Serrated Blades, and never with Flawless Execution. Added: time in reach, Adrenaline Rush at 50 energy or less, and Thistle Tea (logged as Restore Energy, 100 energy, 5 minutes).
 - Two weapons: a log calls both hands' swings Melee and doesn't say which hand it was, so the beat is uneven by nature. The user reported on 30 December 2026 that Rogues were told "Melee came late by 0.5 seconds" over and over. A Rogue who never missed got 39 to 87 false flags in 3 minutes, up to 80 DPS. Core.swingLimit now gives the longest a swing can take in reach (the faster weapon, no haste, plus 0.3 s), and only longer stretches count. Never judge dual wield by an average gap. A single weapon also has to pass its own unhasted speed, so losing haste isn't a late swing.
-- src/rogue.js hasn't been checked against a real Rogue log in LogDuel. Do that first when one arrives: energy, combo points, buff names, hit types, and should-hit against did-hit.
+- Checked on 30 December 2026 against two real Subtlety logs the user sent (a saved comparison, kept out of the repo). What they proved, and what the code now relies on:
+  - Energy comes in smoothly, 10 a second, not 20 every 2 seconds. Rogue.ledger follows it to within about 1 on nearly every cast.
+  - Shank and Thistle Tea are logged after the energy they give, every other cast before it pays. Logged costs are before talents.
+  - Boot Knife's Shank makes the next finisher 10 cheaper. Five pieces of the raid set take 5 off Eviscerate and Death Mark. Poised takes 10 off the first cast. A miss, dodge or parry gives 80% back, builders too.
+  - Combo points sit on a target. Changing target loses them, which isn't the same as wasting them past five. Ruthlessness adds points the log doesn't show, so a count is only a minimum.
+  - Death Mark stores 12% x Coup de Grace x points of physical damage on the target over 6 seconds, bleeds twice, Windfury Totem never, matching payouts to within a point. It has a cap: (156 + 245 x points + 0.04 x attack power x points) x (1 + crit) x Coup de Grace x 1.5. A third of the real marks reached it. A mark on a target that leaves pays 1.
+  - Hits: Hemorrhage, Garrote, Rupture, Ghostly Strike and poisons within about 5%. unmitigatedAmount leaves out Hemorrhage's 40% on bleeds. Poisons carry a Roman numeral in their name. Ability names in these logs have no rank, so tell ranks apart by spell ID.
+  - Not seen yet: Slice and Dice, Adrenaline Rush, Mutilate, Backstab, Combat and Assassination.
 
 ## Roles
 The user, 30 December 2026: casts, when they're cast, how effective they are and missed opportunities matter for every class and role, and each spec then needs checks for its own abilities. So every player has p.role (dps, tank or heal, from the class module or Core.roleOf).

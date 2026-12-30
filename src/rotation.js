@@ -14,12 +14,12 @@ const Rotation = (() => {
   const gcdOf = C.gcdOf;
 
   /* Time spent at full energy, where 10 energy a second goes to waste (20 with Adrenaline Rush). kit.cost and kit.back say what each ability takes and gives back.
-     Energy arrives 20 at a time, so half a step is allowed for. */
+     With kit.ledger, the energy each cast really had and paid is used, because a log shows some casts only after the energy they give back. Without it, a wider margin. */
   function full(p, kit) {
-    const l = p.casts.filter(c => !c.pet && c.energy).sort((x, y) => x.t - y.t), fast = C.union(Object.entries(p.buffs).filter(([k]) => base(k) === 'Adrenaline Rush').flatMap(([, b]) => b.bands)), out = [];
+    const l = p.casts.filter(c => !c.pet && c.energy).sort((x, y) => x.t - y.t), fast = C.union(Object.entries(p.buffs).filter(([k]) => base(k) === 'Adrenaline Rush').flatMap(([, b]) => b.bands)), L = kit.ledger?.(p), out = [];
     for (let i = 1; i < l.length; i++) {
-      const a = l[i - 1], b = l[i], dt = b.t - a.t, max = b.energy.max; if (dt <= 0 || dt > AWAY || b.energy.now < max - .5) continue;
-      const left = Math.min(max, Math.max(0, a.energy.now - (kit.cost(base(a.key)) || 0) + kit.back(base(a.key)))), came = (dt + C.length(C.clip(fast, a.t, b.t))) / 100, lost = left + came - max - 10; if (lost <= 0) continue;
+      const a = l[i - 1], b = l[i], dt = b.t - a.t, max = b.energy.max; if (dt <= 0 || dt > AWAY || (L ? L.get(b).before : b.energy.now) < max - .5) continue;
+      const left = L ? L.get(a).after : Math.min(max, Math.max(0, a.energy.now - (kit.cost(base(a.key)) || 0) + kit.back(base(a.key)))), came = (dt + C.length(C.clip(fast, a.t, b.t))) / 100, lost = left + came - max - (L ? 3 : 10); if (lost <= 0) continue;
       const len = Math.min(dt, lost / came * dt); out.push({ t: b.t - len, len, lost });
     }
     return out;

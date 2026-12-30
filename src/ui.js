@@ -172,7 +172,7 @@ function draw() {
   hide(); try { $('view').innerHTML = VIEWS[S.tab](); } catch (e) { console.error(e); $('view').innerHTML = `<p>${esc(odd(e))} The other tabs may still work.</p>`; return; } if (S.tab === 'summary') chart(); if (S.tab === 'casts' && S.view === 'time') linkScroll();
 }
 /* ---------- rotation ---------- */
-const sec = ms => f1(ms / 1000) + ' s', times = n => n === 1 ? 'once' : n === 2 ? 'twice' : n + ' times', plus = (n, w) => `${f0(n)} ${w}${n === 1 ? '' : 's'}`;
+const sec = ms => f1(ms / 1000) + ' s', times = n => n === 1 ? 'once' : n === 2 ? 'twice' : n + ' times', plus = (n, w) => `${f0(n)} ${w}${Math.round(n) === 1 ? '' : 's'}`;
 const names = l => l.length < 2 ? l.join('') : l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1];
 function rotation() {
   if (!S.rot) { const { P, Q } = S, base = B.all.get((/^SAMPLE/.test(P.code) ? 'sample|' : '') + [P.encounterID, P.cls, P.spec].join('|')); S.rot = Rotation.both(P, Q, P.cls === Q.cls && P.spec === Q.spec ? (base?.logs || []).map(l => l.seq) : []); }
