@@ -32,13 +32,22 @@ The user asked for this to be remembered. Movement is part of the rotation, not 
 - Volley at five or more targets. Serpent Sting on up to three targets while mana is above half.
 - Worth measuring: Aimed Shots started with Raptor Strike ready, melee trips started with a shot ready, and the time from Auto Shot to the melee swing.
 
+## The dead zone and gaps
+The user, 30 December 2026: between melee and shooting range nothing can be cast, so no casts there is fine. What matters is having as few skills as possible off cooldown while in it: go in after all ranged spells are used, and be out as they come back.
+- Hunter.zones lists each stretch out of shooting range. It uses swings and shots, plus positions from casts and hits taken. It ends when you could have been back (your last swing, a global cooldown, then the walk), because later than that the log can't say where you were.
+- Rotation: time in a zone is never a gap. A zone costs something only while Arcane Shot or Aimed/Multi-Shot sits ready. how 'early': ready before the swing, so it should have gone first. how 'late': back after the swing but before the player was. Around a trip, time with no shot ready isn't a gap either.
+- From the user's 16 pulls, centre to centre on ordinary bosses: melee up to about 7 yards, never a shot closer than about 12 to 13. Both edges grow with the boss, so they're read from each log. The simulator has 5 and 11.7 yards, and 6.7 yards takes 0.95 s to cross.
+- Hunter.reach says where each ability works. Traps only work in melee, so they're never "ready" at range. Abilities on a shared cooldown are charged once.
+- Arcane Shot, Aimed Shot and Multi-Shot are always judged (Hunter.always), however rarely both players press them.
+- Over those pulls: a shot ready before the swing on 59 of 193 trips against 35 of 253, but back too soon on 67 of 193 against 140 of 253. So the better player does the second one more. Don't present it as the main problem.
+
 ## Spells, talents and weaving in the app
 The user wants LogDuel to know tooltip damage, base damage and every talent. src/hunter-data.js holds all 50 talents and the numbers logs use for them, src/weapons.js weapon damage, and src/hunter.js the spell formulas, the weave checks and the advice.
 - Talent numbers: a log's talentTree id is a TraitNodeEntry ID. Take the name through TraitNodeEntry, then TraitDefinition, then SpellID, from wago.tools/db2/<table>/csv?build=<build>. Never guess names from ranks: a guess from ranks alone got 15 of 18 wrong. Text and weapons come from wowsims/forever (MIT).
 - Formulas were checked against 32 real pulls, before armor: the usual hit was within about 5% for every spell except Volley, whose attack power share is unknown. Ammo and melee attack power aren't logged, so Auto Shot and Raptor Strike set them.
 - Logged attackPower on casts is attack power plus floor(14 x the main hand's average hit / its normalised speed: dagger 1.7, one-hand 2.4, two-hand 3.3). The rule, 1.7 and 2.4 come from wowsims/forever EV-0086. 3.3 is Classic's value and matches the user's log within 4 attack power. unmitigatedAmount is before armor and before the crit.
 - Resourcefulness 2/2 cuts trap and melee mana by 60%. Logged costs are before that cut.
-- Multi-Shot on one target isn't a mistake, and one trip's walk (Rotation's WALK) isn't idle time.
+- Multi-Shot on one target isn't a mistake.
 - Serpent Sting Rank 9 and Aspect of the Hawk Rank 7 come from books. Whether they drop yet wasn't checked.
 - Some targets give nobody the 5% tracking bonus, so a missing bonus is only worth raising when the hits show it.
 

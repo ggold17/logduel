@@ -50,39 +50,37 @@ const Demo = (() => {
       casts.push({ timestamp: at(t), type: 'cast', ...base, abilityGameID: id, resourceActor: 1, classResources: [{ amount: Math.round(mana * 5200), max: 5200, type: 0, cost: Math.round(cost * 5200) }] });
     };
     const deb = (id, a, b, src = s.id) => { debuffs.push({ timestamp: at(a), type: 'applydebuff', sourceID: src, targetID: 90, abilityGameID: id }); if (b < end) debuffs.push({ timestamp: at(b), type: 'removedebuff', sourceID: src, targetID: 90, abilityGameID: id }); };
-    // Auto attacks: a shot, then a step in for a swing.
-    for (let t = 300 + s.react, i = 0; t < end; i++) {
-      if (i % 2) hit(1, t); else { cast(75, t, 0); hit(75, t + 250); }
-      t += (s.swing / 2 + 80 + R() * s.react * .9) * haste(t);
-    }
     deb(14325, 0, end); deb(11597, 5200, end, 30); deb(11722, 3100, end, 31);
     cast(14325, 60, .012);
-    const cd = {}, ready = (id, t) => t >= (cd[id] || 0);
+    // Shoots from range, then walks in for one swing and back out. A sharp player waits for the shots to be used, and is back as they return.
+    const cd = {}, ready = (id, t) => t >= (cd[id] || 0), near = [], slow = s.react / 520, walk = () => 900 + R() * s.react;
     let t = 1100 + s.react, sting = 0, bite = false, opened = false;
     while (t < end - 200) {
-      mana = Math.min(1, mana + .0062);
+      mana = Math.min(1, mana + .024);
       let id = null, bar = 0, cost = .02;
       for (const x of s.rf) if (t >= x && !cd['r' + x]) { cd['r' + x] = 1; cast(3045, t, .019); t += 60; }
       for (const x of s.bf) if (t >= x && !cd['b' + x]) { cd['b' + x] = 1; cast(20572, t, 0); t += 60; }
       if (s.potion && t > s.potion && !cd.p) { cd.p = 1; mana = Math.min(1, mana + .34); cast(17531, t, 0); }
-      if (ready(14266, t) && R() < .8) { cd[14266] = t + 6000 + s.react * 1.5; cast(14266, t, .013); hit(14266, t + 120); t += 140; if (R() < .55) { bite = true; const b = [t, Math.min(end, t + 5200)]; exp.push(b); } }
-      if (!opened) { id = 20904; opened = true; bar = 2600; cost = .06; }
+      const shots = ready(14287, t) || ready(s.multi, t);
+      if (opened && ready(14266, t) && (!shots || R() < slow * .5)) {
+        const a = t, hitAt = t + walk(); if (hitAt > end - 300) break; cd[14266] = hitAt + 6000; cast(14266, hitAt, .013); hit(14266, hitAt + 20); if (R() < .55) { bite = true; exp.push([hitAt, Math.min(end, hitAt + 5200)]); }
+        const n = bite && ready(14271, hitAt) ? 14271 : s.trap && ready(14305, hitAt) ? 14305 : R() < .75 - slow * .5 ? 14268 : null; if (n === 14271) bite = false;
+        if (n) { cast(n, hitAt + 80, .01); cd[n] = hitAt + A[n][2]; if (n === 14305) for (let k = 3000; k <= 15000; k += 3000) hit(n, hitAt + k, 2, true); else hit(n, hitAt + 120); }
+        t = Math.max(hitAt + (n ? 1580 : 0), hitAt + walk()); near.push([a, t]); continue;
+      }
+      if (!opened) { id = 20904; opened = true; bar = 2000; cost = .06; }
       else if (t > sting && R() < s.sting) { id = 25295; cost = .045; }
-      else if (bite && ready(14271, t)) { id = 14271; bite = false; cost = .008; }
-      else if (ready(901, t) && R() < s.kick) { id = 901; cost = .014; }
-      else if (s.trap && ready(14305, t)) { id = 14305; cost = .02; }
-      else if (ready(s.multi, t)) { id = s.multi; cost = .044; }
-      else if (ready(14287, t) && mana > .15) { id = 14287; cost = .036; }
-      else if (ready(20904, t) && mana > .3 && R() < .5) { id = 20904; bar = 2600; cost = .06; }
-      else if (R() < .55) { id = 14268; cost = .008; }
+      else if (ready(14287, t) && mana > .1) { id = 14287; cost = .036; }
+      else if (ready(s.multi, t)) { if (mana > .3 && R() < .35) { id = 20904; bar = 2000; cost = .06; } else { id = s.multi; bar = 450; cost = .044; } }
       if (!id) { t += 350 + s.react; continue; }
       const done = t + bar; if (done > end) break;
-      cast(id, done, cost, bar); cd[id] = done + A[id][2];
+      cast(id, done, cost, bar); cd[id] = done + A[id][2]; if (id === s.multi || id === 20904) cd[s.multi] = cd[20904] = done + 6000;
       if (id === 25295) { const b = Math.min(end, t + 15000); sting = t + 15000; deb(id, t, b); for (let k = 3000; k <= 15000; k += 3000) hit(id, t + k, 1, true); }
-      else if (id === 14305) for (let k = 1500; k <= 15000; k += 1500) hit(id, t + k, 1, true);
       else hit(id, done + 200);
-      t = done + Math.max(0, 1500 - bar) + R() * s.react * 1.6;
+      t = Math.max(done, t + 1500) + R() * s.react * 1.6;
     }
+    // Auto Shot goes off whenever its timer is up and you're in range.
+    for (let t = 300 + s.react; t < end;) { const z = near.find(([a, b]) => t > a + 100 && t < b); if (z) { t = z[1] + 200 + R() * s.react; continue; } cast(75, t, 0); hit(75, t + 250); t += (s.swing * .87 + R() * s.react * .9) * haste(t); }
     return { casts, damage, debuffs, exp };
   }
   const memo = {};

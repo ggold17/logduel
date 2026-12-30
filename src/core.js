@@ -92,6 +92,7 @@ const Core = (() => {
     const icons = {};
     const tag = e => { const a = abOf(e), pet = petName(e); const key = pet ? 'Pet: ' + a.name : a.name; if (a.icon) icons[key] = a.icon; return { ...a, key, pet: !!pet }; };
 
+    const spot = (e, who) => typeof e.x === 'number' && (e.resourceActor === 2 ? e.targetID : e.sourceID) === who;      // positions are in hundredths of a yard
     const casts = [], pending = new Map(), stopped = [];
     for (const e of [...raw.casts].sort((x, y) => x.timestamp - y.timestamp)) {
       if (e.fake) continue;
@@ -107,7 +108,7 @@ const Core = (() => {
       casts.push({
         t, begin: b != null && t - b < 12000 ? b : t, key: a.key, id: a.id, pet: a.pet,
         auto: AUTO_IDS.has(a.id) || AUTO_NAMES.has(a.name),
-        target: e.targetID != null && e.targetID > 0 ? actors.get(e.targetID)?.name || null : null,
+        target: e.targetID != null && e.targetID > 0 ? actors.get(e.targetID)?.name || null : null, ...(e.targetID > 0 && !a.pet ? { tid: e.targetID } : {}), ...(spot(e, playerId) ? { x: e.x / 100, y: e.y / 100 } : {}),
         mana: mana && !a.pet && (e.resourceActor ?? 1) === 1 ? mana.amount / mana.max : null, ap: !a.pet && (e.resourceActor ?? 1) === 1 && e.attackPower || null,
         // Energy and combo points just before the cast. Points are only logged on finishers.
         ...(pool ? { energy: { now: pool.amount / tenth, max: pool.max / tenth } } : {}), ...(pts ? { cp: pts.amount } : {})
@@ -119,8 +120,7 @@ const Core = (() => {
         crit: CRIT.has(e.hitType), miss: AVOID.has(e.hitType) && !(e.amount || e.absorbed), target: actors.get(e.targetID)?.name || 'Unknown' };
     }).sort((x, y) => x.t - y.t);
 
-    // Where you stood and what was going on. Positions are in hundredths of a yard. foes and taken are missing from files saved before 23 December 2026.
-    const spot = (e, who) => typeof e.x === 'number' && (e.resourceActor === 2 ? e.targetID : e.sourceID) === who;
+    // Where you stood and what was going on. foes and taken are missing from files saved before 23 December 2026.
     const pos = [...raw.casts, ...(raw.taken || [])].filter(e => spot(e, playerId)).map(e => ({ t: T(e.timestamp), x: e.x / 100, y: e.y / 100 })).sort((x, y) => x.t - y.t);
     const foePos = [...raw.damage, ...(raw.foes || [])].filter(e => typeof e.x === 'number').map(e => ({ t: T(e.timestamp), id: e.resourceActor === 2 ? e.targetID : e.sourceID, x: e.x / 100, y: e.y / 100 })).filter(e => e.id !== playerId).sort((x, y) => x.t - y.t);
     const foes = raw.foes && raw.foes.filter(e => (e.type === 'cast' || e.type === 'begincast') && abOf(e).id !== 1 && abOf(e).name !== 'Melee').map(e => ({ t: T(e.timestamp), start: e.type === 'begincast', key: abOf(e).name, by: actors.get(e.sourceID)?.name || 'Enemy' }));
@@ -228,7 +228,8 @@ const Core = (() => {
       x.next = top ? { key: top[0], share: top[1] / sum(Object.values(next)) } : null;
     }
     // Idle estimate: time not covered by a 1.5 s global cooldown or a cast bar.
-    const busy = union(own.filter(c => !isOffGcd(c.key)).map(c => [Math.max(a, c.begin), Math.min(b, Math.max(c.begin + GCD, c.t))]));
+    const zones = (typeof Classes !== 'undefined' ? Classes : require('./classes.js')).of(p)?.zones?.(p) || [];      // time out of shooting range, where a Hunter can't cast
+    const busy = union([...own.filter(c => !isOffGcd(c.key)).map(c => [c.begin, Math.max(c.begin + GCD, c.t)]), ...zones.map(z => [z.a, z.b])].map(([x, y]) => [Math.max(a, x), Math.min(b, y)]));
     const holes = []; let at = a; for (const [x, y] of [...busy, [b, b]]) { if (x - at >= GCD) holes.push([at, x]); at = Math.max(at, y); }
     const idle = span - length(busy);
 

@@ -29,8 +29,9 @@ The first tab after comparing. It lists missed casts, weaker spells cast while a
 - For rogues it shows time at full energy instead of gaps. Warriors and feral druids get gaps only for now.
 
 WEAVING (Hunters)
-Shows how often you walk into melee, how long after Auto Shot you swing, whether you left a shot ready, and every trip one by one, next to the other player. One trip's walk isn't counted as idle time.
-The top 100 shows the same numbers for top players. Refresh a baseline you collected before 24 December 2026 to get them.
+Shows how often you walk into melee, how long after Auto Shot you swing, and every trip one by one, next to the other player.
+You can't cast in the dead zone between melee and shooting range, so time there is never counted as a gap. LogDuel counts the shots that sat ready meanwhile: ready before you swung means you went in too soon, and back before you were in range means you came out too late.
+The top 100 shows the same numbers for top players. Refresh a baseline you collected before 30 December 2026 to get all of them.
 
 ENERGY AND FINISHERS (Rogues)
 Shows energy wasted while your bar was full, how long Slice and Dice, Rupture and Garrote ran, Shanks and Death Marks used, combo points on each finisher, and attacks parried because you stood in front. Waiting for energy isn't counted as a mistake.

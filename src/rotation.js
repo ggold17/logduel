@@ -7,7 +7,6 @@ const Rotation = (() => {
   const REACTIVE = new Set(['Mongoose Bite', 'Counterattack', 'Overpower', 'Revenge', 'Riposte', 'Execute', 'Hammer of Wrath', 'Kill Shot', 'Victory Rush', 'Conflagrate', 'Swiftmend']);
   const MELEE = new Set(['Raptor Strike', 'Mongoose Bite', 'Wing Clip', 'Counterattack', 'Strider Kick']);   // a Hunter has to step in for these, so waiting for one isn't a slow press
   const base = C.base;
-  const WALK = 1100;                                    // from shooting range to melee, 8 yards, takes about this long
   const classes = () => typeof Classes !== 'undefined' ? Classes : require('./classes.js');      // looked up late, because the class files use this one
   const AWAY = 10000;                                    // longer than this and you were probably forced to stop
   const q = (s, p) => s[Math.floor((s.length - 1) * p)], sorted = a => [...a].sort((x, y) => x - y), sum = a => a.reduce((x, y) => x + y, 0);
@@ -76,6 +75,7 @@ const Rotation = (() => {
       if (len.length >= 3 && n.length && n.filter(e => e.tick).length / n.length > .6) dot[k] = Math.min(dot[k] || 1e9, q(len, .25));
     }
     const share = sharing(seqs, cd);
+    if (m?.shares) for (const a of Object.keys(cd)) { const l = Object.keys(cd).filter(b => m.shares(base(a), base(b)) && T.some(t => t.own.some(c => c.key === b))); if (l.length || share[a]) share[a] = l; }
     const values = i => {
       const p = sides[i], out = {}, white = p.dmg.filter(e => e.key === 'Melee' && !e.pet), wh = white.length ? sum(white.map(e => e.amt)) / white.length : 0;
       for (const k of new Set(T[i].own.map(c => c.key))) {
@@ -93,7 +93,7 @@ const Rotation = (() => {
       const mine = val[i], out = {};
       for (const [k, x] of Object.entries(mine)) {
         const y = val[1 - i][k], v = x.n < 3 && y?.n >= 3 && P.cls === Q.cls ? y.v : x.v, every = Math.max(cd[k] || 0, dot[k] || 0);
-        const situational = REACTIVE.has(base(k)) || P.cls === 'Hunter' && MELEE.has(base(k)) || !!wait[k] && (wait[k].w > Math.max(3500, .5 * cd[k]) || wait[k].first > .35);
+        const situational = !m?.always?.(base(k)) && (REACTIVE.has(base(k)) || P.cls === 'Hunter' && MELEE.has(base(k)) || !!wait[k] && (wait[k].w > Math.max(3500, .5 * cd[k]) || wait[k].first > .35));
         out[k] = { ...x, v, every, cd: cd[k] || 0, dot: dot[k] || 0, known: cd[k] != null || !!dot[k], situational, share: share[k] || [], offGcd: !x.occ };
       }
       const fill = Math.max(0, ...Object.values(out).filter(x => x.known && !x.every && x.n >= 3 && x.occ).map(x => x.v / x.occ));
@@ -112,25 +112,36 @@ const Rotation = (() => {
     const isUp = (k, s) => readyAt(k, s) <= s;
     const cds = Object.keys(facts).filter(k => facts[k].k > 0), onCds = cds.filter(k => !facts[k].offGcd);
     const manaAt = s => { let m = null; for (const c of own) if (c.t <= s) m = c.mana ?? m; else break; return m; };
-    // What a millisecond of doing nothing costs: a filler you could have cast, plus every ready ability it holds up.
-    const price = s => energy ? 0 : fill + sum(onCds.filter(k => isUp(k, s)).map(k => facts[k].k));
+    // A Hunter can only use some abilities from where they stand. Anything else is usable from anywhere.
+    const own1 = classes().of(p), reach = k => own1?.reach?.(base(k)) || 'any', Z = own1?.zones?.(p) || [], far = onCds.filter(k => !Z.length || reach(k) !== 'near');
+    // Abilities that share a cooldown wait together, so only the best of them counts.
+    const best = l => l.filter(k => !l.some(x => x !== k && facts[k].share.includes(x) && (facts[x].k > facts[k].k || facts[x].k === facts[k].k && x < k)));
+    // What doing nothing from a to b costs: a filler you could have cast, plus every ability it holds up, each from when it was ready.
+    const price = (a, b) => energy ? 0 : fill * (b - a) + sum(best(far).map(k => facts[k].k * Math.max(0, b - Math.max(a, readyAt(k, a)))));
     const dead = p.deaths[0] ?? Infinity;
 
     // 1. Empty time: nothing cast and the global cooldown is free.
-    let at = 0, away = 0, empty = 0;
+    let at = 0, away = 0, empty = 0, woven = 0; const swing = Object.keys(facts).find(k => base(k) === 'Raptor Strike');
+    // Takes out the time a Hunter spent out of shooting range, and any time around it with no shot ready. What's left could have been a cast.
+    const reachable = (a, b) => { let l = [[a, b]]; for (const z of Z) { if (z.from >= b || z.to <= a) continue; const s = Math.max(a, z.from), x = far.some(k => isUp(k, s + 300)) ? z.a : z.from, y = Math.min(z.to, Math.max(z.b, Math.min(...far.map(k => readyAt(k, z.b))))); l = l.flatMap(([c, d]) => x >= d || y <= c ? [[c, d]] : [[c, x], [y, d]].filter(([e, f]) => f > e)); } woven += b - a - sum(l.map(([c, d]) => d - c)); return l; };
     for (const c of [...on, { begin: p.dur, end: p.dur, last: true }]) {
-      let gap = Math.min(c.begin, dead) - at;
-      // Walking in to swing and back out is part of a Hunter's rotation, so one trip's walk isn't held against you.
-      if (gap > 0 && gap < AWAY && p.cls === 'Hunter' && own.some(x => MELEE.has(base(x.key)) && x.t > at - 300 && x.t <= c.begin + 200)) gap = Math.max(0, gap - WALK);
-      if (gap > 0) {
+      for (const [from, to] of Math.min(c.begin, dead) > at ? reachable(at, Math.min(c.begin, dead)) : []) { const gap = to - from;
         if (gap >= AWAY || (c.last && gap > 4000)) away += gap;
         else { empty += gap;
           if (pool) { /* judged below by how long the energy bar was full */ } else
-          if (gap < 1000) { if (gap > 100) out.push({ kind: 'small', t: at, len: gap, cost: gap * price(at) }); }
-          else { const up = onCds.filter(k => isUp(k, at + 300)).sort((x, y) => facts[y].v - facts[x].v).slice(0, 3), stop = (p.stopped || []).find(x => x.begin >= at - 50 && x.begin < c.begin), m = manaAt(at);
-            out.push({ kind: 'gap', t: at, len: gap, cost: gap * price(at + 300), up, stopped: stop?.key || null, lowMana: m != null && m < .1, missed: Math.max(1, Math.round(gap / gcd)) }); } }
+          if (gap < 1000) { if (gap > 100) out.push({ kind: 'small', t: from, len: gap, cost: price(from, to) }); }
+          else { const up = far.filter(k => isUp(k, from + 300)).sort((x, y) => facts[y].v - facts[x].v).slice(0, 3), stop = (p.stopped || []).find(x => x.begin >= from - 50 && x.begin < to), m = manaAt(from);
+            out.push({ kind: 'gap', t: from, len: gap, cost: price(from, to), up, swing: !up.length && Z.length > 0 && !!swing && isUp(swing, from + 300), stopped: stop?.key || null, lowMana: m != null && m < .1, missed: Z.length && !up.length ? 0 : Math.max(1, Math.round(gap / gcd)) }); } }
       }
       at = Math.max(at, c.end); if (at >= dead) break;
+    }
+
+    // 1a. Out of shooting range: only a shot that was ready costs anything. early: ready before you swung, so it should have gone first. late: came back before you were out.
+    for (const z of Z) {
+      const m = manaAt(z.a); if (z.b - z.a > AWAY || z.a >= dead || m != null && m < .1) continue;
+      const busy = on.filter(c => c.begin <= z.a).pop(), free = busy ? busy.end : 0, l = { early: [], late: [] };
+      for (const k of best(far.filter(k => reach(k) === 'far' && !facts[k].dot))) { const r = readyAt(k, z.a), wait = Math.min(z.b, dead) - Math.max(r, z.a, free); if (wait > 300) l[r <= (z.first ?? z.a) ? 'early' : 'late'].push([k, wait]); }
+      for (const how of ['early', 'late']) if (l[how].length) out.push({ kind: 'zone', how, t: how === 'early' ? z.a : z.b - Math.max(...l[how].map(x => x[1])), len: Math.max(...l[how].map(x => x[1])), keys: l[how].sort((x, y) => y[1] * facts[y[0]].k - x[1] * facts[x[0]].k).map(x => x[0]), cost: sum(l[how].map(([k, w]) => w * facts[k].k)) });
     }
 
     // 1b. Energy classes: waiting for energy costs nothing, a full bar does. Priced at what your energy usually buys.
@@ -146,7 +157,7 @@ const Rotation = (() => {
       const y = facts[c.key]; if (c.begin >= dead) break; if (!y.v) { quiet++; continue; } if (!y.known || y.situational || energy) continue;
       const m = manaAt(c.begin); if (m != null && m < .1) continue;
       let best = null;
-      for (const k of onCds) { if (k === c.key || !isUp(k, c.begin)) continue; const x = facts[k], cost = c.occ * x.k - x.occ * y.k; if (cost > Math.max(1, .05 * x.v) && (!best || cost > best.cost)) best = { x: k, cost }; }
+      for (const k of onCds) { if (k === c.key || y.share.includes(k) || !isUp(k, c.begin) || Z.length && reach(k) !== reach(c.key) && reach(k) !== 'any' && reach(c.key) !== 'any') continue; const x = facts[k], cost = c.occ * x.k - x.occ * y.k; if (cost > Math.max(1, .05 * x.v) && (!best || cost > best.cost)) best = { x: k, cost }; }
       if (best) out.push({ kind: 'choice', t: c.begin, key: c.key, ...best });
     }
 
@@ -169,7 +180,7 @@ const Rotation = (() => {
       const hits = p.dmg.filter(e => e.key === k && !e.pet); let s = p.casts.filter(c => c.key === k && !c.pet).map(c => c.t); if (s.length < 5) s = hits.map(e => e.t);
       if (s.length < 5 || !hits.length || (k === 'Melee' && !energy && p.cls !== 'Paladin' && p.cls !== 'Shaman')) continue;
       const g = s.slice(1).map((x, i) => x - s[i]), m = C.median(g), avg = sum(hits.map(e => e.amt)) / hits.length;
-      g.forEach((x, i) => { const d = x - m; if (d < m * .35 || d > AWAY) return; if (k === 'Auto Shot' && d < m * 1.5 && own.some(c => MELEE.has(base(c.key)) && c.t > s[i] - 200 && c.t < s[i + 1])) return; const due = s[i] + m, by = on.find(c => c.t - c.begin > 400 && c.begin < due && c.t > due) || null; out.push({ kind: 'auto', t: due, key: k, by: by?.key || null, len: d, cost: d / m * avg }); });
+      g.forEach((x, i) => { const d = x - m; if (d < m * .35 || d > AWAY) return; if (k === 'Auto Shot' && d < m * 1.5 && own.some(c => MELEE.has(base(c.key)) && c.t > s[i] - 200 && c.t < s[i + 1])) return; const due = s[i] + m, by = on.find(c => c.t - c.begin > 400 && c.begin < due && c.t > due) || null; out.push({ kind: 'auto', t: due, key: k, by: by?.key || null, out: k === 'Auto Shot' ? sum(Z.map(z => Math.max(0, Math.min(z.b, s[i + 1]) - Math.max(z.a, s[i])))) : 0, len: d, cost: d / m * avg }); });
     }
 
     // How well each cooldown was used.
@@ -177,18 +188,18 @@ const Rotation = (() => {
       const x = facts[k], end = Math.min(p.dur, dead), l = cast[k].filter(c => c.t <= end); let idle = 0, prev = 0; for (const c of l) { idle += Math.max(0, c.t - prev); prev = c.t + x.cd; } idle += Math.max(0, end - prev);
       return { key: k, n: l.length, most: Math.max(l.length, Math.floor(end / x.cd) + 1), cd: x.cd, idle, situational: x.situational, v: x.v };
     });
-    return { list: out.sort((x, y) => y.cost - x.cost), use, away, empty, quiet, energy, pool: !!pool, gcd, casts: on.length };
+    return { list: out.sort((x, y) => y.cost - x.cost), use, away, empty, quiet, woven, energy, pool: !!pool, gcd, casts: on.length };
   }
 
   // Mistakes inside one part of the fight, added up by kind.
   function totals(r, a, b) {
-    const list = r.list.filter(x => x.t >= a && x.t <= b), by = { gap: 0, cap: 0, small: 0, choice: 0, late: 0, early: 0, waste: 0, auto: 0 }; for (const x of list) by[x.kind] += x.cost;
+    const list = r.list.filter(x => x.t >= a && x.t <= b), by = { gap: 0, zone: 0, cap: 0, small: 0, choice: 0, late: 0, early: 0, waste: 0, auto: 0 }; for (const x of list) by[x.kind] += x.cost;
     return { list, by, cost: sum(Object.values(by)), missed: r.pool ? Math.round(sum(list.filter(x => x.kind === 'cap').map(x => x.builds))) : sum(list.filter(x => x.kind === 'gap' && !x.lowMana).map(x => x.missed)), n: k => list.filter(x => x.kind === k).length };
   }
   // The same mistake made many times is one habit.
   function habits(list) {
     const m = new Map();
-    for (const x of list) { const id = x.kind === 'gap' ? (x.lowMana ? 'mana' : 'gap') : x.kind === 'small' ? 'small' : [x.kind, x.key, x.x, x.by].join('|'), h = m.get(id) || { ...x, id, cost: 0, n: 0, at: [], total: 0, missedAll: 0 }; h.cost += x.cost; h.n++; h.at.push(x.t); h.total += x.len || 0; h.missedAll += x.missed || 0; h.lostAll = (h.lostAll || 0) + (x.lost || 0); h.buildsAll = (h.buildsAll || 0) + (x.builds || 0); h.ran = (h.ran || 0) + (x.ticks || 0); h.could = (h.could || 0) + (x.full || 0); m.set(id, h); }
+    for (const x of list) { const id = x.kind === 'gap' ? (x.lowMana ? 'mana' : 'gap') : x.kind === 'small' ? 'small' : x.kind === 'zone' ? 'zone|' + x.how : [x.kind, x.key, x.x, x.by].join('|'), h = m.get(id) || { ...x, id, cost: 0, n: 0, at: [], total: 0, missedAll: 0 }; h.cost += x.cost; h.n++; h.at.push(x.t); h.total += x.len || 0; h.missedAll += x.missed || 0; h.outAll = (h.outAll || 0) + (x.out > 1000 ? 1 : 0); h.lostAll = (h.lostAll || 0) + (x.lost || 0); h.buildsAll = (h.buildsAll || 0) + (x.builds || 0); h.ran = (h.ran || 0) + (x.ticks || 0); h.could = (h.could || 0) + (x.full || 0); m.set(id, h); }
     return [...m.values()].map(h => ({ ...h, at: sorted(h.at) })).sort((x, y) => y.cost - x.cost);
   }
   // What was going on between a and b: how far you moved, what the enemies cast and what hit you.

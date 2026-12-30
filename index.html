@@ -113,7 +113,7 @@ table{border-collapse:collapse;width:100%}th{font-weight:600;color:var(--soft);f
   <p class="soft small" id="f-help"></p><div id="fr" aria-live="polite"></div>
 </div>
 </section>
-<p class="small soft wrap" id="ver">Version f91cf6c</p>
+<p class="small soft wrap" id="ver">Version 96507ea</p>
 </main>
 <div id="pop" hidden></div>
 <script>
@@ -211,6 +211,7 @@ const Core = (() => {
     const icons = {};
     const tag = e => { const a = abOf(e), pet = petName(e); const key = pet ? 'Pet: ' + a.name : a.name; if (a.icon) icons[key] = a.icon; return { ...a, key, pet: !!pet }; };
 
+    const spot = (e, who) => typeof e.x === 'number' && (e.resourceActor === 2 ? e.targetID : e.sourceID) === who;      // positions are in hundredths of a yard
     const casts = [], pending = new Map(), stopped = [];
     for (const e of [...raw.casts].sort((x, y) => x.timestamp - y.timestamp)) {
       if (e.fake) continue;
@@ -226,7 +227,7 @@ const Core = (() => {
       casts.push({
         t, begin: b != null && t - b < 12000 ? b : t, key: a.key, id: a.id, pet: a.pet,
         auto: AUTO_IDS.has(a.id) || AUTO_NAMES.has(a.name),
-        target: e.targetID != null && e.targetID > 0 ? actors.get(e.targetID)?.name || null : null,
+        target: e.targetID != null && e.targetID > 0 ? actors.get(e.targetID)?.name || null : null, ...(e.targetID > 0 && !a.pet ? { tid: e.targetID } : {}), ...(spot(e, playerId) ? { x: e.x / 100, y: e.y / 100 } : {}),
         mana: mana && !a.pet && (e.resourceActor ?? 1) === 1 ? mana.amount / mana.max : null, ap: !a.pet && (e.resourceActor ?? 1) === 1 && e.attackPower || null,
         // Energy and combo points just before the cast. Points are only logged on finishers.
         ...(pool ? { energy: { now: pool.amount / tenth, max: pool.max / tenth } } : {}), ...(pts ? { cp: pts.amount } : {})
@@ -238,8 +239,7 @@ const Core = (() => {
         crit: CRIT.has(e.hitType), miss: AVOID.has(e.hitType) && !(e.amount || e.absorbed), target: actors.get(e.targetID)?.name || 'Unknown' };
     }).sort((x, y) => x.t - y.t);
 
-    // Where you stood and what was going on. Positions are in hundredths of a yard. foes and taken are missing from files saved before 23 December 2026.
-    const spot = (e, who) => typeof e.x === 'number' && (e.resourceActor === 2 ? e.targetID : e.sourceID) === who;
+    // Where you stood and what was going on. foes and taken are missing from files saved before 23 December 2026.
     const pos = [...raw.casts, ...(raw.taken || [])].filter(e => spot(e, playerId)).map(e => ({ t: T(e.timestamp), x: e.x / 100, y: e.y / 100 })).sort((x, y) => x.t - y.t);
     const foePos = [...raw.damage, ...(raw.foes || [])].filter(e => typeof e.x === 'number').map(e => ({ t: T(e.timestamp), id: e.resourceActor === 2 ? e.targetID : e.sourceID, x: e.x / 100, y: e.y / 100 })).filter(e => e.id !== playerId).sort((x, y) => x.t - y.t);
     const foes = raw.foes && raw.foes.filter(e => (e.type === 'cast' || e.type === 'begincast') && abOf(e).id !== 1 && abOf(e).name !== 'Melee').map(e => ({ t: T(e.timestamp), start: e.type === 'begincast', key: abOf(e).name, by: actors.get(e.sourceID)?.name || 'Enemy' }));
@@ -347,7 +347,8 @@ const Core = (() => {
       x.next = top ? { key: top[0], share: top[1] / sum(Object.values(next)) } : null;
     }
     // Idle estimate: time not covered by a 1.5 s global cooldown or a cast bar.
-    const busy = union(own.filter(c => !isOffGcd(c.key)).map(c => [Math.max(a, c.begin), Math.min(b, Math.max(c.begin + GCD, c.t))]));
+    const zones = (typeof Classes !== 'undefined' ? Classes : require('./classes.js')).of(p)?.zones?.(p) || [];      // time out of shooting range, where a Hunter can't cast
+    const busy = union([...own.filter(c => !isOffGcd(c.key)).map(c => [c.begin, Math.max(c.begin + GCD, c.t)]), ...zones.map(z => [z.a, z.b])].map(([x, y]) => [Math.max(a, x), Math.min(b, y)]));
     const holes = []; let at = a; for (const [x, y] of [...busy, [b, b]]) { if (x - at >= GCD) holes.push([at, x]); at = Math.max(at, y); }
     const idle = span - length(busy);
 
@@ -511,7 +512,7 @@ const Base = (() => {
     const m = C.measure(p, 0, p.dur), ab = {};
     for (const [k, x] of Object.entries(m.abilities)) if (!x.pet && !/^Pet: /.test(k))
       ab[k] = { n: x.casts.length, cpm: round(x.cpm), hpm: round(x.attempts / m.min), first: x.first, gap: x.gap, dps: round(x.dps, 1), auto: !!x.auto };
-    const mod = classes().of(p), play = mod ? mod.slim(mod.play(p)) : null, buffs = {};
+    const mod = classes().of(p), play = mod ? mod.slim(mod.play({ ...p, pos: [] })) : null, buffs = {};      // ranked logs are read without positions, so yours is measured the same way
     for (const [n, v] of Object.entries(m.buffs)) buffs[n] = { up: round(v.up, 3), pull: v.pull, n: v.count };
     return {
       v: 2, tree: p.tree, hands: p.hands, name: p.name, code: p.code, fight: p.fightId, dur: p.dur, amt: amount ?? m.dps, cpm: round(m.castsPerMin), idle: round(m.idleShare, 3), crit: round(m.crit, 3), swaps: round(m.swaps, 1),
@@ -751,7 +752,6 @@ const Rotation = (() => {
   const REACTIVE = new Set(['Mongoose Bite', 'Counterattack', 'Overpower', 'Revenge', 'Riposte', 'Execute', 'Hammer of Wrath', 'Kill Shot', 'Victory Rush', 'Conflagrate', 'Swiftmend']);
   const MELEE = new Set(['Raptor Strike', 'Mongoose Bite', 'Wing Clip', 'Counterattack', 'Strider Kick']);   // a Hunter has to step in for these, so waiting for one isn't a slow press
   const base = C.base;
-  const WALK = 1100;                                    // from shooting range to melee, 8 yards, takes about this long
   const classes = () => typeof Classes !== 'undefined' ? Classes : require('./classes.js');      // looked up late, because the class files use this one
   const AWAY = 10000;                                    // longer than this and you were probably forced to stop
   const q = (s, p) => s[Math.floor((s.length - 1) * p)], sorted = a => [...a].sort((x, y) => x - y), sum = a => a.reduce((x, y) => x + y, 0);
@@ -820,6 +820,7 @@ const Rotation = (() => {
       if (len.length >= 3 && n.length && n.filter(e => e.tick).length / n.length > .6) dot[k] = Math.min(dot[k] || 1e9, q(len, .25));
     }
     const share = sharing(seqs, cd);
+    if (m?.shares) for (const a of Object.keys(cd)) { const l = Object.keys(cd).filter(b => m.shares(base(a), base(b)) && T.some(t => t.own.some(c => c.key === b))); if (l.length || share[a]) share[a] = l; }
     const values = i => {
       const p = sides[i], out = {}, white = p.dmg.filter(e => e.key === 'Melee' && !e.pet), wh = white.length ? sum(white.map(e => e.amt)) / white.length : 0;
       for (const k of new Set(T[i].own.map(c => c.key))) {
@@ -837,7 +838,7 @@ const Rotation = (() => {
       const mine = val[i], out = {};
       for (const [k, x] of Object.entries(mine)) {
         const y = val[1 - i][k], v = x.n < 3 && y?.n >= 3 && P.cls === Q.cls ? y.v : x.v, every = Math.max(cd[k] || 0, dot[k] || 0);
-        const situational = REACTIVE.has(base(k)) || P.cls === 'Hunter' && MELEE.has(base(k)) || !!wait[k] && (wait[k].w > Math.max(3500, .5 * cd[k]) || wait[k].first > .35);
+        const situational = !m?.always?.(base(k)) && (REACTIVE.has(base(k)) || P.cls === 'Hunter' && MELEE.has(base(k)) || !!wait[k] && (wait[k].w > Math.max(3500, .5 * cd[k]) || wait[k].first > .35));
         out[k] = { ...x, v, every, cd: cd[k] || 0, dot: dot[k] || 0, known: cd[k] != null || !!dot[k], situational, share: share[k] || [], offGcd: !x.occ };
       }
       const fill = Math.max(0, ...Object.values(out).filter(x => x.known && !x.every && x.n >= 3 && x.occ).map(x => x.v / x.occ));
@@ -856,25 +857,36 @@ const Rotation = (() => {
     const isUp = (k, s) => readyAt(k, s) <= s;
     const cds = Object.keys(facts).filter(k => facts[k].k > 0), onCds = cds.filter(k => !facts[k].offGcd);
     const manaAt = s => { let m = null; for (const c of own) if (c.t <= s) m = c.mana ?? m; else break; return m; };
-    // What a millisecond of doing nothing costs: a filler you could have cast, plus every ready ability it holds up.
-    const price = s => energy ? 0 : fill + sum(onCds.filter(k => isUp(k, s)).map(k => facts[k].k));
+    // A Hunter can only use some abilities from where they stand. Anything else is usable from anywhere.
+    const own1 = classes().of(p), reach = k => own1?.reach?.(base(k)) || 'any', Z = own1?.zones?.(p) || [], far = onCds.filter(k => !Z.length || reach(k) !== 'near');
+    // Abilities that share a cooldown wait together, so only the best of them counts.
+    const best = l => l.filter(k => !l.some(x => x !== k && facts[k].share.includes(x) && (facts[x].k > facts[k].k || facts[x].k === facts[k].k && x < k)));
+    // What doing nothing from a to b costs: a filler you could have cast, plus every ability it holds up, each from when it was ready.
+    const price = (a, b) => energy ? 0 : fill * (b - a) + sum(best(far).map(k => facts[k].k * Math.max(0, b - Math.max(a, readyAt(k, a)))));
     const dead = p.deaths[0] ?? Infinity;
 
     // 1. Empty time: nothing cast and the global cooldown is free.
-    let at = 0, away = 0, empty = 0;
+    let at = 0, away = 0, empty = 0, woven = 0; const swing = Object.keys(facts).find(k => base(k) === 'Raptor Strike');
+    // Takes out the time a Hunter spent out of shooting range, and any time around it with no shot ready. What's left could have been a cast.
+    const reachable = (a, b) => { let l = [[a, b]]; for (const z of Z) { if (z.from >= b || z.to <= a) continue; const s = Math.max(a, z.from), x = far.some(k => isUp(k, s + 300)) ? z.a : z.from, y = Math.min(z.to, Math.max(z.b, Math.min(...far.map(k => readyAt(k, z.b))))); l = l.flatMap(([c, d]) => x >= d || y <= c ? [[c, d]] : [[c, x], [y, d]].filter(([e, f]) => f > e)); } woven += b - a - sum(l.map(([c, d]) => d - c)); return l; };
     for (const c of [...on, { begin: p.dur, end: p.dur, last: true }]) {
-      let gap = Math.min(c.begin, dead) - at;
-      // Walking in to swing and back out is part of a Hunter's rotation, so one trip's walk isn't held against you.
-      if (gap > 0 && gap < AWAY && p.cls === 'Hunter' && own.some(x => MELEE.has(base(x.key)) && x.t > at - 300 && x.t <= c.begin + 200)) gap = Math.max(0, gap - WALK);
-      if (gap > 0) {
+      for (const [from, to] of Math.min(c.begin, dead) > at ? reachable(at, Math.min(c.begin, dead)) : []) { const gap = to - from;
         if (gap >= AWAY || (c.last && gap > 4000)) away += gap;
         else { empty += gap;
           if (pool) { /* judged below by how long the energy bar was full */ } else
-          if (gap < 1000) { if (gap > 100) out.push({ kind: 'small', t: at, len: gap, cost: gap * price(at) }); }
-          else { const up = onCds.filter(k => isUp(k, at + 300)).sort((x, y) => facts[y].v - facts[x].v).slice(0, 3), stop = (p.stopped || []).find(x => x.begin >= at - 50 && x.begin < c.begin), m = manaAt(at);
-            out.push({ kind: 'gap', t: at, len: gap, cost: gap * price(at + 300), up, stopped: stop?.key || null, lowMana: m != null && m < .1, missed: Math.max(1, Math.round(gap / gcd)) }); } }
+          if (gap < 1000) { if (gap > 100) out.push({ kind: 'small', t: from, len: gap, cost: price(from, to) }); }
+          else { const up = far.filter(k => isUp(k, from + 300)).sort((x, y) => facts[y].v - facts[x].v).slice(0, 3), stop = (p.stopped || []).find(x => x.begin >= from - 50 && x.begin < to), m = manaAt(from);
+            out.push({ kind: 'gap', t: from, len: gap, cost: price(from, to), up, swing: !up.length && Z.length > 0 && !!swing && isUp(swing, from + 300), stopped: stop?.key || null, lowMana: m != null && m < .1, missed: Z.length && !up.length ? 0 : Math.max(1, Math.round(gap / gcd)) }); } }
       }
       at = Math.max(at, c.end); if (at >= dead) break;
+    }
+
+    // 1a. Out of shooting range: only a shot that was ready costs anything. early: ready before you swung, so it should have gone first. late: came back before you were out.
+    for (const z of Z) {
+      const m = manaAt(z.a); if (z.b - z.a > AWAY || z.a >= dead || m != null && m < .1) continue;
+      const busy = on.filter(c => c.begin <= z.a).pop(), free = busy ? busy.end : 0, l = { early: [], late: [] };
+      for (const k of best(far.filter(k => reach(k) === 'far' && !facts[k].dot))) { const r = readyAt(k, z.a), wait = Math.min(z.b, dead) - Math.max(r, z.a, free); if (wait > 300) l[r <= (z.first ?? z.a) ? 'early' : 'late'].push([k, wait]); }
+      for (const how of ['early', 'late']) if (l[how].length) out.push({ kind: 'zone', how, t: how === 'early' ? z.a : z.b - Math.max(...l[how].map(x => x[1])), len: Math.max(...l[how].map(x => x[1])), keys: l[how].sort((x, y) => y[1] * facts[y[0]].k - x[1] * facts[x[0]].k).map(x => x[0]), cost: sum(l[how].map(([k, w]) => w * facts[k].k)) });
     }
 
     // 1b. Energy classes: waiting for energy costs nothing, a full bar does. Priced at what your energy usually buys.
@@ -890,7 +902,7 @@ const Rotation = (() => {
       const y = facts[c.key]; if (c.begin >= dead) break; if (!y.v) { quiet++; continue; } if (!y.known || y.situational || energy) continue;
       const m = manaAt(c.begin); if (m != null && m < .1) continue;
       let best = null;
-      for (const k of onCds) { if (k === c.key || !isUp(k, c.begin)) continue; const x = facts[k], cost = c.occ * x.k - x.occ * y.k; if (cost > Math.max(1, .05 * x.v) && (!best || cost > best.cost)) best = { x: k, cost }; }
+      for (const k of onCds) { if (k === c.key || y.share.includes(k) || !isUp(k, c.begin) || Z.length && reach(k) !== reach(c.key) && reach(k) !== 'any' && reach(c.key) !== 'any') continue; const x = facts[k], cost = c.occ * x.k - x.occ * y.k; if (cost > Math.max(1, .05 * x.v) && (!best || cost > best.cost)) best = { x: k, cost }; }
       if (best) out.push({ kind: 'choice', t: c.begin, key: c.key, ...best });
     }
 
@@ -913,7 +925,7 @@ const Rotation = (() => {
       const hits = p.dmg.filter(e => e.key === k && !e.pet); let s = p.casts.filter(c => c.key === k && !c.pet).map(c => c.t); if (s.length < 5) s = hits.map(e => e.t);
       if (s.length < 5 || !hits.length || (k === 'Melee' && !energy && p.cls !== 'Paladin' && p.cls !== 'Shaman')) continue;
       const g = s.slice(1).map((x, i) => x - s[i]), m = C.median(g), avg = sum(hits.map(e => e.amt)) / hits.length;
-      g.forEach((x, i) => { const d = x - m; if (d < m * .35 || d > AWAY) return; if (k === 'Auto Shot' && d < m * 1.5 && own.some(c => MELEE.has(base(c.key)) && c.t > s[i] - 200 && c.t < s[i + 1])) return; const due = s[i] + m, by = on.find(c => c.t - c.begin > 400 && c.begin < due && c.t > due) || null; out.push({ kind: 'auto', t: due, key: k, by: by?.key || null, len: d, cost: d / m * avg }); });
+      g.forEach((x, i) => { const d = x - m; if (d < m * .35 || d > AWAY) return; if (k === 'Auto Shot' && d < m * 1.5 && own.some(c => MELEE.has(base(c.key)) && c.t > s[i] - 200 && c.t < s[i + 1])) return; const due = s[i] + m, by = on.find(c => c.t - c.begin > 400 && c.begin < due && c.t > due) || null; out.push({ kind: 'auto', t: due, key: k, by: by?.key || null, out: k === 'Auto Shot' ? sum(Z.map(z => Math.max(0, Math.min(z.b, s[i + 1]) - Math.max(z.a, s[i])))) : 0, len: d, cost: d / m * avg }); });
     }
 
     // How well each cooldown was used.
@@ -921,18 +933,18 @@ const Rotation = (() => {
       const x = facts[k], end = Math.min(p.dur, dead), l = cast[k].filter(c => c.t <= end); let idle = 0, prev = 0; for (const c of l) { idle += Math.max(0, c.t - prev); prev = c.t + x.cd; } idle += Math.max(0, end - prev);
       return { key: k, n: l.length, most: Math.max(l.length, Math.floor(end / x.cd) + 1), cd: x.cd, idle, situational: x.situational, v: x.v };
     });
-    return { list: out.sort((x, y) => y.cost - x.cost), use, away, empty, quiet, energy, pool: !!pool, gcd, casts: on.length };
+    return { list: out.sort((x, y) => y.cost - x.cost), use, away, empty, quiet, woven, energy, pool: !!pool, gcd, casts: on.length };
   }
 
   // Mistakes inside one part of the fight, added up by kind.
   function totals(r, a, b) {
-    const list = r.list.filter(x => x.t >= a && x.t <= b), by = { gap: 0, cap: 0, small: 0, choice: 0, late: 0, early: 0, waste: 0, auto: 0 }; for (const x of list) by[x.kind] += x.cost;
+    const list = r.list.filter(x => x.t >= a && x.t <= b), by = { gap: 0, zone: 0, cap: 0, small: 0, choice: 0, late: 0, early: 0, waste: 0, auto: 0 }; for (const x of list) by[x.kind] += x.cost;
     return { list, by, cost: sum(Object.values(by)), missed: r.pool ? Math.round(sum(list.filter(x => x.kind === 'cap').map(x => x.builds))) : sum(list.filter(x => x.kind === 'gap' && !x.lowMana).map(x => x.missed)), n: k => list.filter(x => x.kind === k).length };
   }
   // The same mistake made many times is one habit.
   function habits(list) {
     const m = new Map();
-    for (const x of list) { const id = x.kind === 'gap' ? (x.lowMana ? 'mana' : 'gap') : x.kind === 'small' ? 'small' : [x.kind, x.key, x.x, x.by].join('|'), h = m.get(id) || { ...x, id, cost: 0, n: 0, at: [], total: 0, missedAll: 0 }; h.cost += x.cost; h.n++; h.at.push(x.t); h.total += x.len || 0; h.missedAll += x.missed || 0; h.lostAll = (h.lostAll || 0) + (x.lost || 0); h.buildsAll = (h.buildsAll || 0) + (x.builds || 0); h.ran = (h.ran || 0) + (x.ticks || 0); h.could = (h.could || 0) + (x.full || 0); m.set(id, h); }
+    for (const x of list) { const id = x.kind === 'gap' ? (x.lowMana ? 'mana' : 'gap') : x.kind === 'small' ? 'small' : x.kind === 'zone' ? 'zone|' + x.how : [x.kind, x.key, x.x, x.by].join('|'), h = m.get(id) || { ...x, id, cost: 0, n: 0, at: [], total: 0, missedAll: 0 }; h.cost += x.cost; h.n++; h.at.push(x.t); h.total += x.len || 0; h.missedAll += x.missed || 0; h.outAll = (h.outAll || 0) + (x.out > 1000 ? 1 : 0); h.lostAll = (h.lostAll || 0) + (x.lost || 0); h.buildsAll = (h.buildsAll || 0) + (x.builds || 0); h.ran = (h.ran || 0) + (x.ticks || 0); h.could = (h.could || 0) + (x.full || 0); m.set(id, h); }
     return [...m.values()].map(h => ({ ...h, at: sorted(h.at) })).sort((x, y) => y.cost - x.cost);
   }
   // What was going on between a and b: how far you moved, what the enemies cast and what hit you.
@@ -1114,28 +1126,78 @@ const Hunter = (() => {
     return { list, lost: sum(list.map(x => x.lost)), checked: sum(Object.values(by).map(x => x.n)) };
   }
 
+  /* ---- the dead zone ----
+     A shot needs about 12 yards to the middle of an ordinary target and a swing about 5, more on a big one. In between a Hunter can't use either.
+     So time out of shooting range is never a gap in itself. What counts is a shot that was ready when you went in, or that came back before you were out. */
+  const IN = new Set(['Raptor Strike', 'Mongoose Bite', 'Wing Clip', 'Strider Kick', 'Counterattack']), TRAP = /^(Immolation|Explosive|Freezing|Frost|Ice) Trap$/;
+  const FAR = /^(Aimed Shot|Multi-Shot|Arcane Shot|Sniper Shot|Serpent Sting|Scorpid Sting|Viper Sting|Concussive Shot|Distracting Shot|Tranquilizing Shot|Volley)$/, SHOT = /^(Aimed Shot|Multi-Shot)$/;
+  const STEP = 950;                                      // 6.7 yards of dead zone at running speed
+  const LEAVE = 1500 + STEP;                             // after your last swing: the global cooldown, then walking out. Later than this the log can't tell where you were.
+  const reach = k => FAR.test(k) ? 'far' : IN.has(k) || TRAP.test(k) ? 'near' : 'any';
+  function cooldown(k, p) {
+    const t = talents(p.tree), has = n => t?.has(n) || 0; if (TRAP.test(k)) return 30000 * (1 - .2 * has("Survivalist's Discipline"));
+    return { 'Arcane Shot': 6000 - 300 * has('Improved Arcane Shot'), 'Aimed Shot': 6000, 'Multi-Shot': 6000, 'Raptor Strike': 6000, 'Mongoose Bite': 5000, 'Strider Kick': 8000, 'Wing Clip': 0 }[k] ?? null;
+  }
+  const always = k => SHOT.test(k) || k === 'Arcane Shot';      // usable whenever you're in range, however rarely someone presses it
+  const shares = (a, b) => a !== b && (TRAP.test(a) && TRAP.test(b) || [a, b].every(k => SHOT.test(k) || k === 'Strider Kick'));
+  // Closest you ever shoot from, by target. Taken from the log, because it depends on how big the target is.
+  function edges(p) {
+    const foe = {}, d = {}, out = {}; for (const e of p.foePos || []) (foe[e.id] ||= []).push(e);
+    const far = (id, x, y, t) => { let b = null; for (const e of foe[id] || []) { if (!b || Math.abs(e.t - t) < Math.abs(b.t - t)) b = e; else if (e.t > t) break; } return b && Math.abs(b.t - t) < 1500 ? Math.hypot(b.x - x, b.y - y) : null; };
+    for (const c of p.casts) if (c.tid && c.x != null && (c.key === 'Auto Shot' || FAR.test(base(c.key)))) { const v = far(c.tid, c.x, c.y, c.t); if (v != null) (d[c.tid] ||= []).push(v); }
+    for (const [id, l] of Object.entries(d)) if (l.length >= 15) out[id] = l.sort((x, y) => x - y)[Math.floor(l.length * .03)];
+    return { out, far };
+  }
+  /* Every stretch out of shooting range. a: when you must have left it. b: when you could have been back. to: when you next fired. first: your first swing, or null if you were only standing too close.
+     from: the wait for Auto Shot before walking in, which is how weaving is meant to go. */
+  const known = new WeakMap();
+  function zones(p) {
+    if (p.cls !== 'Hunter') return []; if (known.has(p)) return known.get(p);
+    const own = p.casts.filter(c => !c.pet).map(c => ({ ...c, k: base(c.key) })), far = own.filter(c => c.k === 'Auto Shot' || FAR.test(c.k)).sort((x, y) => x.begin - y.begin), near = [...own.filter(c => IN.has(c.k)).map(c => c.t), ...p.dmg.filter(e => !e.pet && e.key === 'Melee').map(e => e.t)].sort((x, y) => x - y), out = [];
+    const auto = far.filter(c => c.k === 'Auto Shot').map(c => c.t), usual = med(auto.slice(1).map((t, i) => t - auto[i])) || 2800, before = (t, f = () => true) => { let r = null; for (const c of far) if (c.t <= t && f(c)) r = c; else if (c.begin > t) break; return r; };
+    if (far.length >= 3) for (let i = 0; i < near.length;) {
+      const first = near[i], next = far.find(c => c.begin > first), b = next ? next.begin : p.dur; let last = first; while (i < near.length && near[i] <= b) last = near[i++];
+      const prev = before(first), cast = before(first, c => c.k !== 'Auto Shot'), a = Math.max(prev?.t ?? 0, first - STEP);
+      out.push({ a, b: Math.min(b, last + LEAVE), to: b, first, last, from: Math.min(a, prev?.k === 'Auto Shot' ? Math.max(cast?.t ?? 0, prev.t - usual) : a) });
+    }
+    if (p.foePos?.length && p.targets?.length) {
+      const { out: edge, far: dist } = edges(p); let k = 0, id = null;
+      for (const s of p.pos || []) { while (k < p.targets.length && p.targets[k].t <= s.t + 200) id = p.targets[k++].id; const e = edge[id], d = e && dist(id, s.x, s.y, s.t); if (!d || d > e - 1) continue; const prev = before(s.t), next = far.find(c => c.begin > s.t), a = Math.max(prev?.t ?? 0, s.t - STEP), b = Math.min(next?.begin ?? p.dur, s.t + STEP); if (b <= a) continue;
+        const trip = out.find(z => z.first > s.t && z.to === (next?.begin ?? p.dur)), over = out.find(z => a < z.b && b > z.a);      // already on the way in, or just too close
+        if (trip) { trip.a = Math.min(trip.a, a); trip.from = Math.min(trip.from, a); } else if (over) { over.b = Math.max(over.b, b); over.to = Math.max(over.to, b); } else out.push({ a, b, to: b, first: null, last: null, from: a }); }
+    }
+    out.sort((x, y) => x.a - y.a); known.set(p, out); return out;
+  }
+
   /* ---- weaving ---- */
-  const SHOT = /^(Aimed Shot|Multi-Shot)$/, IN = new Set(['Raptor Strike', 'Mongoose Bite', 'Wing Clip', 'Strider Kick', 'Counterattack']);
   const BEST = 1300;                                     // the simulated Hunter swings about this long after Auto Shot fires
+  const LATE = 300;                                      // a shot kept waiting less than this is just reaction time
   const lastIn = (l, t) => { let r = null; for (const x of l) if (x < t) r = x; else break; return r; };
   function weave(p) {
     if (p.cls !== 'Hunter') return null;
     const own = p.casts.filter(c => !c.pet).map(c => ({ ...c, k: base(c.key) })).sort((x, y) => x.t - y.t), at = f => own.filter(f).map(c => c.t), auto = at(c => c.k === 'Auto Shot'), raptor = at(c => c.k === 'Raptor Strike'), shots = at(c => SHOT.test(c.k)), arcane = at(c => c.k === 'Arcane Shot'), melee = own.filter(c => IN.has(c.k));
     const trips = []; for (const c of melee) { const l = trips[trips.length - 1]; if (l && c.t - l.b < 3000) { l.b = c.t; l.did.push(c.k); } else trips.push({ a: c.t, b: c.t, did: [c.k] }); }
     if (trips.length < 3 || auto.length < 5) return null;
-    const ready = (l, t, cd) => { const x = lastIn(l, t); return x == null || t - x >= cd; }, hits = p.dmg.filter(e => !e.pet && e.key === 'Auto Shot'), each = avg(hits.map(e => e.amt)), usual = med(auto.slice(1).map((t, i) => t - auto[i]));
-    for (const x of trips) { const f = lastIn(auto, x.a + 1); x.wait = f != null && x.a - f < 5000 ? x.a - f : null; x.up = [ready(shots, x.a, 6000) && 'Aimed Shot or Multi-Shot', ready(arcane, x.a, 6000) && 'Arcane Shot'].filter(Boolean); x.bare = !x.did.some(k => k !== 'Raptor Strike') && !own.some(c => !C.isOffGcd(c.k) && !c.auto && c.t > x.a - 1500 && c.t < x.a + 1200); x.cost = x.wait > BEST ? (x.wait - BEST) / usual * each : 0; }
-    const aimed = own.filter(c => c.k === 'Aimed Shot'), slow = aimed.filter(c => ready(raptor, c.begin, 6000)), waits = trips.map(x => x.wait).filter(x => x != null);
-    return { trips, early: trips.filter(x => x.up.length), bare: trips.filter(x => x.bare), aimed: aimed.length, slow: slow.map(c => c.begin), multi: own.filter(c => c.k === 'Multi-Shot').length, wait: med(waits), late: trips.filter(x => x.wait > BEST + 300), lateCost: sum(trips.map(x => x.cost)), usual, autos: auto.length, min: p.dur / 60000 };
+    const hits = p.dmg.filter(e => !e.pet && e.key === 'Auto Shot'), each = avg(hits.map(e => e.amt)), usual = med(auto.slice(1).map((t, i) => t - auto[i])), Z = zones(p);
+    const worth = (f, n, cd) => n ? sum(p.dmg.filter(e => !e.pet && f(base(e.key))).map(e => e.amt)) / n / cd : 0, cdA = cooldown('Arcane Shot', p);      // damage lost for each ms it waits
+    const kinds = [['Aimed Shot or Multi-Shot', shots, 6000, worth(k => SHOT.test(k), shots.length, 6000)], ['Arcane Shot', arcane, cdA, worth(k => k === 'Arcane Shot', arcane.length, cdA)]].filter(k => k[1].length);
+    for (const x of trips) {
+      const f = lastIn(auto, x.a + 1), z = Z.find(v => v.first != null && x.a >= v.a && x.a <= v.b) || { a: x.a - STEP, b: x.b + LEAVE }; x.wait = f != null && x.a - f < 5000 ? x.a - f : null; x.out = z.b - z.a;
+      const busy = own.filter(c => !c.auto && !C.isOffGcd(c.k) && c.t <= z.a).pop(), free = busy ? Math.max(busy.begin + 1500, busy.t) : 0, dry = own.filter(c => c.mana != null && c.t <= z.a).pop()?.mana < .1;
+      x.up = []; x.back = []; x.lost = 0; x.earlyCost = 0; x.lateCost = 0;
+      if (x.out <= 10000 && !dry) for (const [n, l, cd, v] of kinds) { const u = lastIn(l, z.a + 1), r = u == null ? 0 : u + cd, w = Math.max(0, z.b - Math.max(r, z.a, free)), soon = r <= (z.first ?? x.a); if (r <= z.a || soon && w > LATE) x.up.push([n, w]); else if (w > LATE) x.back.push([n, w]); else continue; x.lost += w; x[soon ? 'earlyCost' : 'lateCost'] += w * v; }
+      x.bare = !x.did.some(k => k !== 'Raptor Strike') && !own.some(c => !C.isOffGcd(c.k) && !c.auto && c.t > x.a - 1500 && c.t < x.a + 1200); x.cost = x.wait > BEST ? (x.wait - BEST) / usual * each : 0;
+    }
+    const aimed = own.filter(c => c.k === 'Aimed Shot'), slow = aimed.filter(c => { const r = lastIn(raptor, c.begin); return r == null || c.begin - r >= 6000; }), waits = trips.map(x => x.wait).filter(x => x != null);
+    return { trips, early: trips.filter(x => x.up.length), back: trips.filter(x => x.back.length), bare: trips.filter(x => x.bare), lost: sum(trips.map(x => x.lost)), earlyCost: sum(trips.map(x => x.earlyCost)), backCost: sum(trips.map(x => x.lateCost)), out: med(trips.map(x => x.out)), aimed: aimed.length, slow: slow.map(c => c.begin), multi: own.filter(c => c.k === 'Multi-Shot').length, wait: med(waits), late: trips.filter(x => x.wait > BEST + 300), lateCost: sum(trips.map(x => x.cost)), usual, autos: auto.length, min: p.dur / 60000 };
   }
   // The same numbers added up over several fights.
   function weaves(l) {
     const w = l.filter(Boolean); if (!w.length) return null; const n = f => sum(w.map(f));
-    return { trips: n(x => x.trips.length), early: n(x => x.early.length), bare: n(x => x.bare.length), aimed: n(x => x.aimed), slow: n(x => x.slow.length), multi: n(x => x.multi), wait: med(w.flatMap(x => x.trips.map(t => t.wait)).filter(x => x != null)), lateCost: n(x => x.lateCost), min: n(x => x.min) };
+    return { trips: n(x => x.trips.length), early: n(x => x.early.length), back: n(x => x.back.length), lost: n(x => x.lost), out: med(w.flatMap(x => x.trips.map(t => t.out))), bare: n(x => x.bare.length), aimed: n(x => x.aimed), slow: n(x => x.slow.length), multi: n(x => x.multi), wait: med(w.flatMap(x => x.trips.map(t => t.wait)).filter(x => x != null)), lateCost: n(x => x.lateCost), min: n(x => x.min) };
   }
-
   // One fight's weaving in a few numbers, small enough to keep for every log in a top 100.
-  const slim = w => w && { tpm: +(w.trips.length / w.min).toFixed(2), wait: w.wait, early: +(w.early.length / w.trips.length).toFixed(3), bare: +(w.bare.length / w.trips.length).toFixed(3), slow: w.aimed ? +(w.slow.length / w.aimed).toFixed(3) : null, multi: w.multi + w.aimed ? +(w.multi / (w.multi + w.aimed)).toFixed(3) : null };
+  const slim = w => w && { tpm: +(w.trips.length / w.min).toFixed(2), wait: w.wait, early: +(w.early.length / w.trips.length).toFixed(3), back: +(w.back.length / w.trips.length).toFixed(3), lost: Math.round(w.lost / w.min), out: Math.round(w.out), bare: +(w.bare.length / w.trips.length).toFixed(3), slow: w.aimed ? +(w.slow.length / w.aimed).toFixed(3) : null, multi: w.multi + w.aimed ? +(w.multi / (w.multi + w.aimed)).toFixed(3) : null };
 
   /* ---- plain advice from spells and talents ---- */
   function advice(p, s, w) {
@@ -1149,7 +1211,8 @@ const Hunter = (() => {
     if (up < .8 && p.dur > 30000) out.push({ dps: null, title: "Keep Hunter's Mark on the boss", text: `It was up ${Math.round(up * 100)}% of the time. It adds 90 ranged attack power${s?.talents?.has('Expose Prey') ? ', and Expose Prey can only light up Mongoose Bite on a marked target' : ''}.` });
     if (w) {
       if (w.lateCost / span >= 1) out.push({ dps: w.lateCost / span, title: 'Walk in sooner after Auto Shot', text: `Your swing usually landed ${(w.wait / 1000).toFixed(1)} s after Auto Shot. About ${BEST / 1000} s is possible. Your swing restarts the Auto Shot timer, so every late swing delays the next shot.` });
-      if (w.early.length > w.trips.length * .2) out.push({ dps: null, title: 'Shoot before you walk in', text: `${w.early.length} of ${w.trips.length} trips into melee started with a shot off cooldown.`, at: w.early.map(x => x.a) });
+      if (w.early.length > w.trips.length * .1 && w.earlyCost / span >= .5) out.push({ dps: w.earlyCost / span, title: 'Shoot before you walk in', text: `On ${w.early.length} of ${w.trips.length} trips a shot was ready before you even swung, and it had to wait until you were back in range. Use every shot first. If one is under a second from ready, wait for it, then go in.`, at: w.early.map(x => x.a) });
+      if (w.back.length > w.trips.length * .1 && w.backCost / span >= .5) out.push({ dps: w.backCost / span, title: 'Walk out before your shots come back', text: `On ${w.back.length} of ${w.trips.length} trips a shot came off cooldown after your swing, ${(avg(w.back.map(x => Math.max(...x.back.map(b => b[1])))) / 1000).toFixed(1)} s before you were back. Crossing the dead zone takes about a second, so start walking that much earlier.`, at: w.back.map(x => x.a) });
       if (w.slow.length > w.aimed * .3 && w.slow.length > 2) out.push({ dps: null, title: 'Use Multi-Shot when Raptor Strike is ready', text: `${w.slow.length} of ${w.aimed} Aimed Shots started while Raptor Strike was ready. Multi-Shot keeps you still for under half a second, so you can walk in sooner.`, at: w.slow });
       if (w.bare.length > 2) out.push({ dps: null, title: 'Use Wing Clip in melee', text: `On ${w.bare.length} trips you only swung, with the global cooldown free. When Mongoose Bite isn't lit and your trap is on cooldown, Wing Clip can still set off Windfury and similar effects${s?.talents?.has('Resourcefulness') === 2 ? '. With Resourcefulness it costs about 32 mana' : ''}.`, at: w.bare.map(x => x.a) });
     }
@@ -1161,17 +1224,21 @@ const Hunter = (() => {
   const rows = [
     { k: 'tpm', name: 'Trips into melee a minute', why: 'More trips mean more Raptor Strikes, as long as your shots don\'t wait.', show: w => one(w.trips / w.min), fmt: one, aim: { off: (m, r) => m < r.lo * .95, title: 'Weave into melee more often', say: (m, r) => `Goal: ${one(r.med)} trips a minute. You: ${one(m)}.` } },
     { k: 'wait', name: 'Auto Shot to melee swing', why: `About ${BEST / 1000} s is possible. Your swing restarts the Auto Shot timer.`, show: w => w.wait == null ? null : secs(w.wait), fmt: secs, aim: { off: (m, r) => m > r.hi + 100, title: 'Swing sooner after Auto Shot', say: (m, r) => `Goal: ${secs(r.med)}. You: ${secs(m)}.` } },
-    { k: 'early', name: 'Trips with a shot still ready', why: 'Shoot first, then walk in while the shots are on cooldown.', show: w => of(w.early, w.trips), fmt: pct, aim: { off: (m, r) => m > r.hi + .05, title: 'Shoot before you walk in', say: (m, r) => `You left a shot ready on ${pct(m)} of your trips. They do on ${pct(r.med)}.` } },
+    { k: 'early', name: 'Trips with a shot ready before the swing', why: 'Use every shot first, then go in. If one is under a second from ready, wait for it.', show: w => of(w.early, w.trips), fmt: pct, aim: { off: (m, r) => m > r.hi + .05, title: 'Shoot before you walk in', say: (m, r) => `A shot was ready before your swing on ${pct(m)} of your trips. Theirs: ${pct(r.med)}.` } },
+    { k: 'back', name: 'Trips where a shot came back too soon', why: 'It came back after your swing but before you were in range again. Start walking out about a second sooner.', show: w => of(w.back, w.trips), fmt: pct, aim: { off: (m, r) => m > r.hi + .05, title: 'Walk out before your shots come back', say: (m, r) => `A shot came back while you were still in on ${pct(m)} of your trips. Theirs: ${pct(r.med)}.` } },
+    { k: 'lost', name: 'Time your shots sat ready out of range', why: 'A minute, adding Arcane Shot to Aimed and Multi-Shot. Being out of range costs nothing while they\'re all on cooldown.', show: w => secs(w.lost / w.min), fmt: secs, aim: { off: (m, r) => m > r.hi + 500, title: 'Keep shots from waiting while you weave', say: (m, r) => `Theirs wait ${secs(r.med)} a minute. Yours wait ${secs(m)}.` } },
+    { k: 'out', name: 'Time out of range on each trip', why: 'From leaving shooting range to being able to shoot again. The dead zone takes about a second to cross each way.', show: w => secs(w.out), fmt: secs },
     { k: 'slow', name: 'Aimed Shots with Raptor Strike ready', why: 'Multi-Shot lets you walk in sooner. They share a cooldown.', show: w => of(w.slow, w.aimed), fmt: pct },
     { k: 'bare', name: 'Trips where only a swing was used', why: 'Mongoose Bite, a trap or Wing Clip would have fitted in.', show: w => of(w.bare, w.trips), fmt: pct },
     { k: 'multi', name: 'Multi-Shot instead of Aimed Shot', why: 'Multi-Shot\'s share of the two. The shorter cast lets you walk in sooner.', show: w => w.multi + w.aimed ? pct(w.multi / (w.multi + w.aimed)) : null, fmt: pct, aim: { off: (m, r) => m < r.lo - .05, title: 'Swap some Aimed Shots for Multi-Shot', say: (m, r) => `Multi-Shot is ${pct(r.med)} of their Aimed Shot and Multi-Shot casts, and ${pct(m)} of yours. The shorter cast lets them walk in sooner.` } }
   ];
-  const log = w => ({ title: 'Every trip into melee', head: ['Time', 'After Auto Shot', 'Shots left ready', 'Used in melee'], rows: w.trips.map(t => [C.clock(t.a), { t: t.wait == null ? '–' : secs(t.wait), bad: t.wait > BEST + 700 }, { t: t.up.length ? t.up.join(', ') : 'None', bad: !!t.up.length }, [...new Set(t.did)].join(', ')]) });
+  const waited = l => l.length ? l.map(([n, v]) => `${n}, ${secs(v)}`).join('; ') : 'None';
+  const log = w => ({ title: 'Every trip into melee', note: 'The seconds are how long each shot sat ready before you could be back in range.', head: ['Time', 'Out of range', 'After Auto Shot', 'Ready before your swing', 'Back before you were out', 'Used in melee'], rows: w.trips.map(t => [C.clock(t.a), secs(t.out), { t: t.wait == null ? '–' : secs(t.wait), bad: t.wait > BEST + 700 }, { t: waited(t.up), bad: !!t.up.length }, { t: waited(t.back), bad: !!t.back.length }, [...new Set(t.did)].join(', ')]) });
   return { cls: 'Hunter', tab: 'Weaving', cost: 'Mana', only: 'You didn\'t step into melee often enough in this fight to judge your weaving.',
-    intro: 'Shoot from about 13 yards. Walk in as soon as Auto Shot fires, once your shots are on cooldown. Swing, then walk straight back out. This covers the whole fight, and walking time isn\'t counted as a missed cast.',
+    intro: 'Shoot from about 13 yards. Once every shot is on cooldown, walk in as soon as Auto Shot fires, swing, and be back in range as the shots return. You can\'t cast in the dead zone, so time there isn\'t counted as a gap. Shots left ready meanwhile are. This covers the whole fight.',
     sheetNote: s => `your weapon, ${C.f0(s.rap)} ranged attack power and your talents`, sheetHint: 'the wrong tracking or no Hunter\'s Mark',
     footnote: 'Serpent Sting and Immolation Trap show one tick. Multi-Shot shows one target, but damage a cast counts everything it hit, after armor and with crits. Auto Shot and Raptor Strike set the ammo and melee attack power the others use, so those two match closely by design. Raptor Strike\'s damage includes the normal swing it replaces. Volley\'s share of attack power isn\'t known well enough to predict.',
-    SPELLS, FOR, IDS, T, talents, textOf, sheet, tracking, weave, weaves, play: weave, add: weaves, rows, log, slim, advice, BEST };
+    SPELLS, FOR, IDS, T, talents, textOf, sheet, tracking, zones, reach, always, cooldown, shares, weave, weaves, play: weave, add: weaves, rows, log, slim, advice, BEST };
 })();
 if (typeof module !== 'undefined') module.exports = Hunter;
 
@@ -1526,39 +1593,37 @@ const Demo = (() => {
       casts.push({ timestamp: at(t), type: 'cast', ...base, abilityGameID: id, resourceActor: 1, classResources: [{ amount: Math.round(mana * 5200), max: 5200, type: 0, cost: Math.round(cost * 5200) }] });
     };
     const deb = (id, a, b, src = s.id) => { debuffs.push({ timestamp: at(a), type: 'applydebuff', sourceID: src, targetID: 90, abilityGameID: id }); if (b < end) debuffs.push({ timestamp: at(b), type: 'removedebuff', sourceID: src, targetID: 90, abilityGameID: id }); };
-    // Auto attacks: a shot, then a step in for a swing.
-    for (let t = 300 + s.react, i = 0; t < end; i++) {
-      if (i % 2) hit(1, t); else { cast(75, t, 0); hit(75, t + 250); }
-      t += (s.swing / 2 + 80 + R() * s.react * .9) * haste(t);
-    }
     deb(14325, 0, end); deb(11597, 5200, end, 30); deb(11722, 3100, end, 31);
     cast(14325, 60, .012);
-    const cd = {}, ready = (id, t) => t >= (cd[id] || 0);
+    // Shoots from range, then walks in for one swing and back out. A sharp player waits for the shots to be used, and is back as they return.
+    const cd = {}, ready = (id, t) => t >= (cd[id] || 0), near = [], slow = s.react / 520, walk = () => 900 + R() * s.react;
     let t = 1100 + s.react, sting = 0, bite = false, opened = false;
     while (t < end - 200) {
-      mana = Math.min(1, mana + .0062);
+      mana = Math.min(1, mana + .024);
       let id = null, bar = 0, cost = .02;
       for (const x of s.rf) if (t >= x && !cd['r' + x]) { cd['r' + x] = 1; cast(3045, t, .019); t += 60; }
       for (const x of s.bf) if (t >= x && !cd['b' + x]) { cd['b' + x] = 1; cast(20572, t, 0); t += 60; }
       if (s.potion && t > s.potion && !cd.p) { cd.p = 1; mana = Math.min(1, mana + .34); cast(17531, t, 0); }
-      if (ready(14266, t) && R() < .8) { cd[14266] = t + 6000 + s.react * 1.5; cast(14266, t, .013); hit(14266, t + 120); t += 140; if (R() < .55) { bite = true; const b = [t, Math.min(end, t + 5200)]; exp.push(b); } }
-      if (!opened) { id = 20904; opened = true; bar = 2600; cost = .06; }
+      const shots = ready(14287, t) || ready(s.multi, t);
+      if (opened && ready(14266, t) && (!shots || R() < slow * .5)) {
+        const a = t, hitAt = t + walk(); if (hitAt > end - 300) break; cd[14266] = hitAt + 6000; cast(14266, hitAt, .013); hit(14266, hitAt + 20); if (R() < .55) { bite = true; exp.push([hitAt, Math.min(end, hitAt + 5200)]); }
+        const n = bite && ready(14271, hitAt) ? 14271 : s.trap && ready(14305, hitAt) ? 14305 : R() < .75 - slow * .5 ? 14268 : null; if (n === 14271) bite = false;
+        if (n) { cast(n, hitAt + 80, .01); cd[n] = hitAt + A[n][2]; if (n === 14305) for (let k = 3000; k <= 15000; k += 3000) hit(n, hitAt + k, 2, true); else hit(n, hitAt + 120); }
+        t = Math.max(hitAt + (n ? 1580 : 0), hitAt + walk()); near.push([a, t]); continue;
+      }
+      if (!opened) { id = 20904; opened = true; bar = 2000; cost = .06; }
       else if (t > sting && R() < s.sting) { id = 25295; cost = .045; }
-      else if (bite && ready(14271, t)) { id = 14271; bite = false; cost = .008; }
-      else if (ready(901, t) && R() < s.kick) { id = 901; cost = .014; }
-      else if (s.trap && ready(14305, t)) { id = 14305; cost = .02; }
-      else if (ready(s.multi, t)) { id = s.multi; cost = .044; }
-      else if (ready(14287, t) && mana > .15) { id = 14287; cost = .036; }
-      else if (ready(20904, t) && mana > .3 && R() < .5) { id = 20904; bar = 2600; cost = .06; }
-      else if (R() < .55) { id = 14268; cost = .008; }
+      else if (ready(14287, t) && mana > .1) { id = 14287; cost = .036; }
+      else if (ready(s.multi, t)) { if (mana > .3 && R() < .35) { id = 20904; bar = 2000; cost = .06; } else { id = s.multi; bar = 450; cost = .044; } }
       if (!id) { t += 350 + s.react; continue; }
       const done = t + bar; if (done > end) break;
-      cast(id, done, cost, bar); cd[id] = done + A[id][2];
+      cast(id, done, cost, bar); cd[id] = done + A[id][2]; if (id === s.multi || id === 20904) cd[s.multi] = cd[20904] = done + 6000;
       if (id === 25295) { const b = Math.min(end, t + 15000); sting = t + 15000; deb(id, t, b); for (let k = 3000; k <= 15000; k += 3000) hit(id, t + k, 1, true); }
-      else if (id === 14305) for (let k = 1500; k <= 15000; k += 1500) hit(id, t + k, 1, true);
       else hit(id, done + 200);
-      t = done + Math.max(0, 1500 - bar) + R() * s.react * 1.6;
+      t = Math.max(done, t + 1500) + R() * s.react * 1.6;
     }
+    // Auto Shot goes off whenever its timer is up and you're in range.
+    for (let t = 300 + s.react; t < end;) { const z = near.find(([a, b]) => t > a + 100 && t < b); if (z) { t = z[1] + 200 + R() * s.react; continue; } cast(75, t, 0); hit(75, t + 250); t += (s.swing * .87 + R() * s.react * .9) * haste(t); }
     return { casts, damage, debuffs, exp };
   }
   const memo = {};
@@ -2057,12 +2122,16 @@ function slip(x, many) {
   if (x.kind === 'cap') return many ? ['Sitting at full energy', `${plus(x.n, 'time')}, ${sec(x.total)} in all. About ${f0(x.lostAll)} energy never came in, enough for about ${plus(x.buildsAll, 'more builder')}.`] : [`Energy full for ${sec(x.len)}`, `About ${f0(x.lost)} energy never came in.`];
   if (x.kind === 'waste') return many ? [`${x.key} cut short`, `${x.n === 1 ? 'Once' : x.n + ' times'}. It ticked ${times(x.ran)} out of a possible ${x.could}. Put it on something that will live long enough.`]
     : [`${x.key} ticked ${x.ticks ? times(x.ticks) + ` out of ${x.full}` : 'zero times'}`, x.end ? 'The fight was about to end.' : 'Its target probably died or moved out of it.'];
+  if (x.kind === 'zone') { const k = names(x.keys), w = x.keys.length > 1 ? 'were' : 'was';
+    if (x.how === 'early') return many ? ['Went in before your shots were used', `${plus(x.n, 'time')}. A shot sat ready for ${sec(x.total)} in all while you couldn't fire. Use every shot first, then go in.`] : [`Went in too soon for ${k}`, `${x.keys.length > 1 ? 'They were' : 'It was'} ready before you could swing, and waited ${sec(x.len)}. Shoot first, then go in.`];
+    return many ? ['Shots came back before you were in range', `${plus(x.n, 'time')}, ${sec(x.total)} in all. Start walking out about a second before a shot is ready.`] : [`${k} ${w} ready before you were back in range`, `${x.keys.length > 1 ? 'They' : 'It'} waited ${sec(x.len)}. Start walking out about a second sooner.`]; }
   if (x.kind === 'gap') return many ? x.lowMana ? ['Gaps while nearly out of mana', `${plus(x.n, 'gap')} adding up to ${sec(x.total)}, with under 10% mana. The fix is mana: potions, gear, buffs and cheaper spells, rather than pressing faster.`] : ['Gaps of a second or more', `${plus(x.n, 'gap')} adding up to ${sec(x.total)}. That's room for about ${plus(x.missedAll, 'more cast')}.`]
-    : [`Nothing cast for ${sec(x.len)}`, (x.stopped ? `You started ${x.stopped} and it never finished. ` : '') + (x.lowMana ? 'You were almost out of mana.' : x.up.length ? `${names(x.up)} ${x.up.length > 1 ? 'were' : 'was'} ready.` : 'None of your main cooldowns were ready.')];
+    : [`Nothing cast for ${sec(x.len)}`, (x.stopped ? `You started ${x.stopped} and it never finished. ` : '') + (x.lowMana ? 'You were almost out of mana.' : x.up.length ? `${names(x.up)} ${x.up.length > 1 ? 'were' : 'was'} ready.` : x.swing ? 'All your shots were on cooldown and Raptor Strike was ready, so this was a good time to go in.' : 'None of your main cooldowns were ready.')];
   if (x.kind === 'small') return ['Short pauses between casts', `${plus(x.n, 'pause')} under a second, ${sec(x.total / x.n)} on average and ${sec(x.total)} in total. Press the next spell before the current one ends.`];
   if (x.kind === 'choice') return [`Cast ${x.key} while ${x.x} was ready`, many ? `You did this ${times(x.n)}. Cast ${x.x} first, then ${x.key}.` : `${x.x} first, then ${x.key}, would have done more.`];
   if (x.kind === 'late') return [many ? `Press ${x.key} sooner` : `${x.key} came ${sec(x.len)} late`, many ? `It sat ready for ${sec(x.total)} over ${times(x.n) === 'once' ? 'one use' : x.n + ' uses'}. It doesn't take up a global cooldown.` : 'It doesn\'t take up a global cooldown, so it can go in between other casts.'];
   if (x.kind === 'early') return [many ? `Let ${x.key} run longer` : `${x.key} put back on too early`, many ? `You renewed it early ${times(x.n)}.` : `It had about ${sec(x.len)} left.`];
+  if (!x.by && (many ? x.outAll : x.out > 1000)) return [`${x.key} came late`, many ? `${x.n === 1 ? 'Once' : x.n + ' times'}, by ${sec(x.total)} in total. On ${x.outAll} of those you were out of shooting range for over a second.` : `By ${sec(x.len)}. You were out of shooting range for ${sec(x.out)} of it.`];
   return [x.by ? `${x.by} held up ${x.key}` : `${x.key} came late`, many ? `${x.n === 1 ? 'Once' : x.n + ' times'}, by ${sec(x.total)} in total.${x.by ? ` Start ${x.by} right after a shot.` : ' No cast bar was in the way, so look at the notes on each one below.'}` : `By ${sec(x.len)}.${x.by ? '' : ' No cast bar was in the way.'}`];
 }
 // What was happening around a slip, in words.
@@ -2095,6 +2164,7 @@ const VIEWS = {
     const use = [...new Set([...r.a.use, ...r.b.use].map(x => x.key))].map(k => [k, r.a.use.find(x => x.key === k), r.b.use.find(x => x.key === k)]).sort((x, y) => (y[1] ? y[1].v * (y[1].most - y[1].n) : 1e9) - (x[1] ? x[1].v * (x[1].most - x[1].n) : 1e9));
     const cell = (u, f) => u ? f(u) : '–';
     return `<div class="big">${stat('Damage left behind', r.a.energy && !r.a.pool ? '–' : `~${f0(dps(a, A))} DPS`, r.b.energy && !r.b.pool ? '–' : `~${f0(dps(b, S.b))} DPS`)}${r.a.pool && r.b.pool ? ['Builders you had energy for', 'Time at full energy', 'Energy that never came in'].map((n, i) => { const v = t => { const l = t.list.filter(x => x.kind === 'cap'), all = k => l.reduce((p, x) => p + x[k], 0); return ['~' + f0(t.missed), sec(all('len')), '~' + f0(all('lost'))][i]; }; return stat(n, v(a), v(b)); }).join('') : `${stat('Casts you had time for', '~' + f0(a.missed), '~' + f0(b.missed))}${stat('Time with nothing cast', idle(a), idle(b))}${stat('Weaker spell first', r.a.energy ? '–' : a.n('choice'), r.b.energy ? '–' : b.n('choice'))}`}</div>
+    ${r.a.woven > 1000 ? `<p>You were out of shooting range for another ${clock(r.a.woven)} of the fight with nothing cast, mostly to weave. That isn\'t counted as a gap, because you can\'t cast in the dead zone. Shots left ready meanwhile are.</p>` : ''}
     ${r.a.pool ? `<p>Waiting for energy isn\'t counted against you, only time at full energy. The ${esc(mod()?.tab || 'class')} tab judges what you spent it on.</p>` : r.a.energy ? `<p>${esc(S.P.cls)} casts depend on ${S.P.cls === 'Warrior' ? 'rage' : 'energy'}, which LogDuel can't follow yet. It shows your gaps, but doesn't price them or judge which spell you chose, because you may have been waiting on purpose.</p>` : ''}
     <h2>Habits to fix first</h2>${hab.length ? `<p class="soft">Each figure is roughly how much damage it cost you over ${S.win === 'full' ? 'the fight' : 'this part of the fight'}. The biggest is first.</p><ul class="todo">${hab.slice(0, 8).map(h => { const [t, d] = slip(h, true), o = theirs.get(h.id); return `<li><b>${esc(t)}</b>${cost(h.cost) ? `<em>${cost(h.cost)} damage</em>` : ''}<span>${esc(d)} ${same ? `<span class="t">${o ? `${h.kind === 'gap' || h.kind === 'small' ? sec(o.total) : times(o.n)}` : 'never'}</span>` : ''}</span></li>`; }).join('')}</ul>` : '<p>No clear mistakes in this part of the fight.</p>'}
     ${one.length ? `<h2>Moment by moment</h2><div class="seg"><button data-sort="cost" aria-pressed="${S.sort !== 'time'}">Costliest first</button><button data-sort="time" aria-pressed="${S.sort === 'time'}">In fight order</button></div><ul class="todo moments">${shown.map(x => { const [t, d] = slip(x); return `<li><b><time>${clock(x.t - A.a)}</time> ${esc(t)}</b>${cost(x.cost) ? `<em>${cost(x.cost)}</em>` : ''}<span>${esc(d)} ${around(x)}</span><button data-at="${Math.round(x.t - A.a)}" aria-label="Show ${clock(x.t - A.a)} on the timeline">Show me</button></li>`; }).join('')}</ul>${one.length > 12 ? `<button class="btn plain" data-more="1">${S.more ? 'Show fewer' : `Show all ${one.length}`}</button>` : ''}` : ''}
@@ -2128,7 +2198,7 @@ const VIEWS = {
   casts() {
     const { a, b, Q } = S, seg = [['time', 'Timeline'], ['order', 'Order, step by step'], ['ability', 'By ability']];
     return `<div class="seg">${seg.map(([k, n]) => `<button data-view="${k}" aria-pressed="${S.view === k}">${n}</button>`).join('')}</div>${CASTS[S.view]()}
-    ${S.view === 'ability' ? '' : `<h2>Longest gaps between casts</h2><p class="soft">${Core.onEnergy(S.P) ? 'Many of these are waiting for energy, which is fine. The Rotation tab shows when your energy was full.' : 'An estimate that assumes a 1.5 second global cooldown. Movement and boss mechanics can cause these too.'}</p><div class="pair">${[[a, 'y', 'You'], [b, 't', Q.name]].map(([m, c, n]) => `<div><b class="${c}">${esc(n)}</b><p>${m.holes.slice(0, 5).map(h => `${f1((h[1] - h[0]) / 1000)} s at ${clock(h[0])}`).join('<br>') || 'None over 1.5 seconds'}</p></div>`).join('')}</div>`}`;
+    ${S.view === 'ability' ? '' : `<h2>Longest gaps between casts</h2><p class="soft">${Core.onEnergy(S.P) ? 'Many of these are waiting for energy, which is fine. The Rotation tab shows when your energy was full.' : `An estimate that assumes a 1.5 second global cooldown. ${S.P.cls === 'Hunter' ? 'Time out of shooting range to weave is left out. ' : ''}Movement and boss mechanics can cause these too.`}</p><div class="pair">${[[a, 'y', 'You'], [b, 't', Q.name]].map(([m, c, n]) => `<div><b class="${c}">${esc(n)}</b><p>${m.holes.slice(0, 5).map(h => `${f1((h[1] - h[0]) / 1000)} s at ${clock(h[0])}`).join('<br>') || 'None over 1.5 seconds'}</p></div>`).join('')}</div>`}`;
   },
   play() {
     const { P, Q } = S, m = mod(), x = m.play(P), y = m.play(Q), tips = m.advice(P, m.sheet(P), x).map(t => ({ ...t, text: t.text + (t.at?.length ? ` First at ${t.at.slice(0, 5).map(v => clock(v)).join(', ')}.` : '') })), todo = tips.length ? `<h2>What to change</h2>${tipList(tips)}` : '';

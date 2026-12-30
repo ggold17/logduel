@@ -14,7 +14,7 @@ const Base = (() => {
     const m = C.measure(p, 0, p.dur), ab = {};
     for (const [k, x] of Object.entries(m.abilities)) if (!x.pet && !/^Pet: /.test(k))
       ab[k] = { n: x.casts.length, cpm: round(x.cpm), hpm: round(x.attempts / m.min), first: x.first, gap: x.gap, dps: round(x.dps, 1), auto: !!x.auto };
-    const mod = classes().of(p), play = mod ? mod.slim(mod.play(p)) : null, buffs = {};
+    const mod = classes().of(p), play = mod ? mod.slim(mod.play({ ...p, pos: [] })) : null, buffs = {};      // ranked logs are read without positions, so yours is measured the same way
     for (const [n, v] of Object.entries(m.buffs)) buffs[n] = { up: round(v.up, 3), pull: v.pull, n: v.count };
     return {
       v: 2, tree: p.tree, hands: p.hands, name: p.name, code: p.code, fight: p.fightId, dur: p.dur, amt: amount ?? m.dps, cpm: round(m.castsPerMin), idle: round(m.idleShare, 3), crit: round(m.crit, 3), swaps: round(m.swaps, 1),

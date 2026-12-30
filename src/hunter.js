@@ -67,28 +67,78 @@ const Hunter = (() => {
     return { list, lost: sum(list.map(x => x.lost)), checked: sum(Object.values(by).map(x => x.n)) };
   }
 
+  /* ---- the dead zone ----
+     A shot needs about 12 yards to the middle of an ordinary target and a swing about 5, more on a big one. In between a Hunter can't use either.
+     So time out of shooting range is never a gap in itself. What counts is a shot that was ready when you went in, or that came back before you were out. */
+  const IN = new Set(['Raptor Strike', 'Mongoose Bite', 'Wing Clip', 'Strider Kick', 'Counterattack']), TRAP = /^(Immolation|Explosive|Freezing|Frost|Ice) Trap$/;
+  const FAR = /^(Aimed Shot|Multi-Shot|Arcane Shot|Sniper Shot|Serpent Sting|Scorpid Sting|Viper Sting|Concussive Shot|Distracting Shot|Tranquilizing Shot|Volley)$/, SHOT = /^(Aimed Shot|Multi-Shot)$/;
+  const STEP = 950;                                      // 6.7 yards of dead zone at running speed
+  const LEAVE = 1500 + STEP;                             // after your last swing: the global cooldown, then walking out. Later than this the log can't tell where you were.
+  const reach = k => FAR.test(k) ? 'far' : IN.has(k) || TRAP.test(k) ? 'near' : 'any';
+  function cooldown(k, p) {
+    const t = talents(p.tree), has = n => t?.has(n) || 0; if (TRAP.test(k)) return 30000 * (1 - .2 * has("Survivalist's Discipline"));
+    return { 'Arcane Shot': 6000 - 300 * has('Improved Arcane Shot'), 'Aimed Shot': 6000, 'Multi-Shot': 6000, 'Raptor Strike': 6000, 'Mongoose Bite': 5000, 'Strider Kick': 8000, 'Wing Clip': 0 }[k] ?? null;
+  }
+  const always = k => SHOT.test(k) || k === 'Arcane Shot';      // usable whenever you're in range, however rarely someone presses it
+  const shares = (a, b) => a !== b && (TRAP.test(a) && TRAP.test(b) || [a, b].every(k => SHOT.test(k) || k === 'Strider Kick'));
+  // Closest you ever shoot from, by target. Taken from the log, because it depends on how big the target is.
+  function edges(p) {
+    const foe = {}, d = {}, out = {}; for (const e of p.foePos || []) (foe[e.id] ||= []).push(e);
+    const far = (id, x, y, t) => { let b = null; for (const e of foe[id] || []) { if (!b || Math.abs(e.t - t) < Math.abs(b.t - t)) b = e; else if (e.t > t) break; } return b && Math.abs(b.t - t) < 1500 ? Math.hypot(b.x - x, b.y - y) : null; };
+    for (const c of p.casts) if (c.tid && c.x != null && (c.key === 'Auto Shot' || FAR.test(base(c.key)))) { const v = far(c.tid, c.x, c.y, c.t); if (v != null) (d[c.tid] ||= []).push(v); }
+    for (const [id, l] of Object.entries(d)) if (l.length >= 15) out[id] = l.sort((x, y) => x - y)[Math.floor(l.length * .03)];
+    return { out, far };
+  }
+  /* Every stretch out of shooting range. a: when you must have left it. b: when you could have been back. to: when you next fired. first: your first swing, or null if you were only standing too close.
+     from: the wait for Auto Shot before walking in, which is how weaving is meant to go. */
+  const known = new WeakMap();
+  function zones(p) {
+    if (p.cls !== 'Hunter') return []; if (known.has(p)) return known.get(p);
+    const own = p.casts.filter(c => !c.pet).map(c => ({ ...c, k: base(c.key) })), far = own.filter(c => c.k === 'Auto Shot' || FAR.test(c.k)).sort((x, y) => x.begin - y.begin), near = [...own.filter(c => IN.has(c.k)).map(c => c.t), ...p.dmg.filter(e => !e.pet && e.key === 'Melee').map(e => e.t)].sort((x, y) => x - y), out = [];
+    const auto = far.filter(c => c.k === 'Auto Shot').map(c => c.t), usual = med(auto.slice(1).map((t, i) => t - auto[i])) || 2800, before = (t, f = () => true) => { let r = null; for (const c of far) if (c.t <= t && f(c)) r = c; else if (c.begin > t) break; return r; };
+    if (far.length >= 3) for (let i = 0; i < near.length;) {
+      const first = near[i], next = far.find(c => c.begin > first), b = next ? next.begin : p.dur; let last = first; while (i < near.length && near[i] <= b) last = near[i++];
+      const prev = before(first), cast = before(first, c => c.k !== 'Auto Shot'), a = Math.max(prev?.t ?? 0, first - STEP);
+      out.push({ a, b: Math.min(b, last + LEAVE), to: b, first, last, from: Math.min(a, prev?.k === 'Auto Shot' ? Math.max(cast?.t ?? 0, prev.t - usual) : a) });
+    }
+    if (p.foePos?.length && p.targets?.length) {
+      const { out: edge, far: dist } = edges(p); let k = 0, id = null;
+      for (const s of p.pos || []) { while (k < p.targets.length && p.targets[k].t <= s.t + 200) id = p.targets[k++].id; const e = edge[id], d = e && dist(id, s.x, s.y, s.t); if (!d || d > e - 1) continue; const prev = before(s.t), next = far.find(c => c.begin > s.t), a = Math.max(prev?.t ?? 0, s.t - STEP), b = Math.min(next?.begin ?? p.dur, s.t + STEP); if (b <= a) continue;
+        const trip = out.find(z => z.first > s.t && z.to === (next?.begin ?? p.dur)), over = out.find(z => a < z.b && b > z.a);      // already on the way in, or just too close
+        if (trip) { trip.a = Math.min(trip.a, a); trip.from = Math.min(trip.from, a); } else if (over) { over.b = Math.max(over.b, b); over.to = Math.max(over.to, b); } else out.push({ a, b, to: b, first: null, last: null, from: a }); }
+    }
+    out.sort((x, y) => x.a - y.a); known.set(p, out); return out;
+  }
+
   /* ---- weaving ---- */
-  const SHOT = /^(Aimed Shot|Multi-Shot)$/, IN = new Set(['Raptor Strike', 'Mongoose Bite', 'Wing Clip', 'Strider Kick', 'Counterattack']);
   const BEST = 1300;                                     // the simulated Hunter swings about this long after Auto Shot fires
+  const LATE = 300;                                      // a shot kept waiting less than this is just reaction time
   const lastIn = (l, t) => { let r = null; for (const x of l) if (x < t) r = x; else break; return r; };
   function weave(p) {
     if (p.cls !== 'Hunter') return null;
     const own = p.casts.filter(c => !c.pet).map(c => ({ ...c, k: base(c.key) })).sort((x, y) => x.t - y.t), at = f => own.filter(f).map(c => c.t), auto = at(c => c.k === 'Auto Shot'), raptor = at(c => c.k === 'Raptor Strike'), shots = at(c => SHOT.test(c.k)), arcane = at(c => c.k === 'Arcane Shot'), melee = own.filter(c => IN.has(c.k));
     const trips = []; for (const c of melee) { const l = trips[trips.length - 1]; if (l && c.t - l.b < 3000) { l.b = c.t; l.did.push(c.k); } else trips.push({ a: c.t, b: c.t, did: [c.k] }); }
     if (trips.length < 3 || auto.length < 5) return null;
-    const ready = (l, t, cd) => { const x = lastIn(l, t); return x == null || t - x >= cd; }, hits = p.dmg.filter(e => !e.pet && e.key === 'Auto Shot'), each = avg(hits.map(e => e.amt)), usual = med(auto.slice(1).map((t, i) => t - auto[i]));
-    for (const x of trips) { const f = lastIn(auto, x.a + 1); x.wait = f != null && x.a - f < 5000 ? x.a - f : null; x.up = [ready(shots, x.a, 6000) && 'Aimed Shot or Multi-Shot', ready(arcane, x.a, 6000) && 'Arcane Shot'].filter(Boolean); x.bare = !x.did.some(k => k !== 'Raptor Strike') && !own.some(c => !C.isOffGcd(c.k) && !c.auto && c.t > x.a - 1500 && c.t < x.a + 1200); x.cost = x.wait > BEST ? (x.wait - BEST) / usual * each : 0; }
-    const aimed = own.filter(c => c.k === 'Aimed Shot'), slow = aimed.filter(c => ready(raptor, c.begin, 6000)), waits = trips.map(x => x.wait).filter(x => x != null);
-    return { trips, early: trips.filter(x => x.up.length), bare: trips.filter(x => x.bare), aimed: aimed.length, slow: slow.map(c => c.begin), multi: own.filter(c => c.k === 'Multi-Shot').length, wait: med(waits), late: trips.filter(x => x.wait > BEST + 300), lateCost: sum(trips.map(x => x.cost)), usual, autos: auto.length, min: p.dur / 60000 };
+    const hits = p.dmg.filter(e => !e.pet && e.key === 'Auto Shot'), each = avg(hits.map(e => e.amt)), usual = med(auto.slice(1).map((t, i) => t - auto[i])), Z = zones(p);
+    const worth = (f, n, cd) => n ? sum(p.dmg.filter(e => !e.pet && f(base(e.key))).map(e => e.amt)) / n / cd : 0, cdA = cooldown('Arcane Shot', p);      // damage lost for each ms it waits
+    const kinds = [['Aimed Shot or Multi-Shot', shots, 6000, worth(k => SHOT.test(k), shots.length, 6000)], ['Arcane Shot', arcane, cdA, worth(k => k === 'Arcane Shot', arcane.length, cdA)]].filter(k => k[1].length);
+    for (const x of trips) {
+      const f = lastIn(auto, x.a + 1), z = Z.find(v => v.first != null && x.a >= v.a && x.a <= v.b) || { a: x.a - STEP, b: x.b + LEAVE }; x.wait = f != null && x.a - f < 5000 ? x.a - f : null; x.out = z.b - z.a;
+      const busy = own.filter(c => !c.auto && !C.isOffGcd(c.k) && c.t <= z.a).pop(), free = busy ? Math.max(busy.begin + 1500, busy.t) : 0, dry = own.filter(c => c.mana != null && c.t <= z.a).pop()?.mana < .1;
+      x.up = []; x.back = []; x.lost = 0; x.earlyCost = 0; x.lateCost = 0;
+      if (x.out <= 10000 && !dry) for (const [n, l, cd, v] of kinds) { const u = lastIn(l, z.a + 1), r = u == null ? 0 : u + cd, w = Math.max(0, z.b - Math.max(r, z.a, free)), soon = r <= (z.first ?? x.a); if (r <= z.a || soon && w > LATE) x.up.push([n, w]); else if (w > LATE) x.back.push([n, w]); else continue; x.lost += w; x[soon ? 'earlyCost' : 'lateCost'] += w * v; }
+      x.bare = !x.did.some(k => k !== 'Raptor Strike') && !own.some(c => !C.isOffGcd(c.k) && !c.auto && c.t > x.a - 1500 && c.t < x.a + 1200); x.cost = x.wait > BEST ? (x.wait - BEST) / usual * each : 0;
+    }
+    const aimed = own.filter(c => c.k === 'Aimed Shot'), slow = aimed.filter(c => { const r = lastIn(raptor, c.begin); return r == null || c.begin - r >= 6000; }), waits = trips.map(x => x.wait).filter(x => x != null);
+    return { trips, early: trips.filter(x => x.up.length), back: trips.filter(x => x.back.length), bare: trips.filter(x => x.bare), lost: sum(trips.map(x => x.lost)), earlyCost: sum(trips.map(x => x.earlyCost)), backCost: sum(trips.map(x => x.lateCost)), out: med(trips.map(x => x.out)), aimed: aimed.length, slow: slow.map(c => c.begin), multi: own.filter(c => c.k === 'Multi-Shot').length, wait: med(waits), late: trips.filter(x => x.wait > BEST + 300), lateCost: sum(trips.map(x => x.cost)), usual, autos: auto.length, min: p.dur / 60000 };
   }
   // The same numbers added up over several fights.
   function weaves(l) {
     const w = l.filter(Boolean); if (!w.length) return null; const n = f => sum(w.map(f));
-    return { trips: n(x => x.trips.length), early: n(x => x.early.length), bare: n(x => x.bare.length), aimed: n(x => x.aimed), slow: n(x => x.slow.length), multi: n(x => x.multi), wait: med(w.flatMap(x => x.trips.map(t => t.wait)).filter(x => x != null)), lateCost: n(x => x.lateCost), min: n(x => x.min) };
+    return { trips: n(x => x.trips.length), early: n(x => x.early.length), back: n(x => x.back.length), lost: n(x => x.lost), out: med(w.flatMap(x => x.trips.map(t => t.out))), bare: n(x => x.bare.length), aimed: n(x => x.aimed), slow: n(x => x.slow.length), multi: n(x => x.multi), wait: med(w.flatMap(x => x.trips.map(t => t.wait)).filter(x => x != null)), lateCost: n(x => x.lateCost), min: n(x => x.min) };
   }
-
   // One fight's weaving in a few numbers, small enough to keep for every log in a top 100.
-  const slim = w => w && { tpm: +(w.trips.length / w.min).toFixed(2), wait: w.wait, early: +(w.early.length / w.trips.length).toFixed(3), bare: +(w.bare.length / w.trips.length).toFixed(3), slow: w.aimed ? +(w.slow.length / w.aimed).toFixed(3) : null, multi: w.multi + w.aimed ? +(w.multi / (w.multi + w.aimed)).toFixed(3) : null };
+  const slim = w => w && { tpm: +(w.trips.length / w.min).toFixed(2), wait: w.wait, early: +(w.early.length / w.trips.length).toFixed(3), back: +(w.back.length / w.trips.length).toFixed(3), lost: Math.round(w.lost / w.min), out: Math.round(w.out), bare: +(w.bare.length / w.trips.length).toFixed(3), slow: w.aimed ? +(w.slow.length / w.aimed).toFixed(3) : null, multi: w.multi + w.aimed ? +(w.multi / (w.multi + w.aimed)).toFixed(3) : null };
 
   /* ---- plain advice from spells and talents ---- */
   function advice(p, s, w) {
@@ -102,7 +152,8 @@ const Hunter = (() => {
     if (up < .8 && p.dur > 30000) out.push({ dps: null, title: "Keep Hunter's Mark on the boss", text: `It was up ${Math.round(up * 100)}% of the time. It adds 90 ranged attack power${s?.talents?.has('Expose Prey') ? ', and Expose Prey can only light up Mongoose Bite on a marked target' : ''}.` });
     if (w) {
       if (w.lateCost / span >= 1) out.push({ dps: w.lateCost / span, title: 'Walk in sooner after Auto Shot', text: `Your swing usually landed ${(w.wait / 1000).toFixed(1)} s after Auto Shot. About ${BEST / 1000} s is possible. Your swing restarts the Auto Shot timer, so every late swing delays the next shot.` });
-      if (w.early.length > w.trips.length * .2) out.push({ dps: null, title: 'Shoot before you walk in', text: `${w.early.length} of ${w.trips.length} trips into melee started with a shot off cooldown.`, at: w.early.map(x => x.a) });
+      if (w.early.length > w.trips.length * .1 && w.earlyCost / span >= .5) out.push({ dps: w.earlyCost / span, title: 'Shoot before you walk in', text: `On ${w.early.length} of ${w.trips.length} trips a shot was ready before you even swung, and it had to wait until you were back in range. Use every shot first. If one is under a second from ready, wait for it, then go in.`, at: w.early.map(x => x.a) });
+      if (w.back.length > w.trips.length * .1 && w.backCost / span >= .5) out.push({ dps: w.backCost / span, title: 'Walk out before your shots come back', text: `On ${w.back.length} of ${w.trips.length} trips a shot came off cooldown after your swing, ${(avg(w.back.map(x => Math.max(...x.back.map(b => b[1])))) / 1000).toFixed(1)} s before you were back. Crossing the dead zone takes about a second, so start walking that much earlier.`, at: w.back.map(x => x.a) });
       if (w.slow.length > w.aimed * .3 && w.slow.length > 2) out.push({ dps: null, title: 'Use Multi-Shot when Raptor Strike is ready', text: `${w.slow.length} of ${w.aimed} Aimed Shots started while Raptor Strike was ready. Multi-Shot keeps you still for under half a second, so you can walk in sooner.`, at: w.slow });
       if (w.bare.length > 2) out.push({ dps: null, title: 'Use Wing Clip in melee', text: `On ${w.bare.length} trips you only swung, with the global cooldown free. When Mongoose Bite isn't lit and your trap is on cooldown, Wing Clip can still set off Windfury and similar effects${s?.talents?.has('Resourcefulness') === 2 ? '. With Resourcefulness it costs about 32 mana' : ''}.`, at: w.bare.map(x => x.a) });
     }
@@ -114,16 +165,20 @@ const Hunter = (() => {
   const rows = [
     { k: 'tpm', name: 'Trips into melee a minute', why: 'More trips mean more Raptor Strikes, as long as your shots don\'t wait.', show: w => one(w.trips / w.min), fmt: one, aim: { off: (m, r) => m < r.lo * .95, title: 'Weave into melee more often', say: (m, r) => `Goal: ${one(r.med)} trips a minute. You: ${one(m)}.` } },
     { k: 'wait', name: 'Auto Shot to melee swing', why: `About ${BEST / 1000} s is possible. Your swing restarts the Auto Shot timer.`, show: w => w.wait == null ? null : secs(w.wait), fmt: secs, aim: { off: (m, r) => m > r.hi + 100, title: 'Swing sooner after Auto Shot', say: (m, r) => `Goal: ${secs(r.med)}. You: ${secs(m)}.` } },
-    { k: 'early', name: 'Trips with a shot still ready', why: 'Shoot first, then walk in while the shots are on cooldown.', show: w => of(w.early, w.trips), fmt: pct, aim: { off: (m, r) => m > r.hi + .05, title: 'Shoot before you walk in', say: (m, r) => `You left a shot ready on ${pct(m)} of your trips. They do on ${pct(r.med)}.` } },
+    { k: 'early', name: 'Trips with a shot ready before the swing', why: 'Use every shot first, then go in. If one is under a second from ready, wait for it.', show: w => of(w.early, w.trips), fmt: pct, aim: { off: (m, r) => m > r.hi + .05, title: 'Shoot before you walk in', say: (m, r) => `A shot was ready before your swing on ${pct(m)} of your trips. Theirs: ${pct(r.med)}.` } },
+    { k: 'back', name: 'Trips where a shot came back too soon', why: 'It came back after your swing but before you were in range again. Start walking out about a second sooner.', show: w => of(w.back, w.trips), fmt: pct, aim: { off: (m, r) => m > r.hi + .05, title: 'Walk out before your shots come back', say: (m, r) => `A shot came back while you were still in on ${pct(m)} of your trips. Theirs: ${pct(r.med)}.` } },
+    { k: 'lost', name: 'Time your shots sat ready out of range', why: 'A minute, adding Arcane Shot to Aimed and Multi-Shot. Being out of range costs nothing while they\'re all on cooldown.', show: w => secs(w.lost / w.min), fmt: secs, aim: { off: (m, r) => m > r.hi + 500, title: 'Keep shots from waiting while you weave', say: (m, r) => `Theirs wait ${secs(r.med)} a minute. Yours wait ${secs(m)}.` } },
+    { k: 'out', name: 'Time out of range on each trip', why: 'From leaving shooting range to being able to shoot again. The dead zone takes about a second to cross each way.', show: w => secs(w.out), fmt: secs },
     { k: 'slow', name: 'Aimed Shots with Raptor Strike ready', why: 'Multi-Shot lets you walk in sooner. They share a cooldown.', show: w => of(w.slow, w.aimed), fmt: pct },
     { k: 'bare', name: 'Trips where only a swing was used', why: 'Mongoose Bite, a trap or Wing Clip would have fitted in.', show: w => of(w.bare, w.trips), fmt: pct },
     { k: 'multi', name: 'Multi-Shot instead of Aimed Shot', why: 'Multi-Shot\'s share of the two. The shorter cast lets you walk in sooner.', show: w => w.multi + w.aimed ? pct(w.multi / (w.multi + w.aimed)) : null, fmt: pct, aim: { off: (m, r) => m < r.lo - .05, title: 'Swap some Aimed Shots for Multi-Shot', say: (m, r) => `Multi-Shot is ${pct(r.med)} of their Aimed Shot and Multi-Shot casts, and ${pct(m)} of yours. The shorter cast lets them walk in sooner.` } }
   ];
-  const log = w => ({ title: 'Every trip into melee', head: ['Time', 'After Auto Shot', 'Shots left ready', 'Used in melee'], rows: w.trips.map(t => [C.clock(t.a), { t: t.wait == null ? '–' : secs(t.wait), bad: t.wait > BEST + 700 }, { t: t.up.length ? t.up.join(', ') : 'None', bad: !!t.up.length }, [...new Set(t.did)].join(', ')]) });
+  const waited = l => l.length ? l.map(([n, v]) => `${n}, ${secs(v)}`).join('; ') : 'None';
+  const log = w => ({ title: 'Every trip into melee', note: 'The seconds are how long each shot sat ready before you could be back in range.', head: ['Time', 'Out of range', 'After Auto Shot', 'Ready before your swing', 'Back before you were out', 'Used in melee'], rows: w.trips.map(t => [C.clock(t.a), secs(t.out), { t: t.wait == null ? '–' : secs(t.wait), bad: t.wait > BEST + 700 }, { t: waited(t.up), bad: !!t.up.length }, { t: waited(t.back), bad: !!t.back.length }, [...new Set(t.did)].join(', ')]) });
   return { cls: 'Hunter', tab: 'Weaving', cost: 'Mana', only: 'You didn\'t step into melee often enough in this fight to judge your weaving.',
-    intro: 'Shoot from about 13 yards. Walk in as soon as Auto Shot fires, once your shots are on cooldown. Swing, then walk straight back out. This covers the whole fight, and walking time isn\'t counted as a missed cast.',
+    intro: 'Shoot from about 13 yards. Once every shot is on cooldown, walk in as soon as Auto Shot fires, swing, and be back in range as the shots return. You can\'t cast in the dead zone, so time there isn\'t counted as a gap. Shots left ready meanwhile are. This covers the whole fight.',
     sheetNote: s => `your weapon, ${C.f0(s.rap)} ranged attack power and your talents`, sheetHint: 'the wrong tracking or no Hunter\'s Mark',
     footnote: 'Serpent Sting and Immolation Trap show one tick. Multi-Shot shows one target, but damage a cast counts everything it hit, after armor and with crits. Auto Shot and Raptor Strike set the ammo and melee attack power the others use, so those two match closely by design. Raptor Strike\'s damage includes the normal swing it replaces. Volley\'s share of attack power isn\'t known well enough to predict.',
-    SPELLS, FOR, IDS, T, talents, textOf, sheet, tracking, weave, weaves, play: weave, add: weaves, rows, log, slim, advice, BEST };
+    SPELLS, FOR, IDS, T, talents, textOf, sheet, tracking, zones, reach, always, cooldown, shares, weave, weaves, play: weave, add: weaves, rows, log, slim, advice, BEST };
 })();
 if (typeof module !== 'undefined') module.exports = Hunter;
