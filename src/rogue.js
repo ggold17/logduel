@@ -2,7 +2,7 @@
    Rules and formulas come from the WoWSims Forever project (its Rogue rotation, and evidence notes EV-0086, EV-0192, EV-0222, EV-0263), read 24 December 2026.
    They haven't been checked against a Rogue log opened in LogDuel yet. */
 const Rogue = (() => {
-  const D = typeof RogueData !== 'undefined' ? RogueData : require('./rogue-data.js'), C = typeof Core !== 'undefined' ? Core : require('./core.js'), TA = typeof Talents !== 'undefined' ? Talents : require('./talents.js');
+  const D = typeof RogueData !== 'undefined' ? RogueData : require('./rogue-data.js'), C = typeof Core !== 'undefined' ? Core : require('./core.js'), TA = typeof Talents !== 'undefined' ? Talents : require('./talents.js'), { beat, secs } = typeof Rows !== 'undefined' ? Rows : require('./rows.js');
   const W = typeof Weapons !== 'undefined' ? Weapons : require('./weapons.js'), R = typeof Rotation !== 'undefined' ? Rotation : require('./rotation.js');
   const { T, IDS, textOf, read: talents } = TA.from(D, { A: 'Assassination', C: 'Combat', S: 'Subtlety' });
   const sum = a => a.reduce((x, y) => x + y, 0), avg = a => a.length ? sum(a) / a.length : 0, med = a => a.length ? C.median(a) : null, base = C.base, { clock, pct, f0 } = C;
@@ -38,13 +38,14 @@ const Rogue = (() => {
   const hasOf = p => { const t = talents(p.tree); return n => t?.has(n) || 0; };
   function costOf(p) {
     const has = hasOf(p);
-    return k => { const e = SPELLS[k]?.energy; if (e == null) return { 'Blade Flurry': 25, Kick: 25, Feint: 20, Gouge: 45, 'Kidney Shot': 25 }[k] ?? null;
+    return k => { const e = SPELLS[k]?.energy; if (e == null) return { 'Blade Flurry': 25, Kick: 25, Feint: 20, Gouge: 45, 'Kidney Shot': 25, 'Restore Energy': 0 }[k] ?? null;
       return e - (/^(Sinister Strike|Hemorrhage)$/.test(k) ? [0, 3, 5][has('Efficient Strikes')] : k === 'Eviscerate' ? 15 * has('Flawless Execution') : k === 'Garrote' ? 10 * has('Dirty Deeds') : k === 'Expose Armor' ? 5 * has('Improved Expose Armor') : 0); };
   }
   // What the ability gives back at once. Shank always does.
-  const backOf = p => { const has = hasOf(p); return k => k === 'Shank' ? 25 + 3 * has('Flash of Steel') : 0; };
+  const TEA = 'Restore Energy';                          // what a log calls Thistle Tea
+  const backOf = p => { const has = hasOf(p); return k => k === 'Shank' ? 25 + 3 * has('Flash of Steel') : k === TEA ? 100 : 0; };
   function cooldown(k, p) {
-    const has = hasOf(p), l = { Shank: 10000 - 400 * has('Flash of Steel'), 'Ghostly Strike': 20000, 'Death Mark': 10000, Kick: 10000, Feint: 10000, 'Adrenaline Rush': 300000, 'Blade Flurry': 120000, 'Cold Blood': 180000, Premeditation: 120000, Preparation: 600000, Vanish: 300000 - 45000 * has('Elusiveness') };
+    const has = hasOf(p), l = { Shank: 10000 - 400 * has('Flash of Steel'), 'Ghostly Strike': 20000, 'Death Mark': 10000, Kick: 10000, Feint: 10000, 'Adrenaline Rush': 300000, 'Blade Flurry': 120000, 'Cold Blood': 180000, Premeditation: 120000, Preparation: 600000, 'Kidney Shot': 20000, Gouge: 10000, [TEA]: 300000, Vanish: 300000 - 45000 * has('Elusiveness') };
     return l[k] ?? (SPELLS[k] && k !== 'Riposte' ? 0 : null);
   }
   // For the Rotation tab: energy is only wasted while you sit at full, so that's where the missed casts are.
@@ -86,12 +87,14 @@ const Rogue = (() => {
     const cover = (k, every) => C.clip(C.union((by[k] || []).filter(e => e.tick).map(e => [e.t - every - 150, e.t])), 0, end);
     const slices = n('Slice and Dice').length, wantS = t && !has('Death Mark') ? true : slices >= 3, sB = bandsOf('Slice and Dice'), sUp = C.length(sB);
     const white = (by.Melee || []), inS = white.filter(e => sB.some(([a, b]) => e.t >= a && e.t <= b)), sLost = sUp > 8000 ? (end - sUp) * sum(inS.map(e => e.amt)) / sUp * .3 / 1.3 : 0;
-    const ruptures = n('Rupture').length, wantR = t ? !has('Flawless Execution') && (has('Blood Splatter') > 0 || has('Serrated Blades') > 0) : ruptures >= 2, garrotes = n('Garrote').length, wantG = t ? has('Ghostly Strike') > 0 : false;
+    const ruptures = n('Rupture').length, wantR = t ? !has('Flawless Execution') && (has('Blood Splatter') > 0 || has('Hemorrhage') > 0) : ruptures >= 2, garrotes = n('Garrote').length, wantG = t ? has('Ghostly Strike') > 0 : false;
 
     const room = cd => Math.floor(end / cd) + 1, shankCd = cooldown('Shank', p), pays = (by['Death Mark'] || []).filter(e => e.amt > 0);
     // Only an enemy in front of you can parry.
     const melee = hits.filter(e => !e.tick && !SPELLS[e.k]?.poison && (e.k === 'Melee' || SPELLS[e.k])), parried = melee.filter(e => e.hit === 8);
     const typical = k => avg(melee.filter(e => e.k === k && !e.miss).map(e => e.amt));
+    // Reach: any swing or strike shows you were next to something.
+    const near2 = beat(melee.map(e => e.t), end, { late: 3, floor: 200, slack: 2000 }), rush = n('Adrenaline Rush').filter(c => c.energy).map(c => ({ t: c.t, now: c.energy.now })), tea = n(TEA);
     const CDS = [['Adrenaline Rush', 300000], ['Blade Flurry', 120000], ['Cold Blood', 180000], ['Premeditation', 120000], ['Preparation', 600000], ['Vanish', cooldown('Vanish', p)]];
     const cds = CDS.filter(([k]) => k === 'Vanish' || (t ? has(k) : n(k).length)).map(([k, cd]) => ({ k, n: n(k).length, first: n(k)[0]?.t ?? null, room: room(cd) }));
     const after = (c, ms) => own.filter(x => x.t > c.t && x.t <= c.t + ms && SPELLS[x.k]);
@@ -104,6 +107,7 @@ const Rogue = (() => {
       parry: { n: parried.length, of: melee.length }, parryLost: sum(parried.map(e => typical(e.k))), cds,
       ghosts: n('Ghostly Strike').filter(c => !avoided(c) && c.t < end - MIN_LEFT && !after(c, 7300).some(x => /^(Garrote|Ambush)$/.test(x.k))).map(c => c.t),
       cold: n('Cold Blood').filter(c => /^(Sinister Strike|Backstab)$/.test(after(c, 20000).find(x => /^(Sinister Strike|Backstab|Ambush|Eviscerate|Mutilate)$/.test(x.k))?.k || '')).map(c => c.t),
+      near2, reach: near2?.up || null, rush, tea: { n: tea.length, room: Math.floor(end / 300000) + 1 }, teaFull: tea.filter(c => c.energy && c.energy.now > 40).map(c => c.t), white: sum(white.map(e => e.amt)),
       poisoned: hits.some(e => /Poison/.test(e.k)), evis: n('Eviscerate').filter(c => c.t < end - 10000).length
     };
   }
@@ -112,9 +116,9 @@ const Rogue = (() => {
   // The same numbers added up over several fights.
   function add(l) {
     const w = l.filter(Boolean); if (!w.length) return null; const n = f => sum(w.map(f)), two = (k, a, b) => { const x = w.map(v => v[k]).filter(Boolean); return x.length ? { [a]: sum(x.map(v => v[a])), [b]: sum(x.map(v => v[b])) } : null; };
-    return { min: n(x => x.min), seen: w.some(x => x.seen), lost: n(x => x.lost), over: n(x => x.over), points: w.flatMap(x => x.points), snd: two('snd', 'up', 'of'), rup: two('rup', 'up', 'of'), gar: two('gar', 'up', 'of'), shank: two('shank', 'n', 'room'), mark: two('mark', 'n', 'room'), parry: two('parry', 'n', 'of') };
+    return { min: n(x => x.min), seen: w.some(x => x.seen), lost: n(x => x.lost), over: n(x => x.over), points: w.flatMap(x => x.points), snd: two('snd', 'up', 'of'), rup: two('rup', 'up', 'of'), gar: two('gar', 'up', 'of'), shank: two('shank', 'n', 'room'), reach: two('reach', 'up', 'of'), tea: two('tea', 'n', 'room'), mark: two('mark', 'n', 'room'), parry: two('parry', 'n', 'of') };
   }
-  const slim = w => w && { lost: w.seen ? +(w.lost / w.min).toFixed(1) : null, snd: r3(w.snd && share(w.snd.up, w.snd.of)), rup: r3(w.rup && share(w.rup.up, w.rup.of)), gar: r3(w.gar && share(w.gar.up, w.gar.of)), shank: r3(share(w.shank.n, w.shank.room)), mark: r3(w.mark && share(w.mark.n, w.mark.room)),
+  const slim = w => w && { lost: w.seen ? +(w.lost / w.min).toFixed(1) : null, snd: r3(w.snd && share(w.snd.up, w.snd.of)), rup: r3(w.rup && share(w.rup.up, w.rup.of)), gar: r3(w.gar && share(w.gar.up, w.gar.of)), shank: r3(share(w.shank.n, w.shank.room)), reach: r3(w.reach && share(w.reach.up, w.reach.of)), tea: r3(w.tea && share(w.tea.n, w.tea.room)), mark: r3(w.mark && share(w.mark.n, w.mark.room)),
     points: w.points.length ? +avg(w.points.map(f => f.cp)).toFixed(2) : null, over: +(w.over / w.min).toFixed(2), parry: r3(share(w.parry.n, w.parry.of)) };
   const r3 = v => v == null ? null : +v.toFixed(3);
 
@@ -126,6 +130,8 @@ const Rogue = (() => {
     { k: 'gar', name: 'Garrote running', why: 'Ghostly Strike lets you put it back on without Stealth. Death Mark counts it double.', show: up('gar'), fmt: pct, aim: more('Keep Garrote running', ' of the fight') },
     { k: 'shank', name: 'Shanks', why: 'Used, out of the most that would fit. It gives energy back, so press it whenever your bar has room.', show: w => w.shank.room ? `${w.shank.n} of ${w.shank.room}` : null, fmt: pct, aim: more('Press Shank more often', ' of the uses that fit') },
     { k: 'mark', name: 'Death Marks', why: 'Used, out of the most that would fit.', show: w => w.mark ? `${w.mark.n} of ${w.mark.room}` : null, fmt: pct, aim: more('Press Death Mark more often', ' of the uses that fit') },
+    { k: 'tea', name: 'Thistle Teas', why: 'Used, out of the most that would fit. 100 energy at once, every 5 minutes. Drink it when you\'re nearly empty.', show: w => w.tea?.room ? `${w.tea.n} of ${w.tea.room}` : null, fmt: pct, aim: more('Drink Thistle Tea', ' of the uses that fit') },
+    { k: 'reach', name: 'Time in reach', why: 'Worked out from the space between your hits. Energy keeps coming while you\'re away, but your swings and poisons stop.', show: up('reach'), fmt: pct, aim: more('Stay in reach', ' of the fight') },
     { k: 'points', name: 'Combo points on each finisher', why: 'On average, leaving out Slice and Dice.', show: w => w.points.length ? one(avg(w.points.map(f => f.cp))) : null, fmt: one, aim: { off: (m, r) => m < r.lo - .2, title: 'Build more combo points before you finish', say: (m, r) => `They spend ${one(r.med)} at a time. You spend ${one(m)}.` } },
     { k: 'over', name: 'Combo points wasted', why: 'A minute, at the least. Points gained while you already had 5.', show: w => one(w.over / w.min), fmt: one },
     { k: 'parry', name: 'Attacks parried', why: 'Only an enemy in front of you can parry, so this should be close to zero.', show: w => w.parry.of ? pct(w.parry.n / w.parry.of) : null, fmt: pct }
@@ -170,6 +176,10 @@ const Rogue = (() => {
     if (w.over > 2) tell(null, 'Finish before you go past 5 points', `At least ${plural(w.over, 'combo point')} went to waste because you already had 5.`, w.fin.filter(f => f.over).map(f => f.t));
     if (w.early.length > 1) tell(null, 'Let Slice and Dice run out', `You renewed it early ${w.early.length} times. Those points would have been worth more in a damage finisher.`, w.early.map(f => f.t));
     if (w.parry.n > 2 && w.parry.n / w.parry.of > .01) tell(each(w.parryLost), 'Stay behind the target', `${w.parry.n} of your attacks were parried, which only happens from the front.`);
+    if (w.near2 && w.near2.lost / w.end > .08) tell(each(w.white * w.near2.lost / Math.max(1, w.end - w.near2.lost)), 'Stay in reach', `You hit nothing for ${secs(w.near2.lost)} in all. Some of that may be the fight's mechanics. The figure counts only the normal swings.`, w.near2.out.slice(0, 5).map(o => o[0]));
+    const full2 = w.rush.filter(r => r.now > 60); if (full2.length) tell(null, 'Press Adrenaline Rush at low energy', `You had ${f0(full2[0].now)} energy when you pressed it. At 50 or less, with Slice and Dice up, none of the extra energy overflows.`, full2.map(r => r.t));
+    if (w.seen && !w.tea.n && w.end > 60000) tell(each(100 * w.worth), 'Drink Thistle Tea', 'It gives 100 energy at once and you never used one. Drink it when you\'re almost out of energy. It comes back in 5 minutes.');
+    if (w.teaFull.length) tell(null, 'Drink Thistle Tea when you\'re empty', 'You still had more than 40 energy, so part of it overflowed.', w.teaFull);
     if (w.cold.length) tell(null, 'Save Cold Blood for Eviscerate', `${plural(w.cold.length, 'Cold Blood')} went into a combo point builder. A guaranteed crit is worth most on a full Eviscerate.`, w.cold);
     for (const c of w.cds) if (/Adrenaline|Flurry|Cold|Premed/.test(c.k) && w.end > 45000 && c.n < Math.max(1, Math.floor(c.room * .75))) tell(null, c.n ? `Use ${c.k} more often` : `Use ${c.k}`, c.n ? `You ${used(c.n)} and ${c.room} would fit.` : 'You have the talent and never pressed it.');
     if (!w.poisoned) tell(null, 'Poison your weapons', 'This log shows no poison damage at all.');

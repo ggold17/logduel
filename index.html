@@ -113,7 +113,7 @@ table{border-collapse:collapse;width:100%}th{font-weight:600;color:var(--soft);f
   <p class="soft small" id="f-help"></p><div id="fr" aria-live="polite"></div>
 </div>
 </section>
-<p class="small soft wrap" id="ver">Version b25036e</p>
+<p class="small soft wrap" id="ver">Version bd30120</p>
 </main>
 <div id="pop" hidden></div>
 <script>
@@ -507,6 +507,7 @@ const Core = (() => {
     if (low(you) - low(them) > 0.08) add(todo, { tab: 'casts', title: 'You ran low on mana', text: `${pct(low(you))} of your casts came with under 10% mana, against ${pct(low(them))} of theirs.` });
 
     if (P.spec && Q.spec && P.spec !== Q.spec || P.cls !== Q.cls) add(notes, { text: `You're comparing ${P.spec} ${P.cls} with ${Q.spec} ${Q.cls}, so expect different abilities.` });
+    const [mp, mq] = [P, Q].map(p => classes().of(p)); if (P.cls === Q.cls && mp?.how && mq?.how && mp !== mq) add(notes, { text: `You ${mp.how[0]} and ${who} ${mq.how[1]}. Those are different ways to play a ${P.cls}, so the checks for your own style are left out here. Compare with someone who plays like you to see them.` });
     if (Math.max(P.dur, Q.dur) / Math.min(P.dur, Q.dur) > 1.2) add(notes, { text: `One fight lasted ${clock(P.dur)} and the other ${clock(Q.dur)}. Shorter fights favour cooldowns, so try the shared length too.` });
     if (P.kill !== Q.kill) add(notes, { text: 'One of these is a kill and the other is a wipe.' });
     const lvl = p => { const g = p.gear.filter(x => x?.ilvl > 1); return g.length ? sum(g.map(x => x.ilvl)) / g.length : null; };
@@ -863,7 +864,7 @@ const Rotation = (() => {
       const mine = val[i], out = {};
       for (const [k, x] of Object.entries(mine)) {
         const y = val[1 - i][k], v = x.n < 3 && y?.n >= 3 && P.cls === Q.cls ? y.v : x.v, every = Math.max(cd[k] || 0, dot[k] || 0);
-        const situational = !m?.always?.(base(k)) && (REACTIVE.has(base(k)) || P.cls === 'Hunter' && MELEE.has(base(k)) || !!wait[k] && (wait[k].w > Math.max(3500, .5 * cd[k]) || wait[k].first > .35));
+        const situational = !m?.always?.(base(k)) && (REACTIVE.has(base(k)) || P.cls === 'Hunter' && MELEE.has(base(k)) && !!classes().of(sides[i])?.zones || !!wait[k] && (wait[k].w > Math.max(3500, .5 * cd[k]) || wait[k].first > .35));
         out[k] = { ...x, v, every, cd: cd[k] || 0, dot: dot[k] || 0, known: cd[k] != null || !!dot[k], situational, share: share[k] || [], offGcd: !x.occ };
       }
       const fill = Math.max(0, ...Object.values(out).filter(x => x.known && !x.every && x.n >= 3 && x.occ).map(x => x.v / x.occ));
@@ -896,8 +897,8 @@ const Rotation = (() => {
     let at = 0, away = 0, empty = 0, woven = 0, resting = 0; const filler = fill > 0 || Z.length > 0 || energy; const swing = Object.keys(facts).find(k => base(k) === 'Raptor Strike');
     // Takes out the time a Hunter spent out of shooting range, and any time around it with no shot ready. What's left could have been a cast.
     const reachable = (a, b) => { let l = [[a, b]]; for (const z of Z) { if (z.from >= b || z.to <= a) continue; const s = Math.max(a, z.from), x = far.some(k => isUp(k, s + 300)) ? z.a : z.from, y = Math.min(z.to, Math.max(z.b, Math.min(...far.map(k => readyAt(k, z.b))))); l = l.flatMap(([c, d]) => x >= d || y <= c ? [[c, d]] : [[c, x], [y, d]].filter(([e, f]) => f > e)); } woven += b - a - sum(l.map(([c, d]) => d - c)); return l; };
-    // With few buttons a long gap doesn't mean you'd left: swings and casts off the global cooldown show you were still there.
-    const signs = filler || heal ? [] : sorted([...off.map(c => c.t), ...p.dmg.filter(e => e.key === 'Melee' && !e.pet).map(e => e.t)]), there = (a, b) => { const l = [a, ...signs.filter(t => t > a && t < b), b]; return l.length > 2 && l.every((t, i) => !i || t - l[i - 1] < AWAY * .8); };
+    // With few buttons a long gap doesn't mean you'd left: swings, auto shots and casts off the global cooldown show you were still there.
+    const signs = filler || heal ? [] : sorted([...off.map(c => c.t), ...p.casts.filter(c => c.auto && !c.pet).map(c => c.t), ...p.dmg.filter(e => e.key === 'Melee' && !e.pet).map(e => e.t)]), there = (a, b) => { const l = [a, ...signs.filter(t => t > a && t < b), b]; return l.length > 2 && l.every((t, i) => !i || t - l[i - 1] < AWAY * .8); };
     // How many casts really fit in a gap when there's nothing to fill it with: only what was off cooldown.
     const fit = (a, b) => sum(best(far).map(k => { const r = Math.max(a, readyAt(k, a)); return r < b - 300 ? Math.floor((b - r - 1) / Math.max(gcd, facts[k].every)) + 1 : 0; }));
     for (const c of [...on, { begin: p.dur, end: p.dur, last: true }]) {
@@ -954,7 +955,7 @@ const Rotation = (() => {
     }
 
     // 5. Auto attacks held up, and the cast that did it.
-    for (const k of heal ? [] : p.cls === 'Hunter' ? ['Auto Shot'] : ['Melee']) {
+    for (const k of heal || p.cls === 'Hunter' && !own1.zones && own1.id === 'Hunter Melee' ? [] : p.cls === 'Hunter' ? ['Auto Shot'] : ['Melee']) {
       const hits = p.dmg.filter(e => e.key === k && !e.pet); let s = p.casts.filter(c => c.key === k && !c.pet).map(c => c.t); if (s.length < 5) s = hits.map(e => e.t);
       if (s.length < 5 || !hits.length || (k === 'Melee' && !energy && p.cls !== 'Paladin' && p.cls !== 'Shaman')) continue;
       const g = s.slice(1).map((x, i) => x - s[i]), m = C.median(g), avg = sum(hits.map(e => e.amt)) / hits.length;
@@ -1030,6 +1031,34 @@ if (typeof module !== 'undefined') module.exports = Talents;
    item ID: [lowest hit, highest hit, speed, kind], item level 45 and up. kind: 0 ranged, 1 one-handed, 2 two-handed, 'D' dagger. */
 const Weapons = {"647":[155,233,3.6,2],"754":[53,99,2.4,1],"809":[70,130,2.7,1],"810":[58,108,2.1,1],"811":[78,146,2.7,1],"812":[94,142,3.1,2],"871":[37,69,1.5,1],"943":[89,134,2.4,2],"944":[109,164,3.2,2],"1263":[158,238,3.5,2],"1604":[118,178,3.6,2],"1607":[141,213,3.8,2],"1608":[53,99,2.7,1],"1639":[85,128,2.8,2],"1680":[97,146,3.4,2],"1720":[109,165,3.4,2],"1721":[60,112,2.4,1],"1728":[96,178,2.9,1],"1994":[34,64,1.8,1],"2099":[66,124,2.9,0],"2100":[52,98,2.7,0],"2163":[49,91,1.8,"D"],"2164":[42,80,1.8,"D"],"2243":[33,62,1.6,1],"2244":[80,149,2.8,1],"2291":[136,205,3.6,2],"2801":[96,145,2,2],"2815":[40,75,1.9,1],"2824":[57,107,2.7,0],"2915":[151,227,3.8,2],"3208":[104,157,3.5,2],"4088":[29,55,1.5,"D"],"4089":[36,67,2.3,0],"4090":[37,69,1.7,1],"4091":[42,78,1.9,"D"],"4134":[48,73,2.3,2],"4987":[46,87,2.5,1],"5267":[43,81,1.5,"D"],"5616":[35,66,1.6,"D"],"6622":[81,151,2.8,1],"6660":[33,62,1.3,"D"],"7943":[46,87,2.5,1],"7944":[34,63,1.7,1],"7945":[49,93,2.6,1],"7946":[32,61,1.6,1],"7947":[36,67,1.7,"D"],"7954":[53,99,2.4,1],"7959":[128,193,3.7,2],"7960":[122,184,3.4,2],"7961":[36,68,1.6,1],"8190":[38,71,1.5,1],"8199":[90,136,3.1,2],"8708":[54,101,2.1,1],"9359":[49,91,2.3,1],"9372":[108,163,2.6,2],"9379":[39,74,1.7,1],"9412":[44,84,2.6,0],"9413":[126,190,3.7,2],"9416":[88,133,2.7,2],"9418":[133,200,3.9,2],"9419":[32,60,2.2,1],"9423":[79,119,2.5,2],"9465":[38,71,1.8,1],"9467":[40,76,1.8,"D"],"9475":[99,149,2.9,2],"9477":[118,178,3.4,2],"9478":[63,117,2.7,1],"9480":[100,151,3,2],"9481":[109,164,3.2,2],"9482":[56,85,2.3,2],"9511":[39,73,1.8,1],"9527":[59,90,2.7,2],"9639":[63,117,2.7,1],"9651":[59,111,2.7,1],"9683":[85,128,3.7,2],"9684":[51,95,2.4,1],"9686":[55,103,2.6,1],"10623":[47,88,2.1,1],"10624":[36,67,2.1,0],"10625":[32,60,1.4,"D"],"10626":[128,193,3.7,2],"10627":[112,168,3.4,2],"10628":[94,141,2.8,2],"10652":[88,133,2.8,2],"10696":[50,93,2,1],"10697":[37,70,1.5,"D"],"10698":[104,157,2.8,2],"10703":[35,66,1.9,"D"],"10744":[40,75,1.9,1],"10750":[40,75,1.6,"D"],"10797":[54,101,2.2,1],"10799":[106,159,3,2],"10803":[52,98,2.1,1],"10804":[47,89,1.9,1],"10805":[55,103,2.2,1],"10826":[68,103,3.1,2],"10828":[38,72,1.5,"D"],"10837":[62,116,2.4,1],"10838":[60,112,2.4,1],"10844":[94,142,3.4,2],"10847":[72,135,2.5,1],"11086":[44,83,1.9,1],"11120":[64,120,2.8,1],"11307":[43,80,2.8,0],"11308":[32,59,2,0],"11603":[33,62,1.4,1],"11607":[101,153,2.6,2],"11608":[140,211,3.7,2],"11628":[34,64,1.8,0],"11629":[44,82,2.3,0],"11635":[35,65,1.4,"D"],"11684":[73,136,2.4,1],"11702":[61,114,2.4,1],"11744":[38,72,1.5,1],"11750":[79,119,2.9,2],"11784":[39,73,2.4,1],"11786":[123,185,3.2,2],"11803":[123,185,3.2,2],"11805":[51,96,2,1],"11809":[127,191,3.3,2],"11816":[100,150,2.6,2],"11817":[67,125,2.6,1],"11856":[33,63,1.8,"D"],"11857":[65,99,3.1,2],"11863":[30,57,1.4,1],"11864":[87,131,2.7,2],"11902":[46,87,1.8,1],"11906":[48,90,2.1,1],"11907":[112,169,3.3,2],"11920":[57,106,2.2,1],"11921":[105,159,2.7,2],"11922":[26,49,1.5,"D"],"11923":[47,88,2.7,1],"11931":[149,225,3.7,2],"11932":[99,149,3.3,2],"11964":[36,68,1.6,1],"12000":[82,123,2.4,2],"12061":[60,112,2.4,1],"12062":[35,65,1.4,"D"],"12243":[108,162,2.9,2],"12463":[99,149,2.7,2],"12469":[82,124,2.5,2],"12527":[66,124,2.7,1],"12528":[122,184,3.4,2],"12531":[42,80,1.8,"D"],"12532":[97,146,3.4,2],"12535":[47,89,1.9,1],"12582":[49,93,1.8,"D"],"12583":[151,227,3.5,2],"12584":[138,207,2.9,1],"12590":[54,101,1.7,"D"],"12592":[166,250,3.5,2],"12621":[76,142,2.8,1],"12651":[77,117,3.2,0],"12653":[46,87,2.2,0],"12709":[37,70,1.3,"D"],"12764":[116,175,3.6,2],"12769":[100,151,2.7,2],"12772":[100,151,3,2],"12773":[43,81,1.9,1],"12774":[53,100,2.1,1],"12775":[121,183,3.5,2],"12776":[135,203,3.5,2],"12777":[62,116,2.4,1],"12781":[65,123,2.5,1],"12782":[131,197,3.3,2],"12783":[55,102,1.9,"D"],"12784":[153,256,3.8,2],"12790":[146,220,3.4,2],"12791":[51,95,2,"D"],"12792":[60,113,2.5,1],"12794":[46,86,1.6,1],"12795":[35,67,1.3,1],"12796":[163,246,3.8,2],"12797":[81,151,2.8,1],"12798":[69,129,2.4,1],"12802":[131,197,3.2,2],"12939":[52,97,1.8,1],"12940":[81,151,2.8,1],"12969":[155,233,3.6,2],"13000":[140,210,3.3,2],"13003":[123,185,3.2,2],"13006":[80,149,2.8,1],"13014":[46,87,1.9,1],"13015":[53,99,1.9,1],"13018":[127,191,3.8,2],"13021":[34,64,2,0],"13022":[53,100,2.7,0],"13023":[40,76,1.8,0],"13026":[57,107,2.7,1],"13027":[66,124,2.7,1],"13028":[59,110,2.1,1],"13035":[57,107,2.5,1],"13036":[71,132,2.7,1],"13039":[52,79,2.6,0],"13040":[71,108,3.1,0],"13043":[112,169,3.3,2],"13044":[121,182,3.1,2],"13046":[107,162,3.1,2],"13047":[147,221,3.7,2],"13052":[108,162,3,2],"13053":[115,173,2.8,2],"13055":[94,141,2.8,2],"13056":[108,162,2.8,2],"13059":[118,178,3.3,2],"13060":[90,136,2.2,2],"13139":[49,92,2.7,0],"13146":[48,89,2.3,0],"13161":[65,98,2.1,2],"13163":[140,210,3.3,2],"13167":[135,204,3.3,2],"13182":[55,103,2.1,1],"13183":[52,98,1.9,1],"13198":[49,93,1.8,1],"13204":[49,93,1.8,1],"13218":[45,84,1.6,"D"],"13246":[62,117,2.2,1],"13249":[94,142,3,2],"13262":[179,269,3,2],"13285":[159,239,4,2],"13286":[77,144,2.9,1],"13348":[163,246,3.8,2],"13349":[46,86,2.4,1],"13360":[29,54,1.5,"D"],"13361":[72,135,2.5,1],"13368":[40,74,1.4,"D"],"13372":[160,241,3.9,2],"13380":[63,118,2.9,0],"13393":[158,238,3.8,2],"13399":[51,96,1.8,1],"13401":[49,93,1.8,1],"13408":[42,78,1.6,1],"13474":[34,64,1.9,0],"13505":[171,257,3.6,2],"13937":[100,151,2.9,2],"13952":[16,65,2,1],"13953":[45,85,1.6,1],"13964":[30,57,1.6,"D"],"13982":[142,214,3.3,2],"13983":[144,217,3.4,2],"13984":[43,81,1.5,"D"],"14024":[39,73,1.4,"D"],"14487":[68,127,2.4,1],"14531":[137,206,3.4,2],"14541":[87,132,2.1,2],"14555":[41,77,1.3,"D"],"14576":[73,137,2.7,1],"15215":[46,87,2.5,1],"15216":[34,63,1.6,1],"15217":[45,84,2,1],"15218":[54,102,2.3,1],"15219":[39,73,1.6,1],"15220":[57,106,2.2,1],"15221":[59,111,2.2,1],"15227":[49,91,2.4,1],"15228":[62,115,2.8,1],"15229":[48,90,2.1,1],"15235":[42,78,2.1,1],"15236":[47,89,2.2,1],"15237":[59,111,2.6,1],"15238":[55,104,2.3,1],"15239":[51,95,2,1],"15240":[61,115,2.3,1],"15245":[33,62,1.6,"D"],"15246":[46,87,1.8,"D"],"15247":[45,85,1.7,"D"],"15252":[112,169,3.7,2],"15253":[113,170,3.5,2],"15254":[110,166,3.3,2],"15255":[120,181,3.4,2],"15256":[139,209,3.8,2],"15257":[84,127,2.2,2],"15258":[109,164,2.7,2],"15262":[97,146,3.4,2],"15263":[83,126,2.7,2],"15264":[107,162,3.1,2],"15265":[100,151,2.8,2],"15266":[125,188,3.3,2],"15267":[133,200,3.4,2],"15270":[91,137,3.2,2],"15271":[132,198,3.8,2],"15272":[91,138,2.5,2],"15273":[109,165,2.8,2],"15274":[84,126,2.6,2],"15275":[120,181,3.6,2],"15276":[122,184,3.4,2],"15278":[97,146,2.6,2],"15287":[32,60,2.2,0],"15288":[51,96,2.6,0],"15289":[48,91,2.3,0],"15291":[44,84,2.7,0],"15294":[48,90,2.8,0],"15295":[41,77,2.3,0],"15296":[35,65,1.7,0],"15323":[37,70,2.3,0],"15324":[45,85,2.5,0],"15325":[43,80,2.2,0],"15418":[133,201,3.1,2],"15705":[62,115,2.6,1],"15706":[35,66,1.5,"D"],"15782":[55,103,2.2,1],"15783":[42,79,1.7,"D"],"15800":[50,95,2.1,1],"15801":[33,63,2.1,1],"15806":[50,94,1.8,1],"15814":[50,93,2,1],"15853":[63,118,2.3,1],"15854":[73,110,2.4,2],"15862":[49,92,2.2,1],"15863":[24,45,1.6,1],"15995":[42,79,2.5,0],"16004":[53,100,2.7,0],"16007":[65,122,3,0],"16039":[133,200,3.3,2],"16345":[138,207,2.9,1],"16622":[52,97,2.8,0],"16769":[54,101,2.5,1],"16992":[52,98,2.7,0],"16996":[55,104,2.5,0],"17002":[61,114,2.4,1],"17003":[68,128,2.7,1],"17004":[70,106,2.5,2],"17015":[71,134,2.4,1],"17016":[71,134,2.4,1],"17055":[46,86,1.9,1],"17068":[104,195,2.9,1],"17073":[175,263,3.5,2],"17075":[93,175,2.6,1],"17142":[52,61,1.1,"D"],"17182":[223,372,3.7,2],"17193":[188,283,3.7,2],"17223":[147,221,3.1,2],"17705":[66,124,2.7,1],"17710":[26,50,1.6,"D"],"17717":[48,89,2.5,0],"17719":[36,67,2.2,1],"17730":[117,176,3.2,2],"17738":[43,81,1.8,1],"17743":[103,156,3.8,2],"17752":[39,74,1.7,"D"],"17753":[53,100,2.8,0],"17766":[126,190,3.4,2],"17780":[21,57,1.5,"D"],"17943":[44,83,1.8,1],"18044":[71,132,2.7,1],"18048":[44,82,2.4,1],"18082":[67,101,2.7,2],"18202":[54,101,1.5,1],"18203":[54,101,1.5,1],"18282":[64,120,2.5,0],"18310":[65,121,2.4,1],"18311":[82,124,2.8,2],"18321":[41,78,2.3,1],"18323":[50,93,2.4,0],"18324":[123,185,3.1,2],"18347":[53,99,1.9,1],"18348":[82,124,2,1],"18353":[93,140,3,2],"18372":[26,50,1.4,"D"],"18376":[62,117,2.2,1],"18388":[73,111,2.9,0],"18392":[37,69,1.3,"D"],"18396":[38,71,2,1],"18410":[99,149,2.8,2],"18420":[129,194,3,2],"18460":[48,91,2.5,0],"18462":[45,84,1.8,1],"18463":[60,112,2.4,1],"18481":[119,179,3.2,2],"18482":[61,62,2.2,0],"18484":[67,125,2.4,1],"18491":[26,49,1.5,"D"],"18498":[52,98,1.9,1],"18502":[123,185,2.9,2],"18520":[138,207,3.2,2],"18531":[135,204,3.2,2],"18534":[86,130,2.7,2],"18538":[128,193,2.7,2],"18608":[89,155,3,2],"18609":[134,222,3,2],"18671":[71,134,2.6,1],"18680":[61,114,2.8,0],"18683":[70,131,2.5,1],"18713":[89,166,2.9,0],"18715":[187,282,3.2,2],"18717":[86,130,2.7,2],"18725":[137,206,3.4,2],"18729":[70,71,2.3,0],"18737":[48,90,1.7,1],"18738":[82,124,3.3,0],"18755":[57,108,2.6,0],"18758":[51,96,1.8,"D"],"18759":[131,197,3.1,2],"18827":[138,207,2.9,1],"18828":[138,207,2.9,1],"18830":[235,353,3.8,2],"18831":[235,353,3.8,2],"18833":[66,100,1.8,0],"18835":[66,100,1.8,0],"18836":[107,162,2.9,0],"18837":[107,162,2.9,0],"18838":[95,143,2,"D"],"18840":[95,143,2,"D"],"18843":[138,207,2.9,1],"18844":[138,207,2.9,1],"18847":[138,207,2.9,1],"18848":[138,207,2.9,1],"18855":[107,162,2.9,0],"18860":[107,162,2.9,0],"18865":[138,207,2.9,1],"18866":[138,207,2.9,1],"18867":[235,353,3.8,2],"18868":[235,353,3.8,2],"18869":[235,353,3.8,2],"18871":[235,353,3.8,2],"18873":[131,225,3,2],"18874":[138,207,3,2],"18876":[235,353,3.8,2],"18877":[235,353,3.8,2],"19019":[44,115,1.9,1],"19022":[93,140,3,2],"19040":[46,86,2.3,1],"19099":[53,100,1.8,"D"],"19100":[53,100,1.8,"D"],"19101":[102,154,3.1,2],"19102":[102,154,3.1,2],"19103":[80,150,2.7,1],"19104":[80,150,2.7,1],"19106":[155,233,3.6,2],"19107":[85,128,3.3,0],"19114":[41,77,2.5,0],"19166":[53,100,1.6,"D"],"19167":[105,158,2.1,2],"19168":[65,121,1.8,1],"19169":[187,282,3.5,2],"19170":[90,168,2.5,1],"19323":[152,255,3.6,2],"19324":[54,102,1.8,"D"],"19542":[49,92,1.7,"D"],"19543":[41,78,1.7,"D"],"19546":[49,92,1.7,"D"],"19547":[41,78,1.7,"D"],"19550":[78,146,2.7,1],"19551":[66,124,2.7,1],"19554":[78,146,2.7,1],"19555":[66,124,2.7,1],"19558":[54,101,2.4,0],"19559":[46,86,2.4,0],"19562":[54,101,2.4,0],"19563":[46,86,2.4,0],"19566":[125,188,2.9,2],"19567":[106,160,2.9,2],"19570":[125,188,2.9,2],"19571":[106,160,2.9,2],"19808":[46,87,2.5,1],"19884":[122,184,3.3,2],"20035":[21,39,1.3,"D"],"20069":[114,172,3.4,2],"20070":[34,64,1.7,"D"],"20083":[111,168,3.1,2],"20214":[34,64,1.7,"D"],"20220":[114,172,3.4,2],"20504":[118,178,3.3,2],"20522":[108,162,3,2],"20536":[88,133,3.3,2],"20556":[67,101,2.5,2],"20580":[69,130,1.9,1],"20646":[44,82,2.3,0],"20647":[29,55,1.8,"D"],"20648":[72,135,2.5,1],"20723":[70,130,2.7,1],"20724":[97,146,3.4,2],"21126":[83,156,1.8,"D"],"21134":[242,364,3.5,2],"21188":[175,263,3.5,2],"21242":[110,205,2.6,1],"21244":[72,134,1.7,"D"],"21268":[89,166,2.1,1],"21272":[86,160,2.6,0],"21273":[140,211,3,2],"21275":[140,211,3,2],"21392":[75,141,2.1,1],"21395":[83,154,2.3,1],"21398":[33,83,2.4,1],"21401":[86,161,2.4,1],"21404":[65,121,1.8,"D"],"21407":[36,90,2.6,1],"21410":[65,121,2.7,1],"21413":[32,80,2.3,1],"21416":[39,86,1.5,"D"],"21520":[84,157,2.1,1],"21521":[59,110,2.2,1],"21522":[68,127,1.7,"D"],"21523":[48,90,1.8,"D"],"21616":[87,163,2.7,0],"21622":[63,119,2.3,1],"21650":[114,213,2.8,1],"21839":[55,104,1.8,1],"22208":[135,203,3.4,2],"22266":[31,59,1.8,"D"],"22314":[150,226,3.6,2],"22315":[50,94,2.7,1],"22317":[42,78,1.5,1],"22318":[63,118,2.9,0],"22322":[45,84,1.6,1],"22332":[28,53,1.5,1],"22333":[66,99,2.1,2],"22335":[67,101,2.1,2],"22347":[85,128,3.2,0],"22348":[169,254,3.8,2],"22377":[53,100,1.8,"D"],"22378":[83,156,2.8,1],"22379":[29,56,1.5,"D"],"22380":[35,67,1.8,1],"22383":[39,73,1.8,1],"22384":[89,167,2.8,1],"22394":[66,99,2.1,2],"22404":[73,136,2.6,1],"22406":[65,98,2.1,2],"22458":[99,149,3.7,2],"22589":[130,243,2.9,2],"22630":[130,243,2.9,2],"22631":[130,243,2.9,2],"22632":[130,243,2.9,2],"22656":[71,132,3,0],"22688":[28,53,1.4,"D"],"23451":[55,103,2,"D"],"23454":[92,138,2.9,1],"23455":[235,353,3.8,2],"23456":[85,129,1.8,1],"23464":[92,138,2.9,1],"23465":[235,353,3.8,2],"23466":[55,103,2,"D"],"23467":[85,129,1.8,1],"23557":[103,192,3,0],"24071":[82,82,1.8,"D"],"24222":[47,88,1.8,"D"],"208222":[145,218,3.7,2],"211940":[165,247,3.7,2],"221518":[124,187,3.4,2],"227935":[39,74,2.2,1],"228162":[57,107,1.6,"D"],"228166":[131,198,3.3,2],"249453":[62,93,2.4,2],"249454":[62,93,2.4,2],"250609":[48,90,2.6,1],"250610":[105,158,3.8,2],"250611":[35,66,1.8,"D"],"250612":[98,148,3.3,2],"250613":[136,205,3.6,2],"250614":[61,114,2.4,1],"250615":[133,200,3.4,2],"250616":[42,80,1.8,"D"],"250617":[155,233,3.6,2],"250618":[78,146,2.7,1],"250619":[138,207,3.2,2],"259891":[47,87,3,0],"260166":[106,160,3.3,2],"260172":[39,73,1.8,"D"],"260180":[39,73,1.8,"D"],"260186":[112,169,3.3,2],"260207":[63,95,2.5,2],"260209":[64,120,2.8,1],"260213":[60,112,2.4,1],"260214":[69,104,2.5,2],"260215":[126,190,3.4,2],"266151":[109,165,3,2],"266152":[119,180,3,2],"266153":[124,186,3,2],"269027":[90,168,2.5,1],"270088":[27,51,2.2,1],"270092":[35,66,1.9,1],"270107":[44,82,2.7,0],"270108":[83,126,2.7,2],"271924":[133,201,3.1,2],"271925":[113,171,3.1,2],"271928":[27,50,1.4,"D"],"271929":[23,43,1.4,"D"],"271936":[81,151,2.8,1],"271937":[69,128,2.8,1],"272079":[133,201,3.1,2],"272080":[113,171,3.1,2],"272083":[27,50,1.4,"D"],"272084":[23,43,1.4,"D"],"272091":[81,151,2.8,1],"272092":[69,128,2.8,1],"272452":[115,173,2.9,1],"272592":[115,173,2.9,1],"272593":[196,295,3.8,2],"272594":[55,84,1.8,0],"272595":[90,135,2.9,0],"272596":[79,120,2,"D"],"272597":[115,173,2.9,1],"272598":[115,173,2.9,1],"272599":[90,135,2.9,0],"272600":[115,173,2.9,1],"272601":[196,295,3.8,2],"272602":[196,295,3.8,2],"272603":[115,173,3,2],"272604":[196,295,3.8,2],"272681":[67,125,2.9,1],"272682":[196,295,3.8,2],"272683":[46,86,2,"D"],"272684":[71,108,1.8,1],"272693":[115,173,2.9,1],"272839":[115,173,2.9,1],"272840":[196,295,3.8,2],"272841":[55,84,1.8,0],"272842":[90,135,2.9,0],"272843":[79,120,2,"D"],"272844":[115,173,2.9,1],"272845":[115,173,2.9,1],"272846":[90,135,2.9,0],"272847":[115,173,2.9,1],"272848":[196,295,3.8,2],"272849":[196,295,3.8,2],"272850":[115,173,3,2],"272851":[196,295,3.8,2],"272856":[46,86,2,"D"],"272857":[67,125,2.9,1],"272858":[196,295,3.8,2],"272859":[71,108,1.8,1],"274265":[66,124,2.8,1],"274270":[109,165,3.1,2],"274271":[42,80,1.8,"D"],"274383":[41,77,1.7,"D"],"274419":[127,191,3.2,2],"274420":[94,142,3.2,2],"274431":[72,108,3,2],"274432":[81,122,3.2,2],"274517":[65,122,2.8,1],"274646":[44,84,2.6,0],"274647":[23,44,1.6,"D"],"274654":[112,168,3.4,2],"274658":[34,63,2.3,1],"274753":[40,75,1.9,"D"],"274998":[25,48,1.8,"D"],"275001":[114,171,3.6,2],"275007":[57,107,2.6,1],"275008":[57,107,2.6,1],"275011":[99,150,3.5,2],"275040":[45,68,2.7,0],"275291":[88,133,3.3,2],"275293":[32,60,2,1],"275296":[56,105,3,0],"275439":[52,97,2.8,0],"275441":[52,97,2.8,0],"275645":[124,187,3.4,2],"275647":[26,49,1.6,"D"],"275648":[84,127,3.1,2],"275698":[40,75,2.5,1],"275700":[43,81,1.8,1],"275701":[115,173,3.2,2],"275729":[127,191,3.6,2],"275742":[124,187,3.4,2],"275824":[117,176,3.5,2],"275836":[28,53,1.8,"D"],"276069":[99,149,3.3,2],"276203":[104,157,3.3,2],"276332":[57,86,2.7,0],"276335":[126,190,3.4,2],"276338":[59,111,2.5,1],"276397":[113,170,3.7,2],"276398":[63,118,2.3,1],"276403":[148,222,3.6,2],"276404":[44,82,2.4,1],"276419":[66,123,2.4,1],"276632":[39,74,2,1],"276732":[115,173,3.2,2],"276738":[42,79,1.7,"D"],"276786":[90,168,2.5,1],"276902":[49,92,2.8,0],"276903":[37,69,1.7,"D"],"277243":[53,99,2.5,1],"277244":[51,95,2.4,1],"277245":[55,103,2.6,1],"277248":[24,45,1.7,"D"],"277250":[104,157,3.3,2],"277254":[46,87,2.8,0],"278202":[171,258,3.2,2],"278209":[62,116,2.6,1],"278217":[198,298,3.7,2],"278218":[90,168,2.5,1],"278219":[81,152,2.9,0],"278220":[75,141,2.1,1],"278221":[53,98,2.2,1],"278222":[68,128,1.9,1],"278223":[40,76,1.7,"D"],"278224":[93,175,2.6,1],"278227":[97,181,2.7,1],"278228":[128,193,2.4,2],"278229":[123,186,3.1,2],"278427":[187,282,3.5,2],"278447":[79,148,2.2,1],"278454":[40,76,1.7,"D"],"278461":[57,107,1.6,"D"],"278477":[145,218,2.7,2],"278478":[187,282,3.5,2],"278551":[55,103,2.3,1],"278555":[97,181,2.7,1],"278614":[193,290,3.6,2],"278661":[182,274,3.4,2],"278664":[131,198,3.3,2],"278665":[65,121,1.8,1],"278666":[76,141,2.7,0],"278668":[57,107,2.4,1],"278669":[177,266,3.3,2],"278670":[65,121,1.8,"D"],"278671":[127,192,3.2,2],"278678":[204,306,3.8,2],"278957":[99,150,3.1,0],"278985":[57,107,2.4,1],"278991":[159,239,3.4,2],"279259":[79,148,2.4,1],"279260":[162,244,3.3,2],"279261":[76,142,2.3,1],"279273":[64,120,2.5,0],"279474":[43,81,1.7,"D"],"279480":[112,168,3.4,2],"279513":[37,70,1.8,"D"],"279852":[57,107,2.6,1],"279853":[80,121,3.3,2],"279908":[71,133,2.5,1],"279910":[140,210,3.3,2],"280012":[52,97,1.8,1],"280018":[142,214,3.3,2],"280020":[70,130,3.1,0],"280021":[49,92,1.7,"D"],"280022":[63,119,2.2,1],"280023":[102,154,3.2,2],"280029":[69,129,2.4,1],"280056":[145,219,3.6,2],"280059":[148,222,3.6,2],"280068":[73,136,2.6,1],"280077":[38,72,2.2,1],"280080":[121,182,3.1,2],"280082":[104,157,3.6,2],"280083":[57,107,2.8,0],"280085":[42,78,1.6,"D"],"280206":[193,290,3.6,2],"280207":[72,134,2,1],"281586":[44,82,2.4,1],"281587":[63,118,2.3,1],"281588":[135,204,3.3,2],"281628":[48,90,2,1],"281648":[123,185,3.6,2],"281665":[54,101,2.5,1],"282007":[76,114,3,2],"282010":[37,69,1.7,"D"],"282014":[46,69,2,2],"282023":[57,107,2.5,1],"282029":[51,95,2.7,0],"282070":[136,205,3.6,2],"282085":[148,223,3.5,2],"282632":[114,171,3.6,2],"284042":[32,67,1.5,1],"284046":[25,48,1.3,"D"],"284050":[41,77,2.5,0],"284063":[102,154,3.7,2],"284101":[77,143,2.7,1],"284157":[64,121,2.5,1],"284230":[57,107,2.6,1],"284257":[145,219,3.6,2],"284283":[37,70,2.6,"D"],"284850":[68,103,3.1,2],"284859":[49,74,2.7,0],"285043":[35,66,1.8,"D"],"286408":[135,203,3.4,2],"286430":[40,75,1.9,1],"286613":[45,85,1.6,"D"],"286641":[125,188,3.6,2],"286645":[132,198,3.8,2],"287015":[125,188,3.8,2],"287025":[66,100,2.4,2],"287026":[54,102,2.8,0],"287034":[33,62,1.8,"D"],"287045":[73,136,2.6,1],"287046":[142,213,3.4,2],"290333":[47,87,3,0]};
 if (typeof module !== 'undefined') module.exports = Weapons;
+
+/* rows.js: helpers every class review can use. Rows keep each number as two parts, so several fights can be added up. No page code. */
+const Rows = (() => {
+  const C = typeof Core !== 'undefined' ? Core : require('./core.js'), { pct, f0, f1 } = C, sum = a => a.reduce((x, y) => x + y, 0);
+  const plural = (n, w) => `${f0(n)} ${w}${n === 1 ? '' : 's'}`, used = n => n ? `used it ${n === 1 ? 'once' : n + ' times'}` : 'never used it', secs = ms => f1(ms / 1000) + ' s', r3 = v => v == null ? null : +v.toFixed(3);
+  // kind 'use': { n, room }, shown as "n of room". kind 'up': { up, of }, shown as a share, or as anything else up / of means.
+  const value = (kind, v) => !v ? null : kind === 'use' ? v.room ? v.n / v.room : null : v.of ? v.up / v.of : null;
+  const row = (kind, k, name, why, aim, fmt = pct) => ({ kind, k, name, why, fmt, ...(aim ? { aim } : {}), show: w => { const v = w?.[k], x = value(kind, v); return x == null ? null : kind === 'use' ? `${v.n} of ${v.room}` : fmt(x); } });
+  // What to say when a number is outside the top players' usual range.
+  const more = (title, unit = '') => ({ off: (m, r) => m < r.lo - .03, title, say: (m, r) => `Goal: ${pct(r.med)}${unit}. You: ${pct(m)}.` });
+  const less = (title, unit = '') => ({ off: (m, r) => m > r.hi + .04, title, say: (m, r) => `Goal: ${pct(r.med)}${unit}. You: ${pct(m)}.` });
+  function pack(rows) {
+    const add = l => { const w = l.filter(Boolean); if (!w.length) return null; const o = {}; for (const { k } of rows) { const v = w.map(x => x[k]).filter(Boolean); if (v.length) { o[k] = {}; for (const f of Object.keys(v[0])) o[k][f] = sum(v.map(x => x[f])); } } return o; };
+    return { rows, add, slim: w => w && Object.fromEntries(rows.map(r => [r.k, r3(value(r.kind, w[r.k]))])) };
+  }
+  // How often an ability went unused, less a little slack. What it would have dealt sets the order of the advice.
+  const missed = (u, slack = .9) => u ? Math.max(0, Math.floor(u.room * slack) - u.n) : 0;
+  const teller = (end, out = []) => ({ out, tell: (dps, title, text, at) => { out.push({ dps, title, text, ...(at?.length ? { at } : {}) }); }, each: v => v / (end / 1000), done: () => out.sort((a, b) => (b.dps ?? -1) - (a.dps ?? -1)) });
+  // Something that should happen at a steady beat, such as swings: its usual gap, and every stretch where it stopped. times: when it happened.
+  function beat(times, end, { late = 1.5, floor = 600, slack = 1500 } = {}) {
+    const l = [...times].sort((a, b) => a - b).filter((t, i, a) => t <= end && (!i || t - a[i - 1] > 100)); if (l.length < 5) return null;
+    const g = l.slice(1).map((t, i) => t - l[i]), m = C.median(g.filter(v => v > floor)) || 3000, out = []; if (l[0] > m + slack) out.push([0, l[0] - m]);
+    g.forEach((v, i) => { if (v > m * late) out.push([l[i] + m, v - m]); }); if (end - l[l.length - 1] > m * late) out.push([l[l.length - 1] + m, end - l[l.length - 1] - m]);
+    const lost = sum(out.map(o => o[1])); return { at: l, every: m, out: out.filter(o => o[1] > slack), lost, up: { up: end - lost, of: end } };
+  }
+  return { row, value, more, less, pack, missed, teller, beat, plural, used, secs, r3 };
+})();
+if (typeof module !== 'undefined') module.exports = Rows;
 
 /* hunter-data.js: Made from the WoWSims Forever project's game data (github.com/wowsims/forever, MIT licence, see THIRD-PARTY.txt), 24 December 2026.
    TALENTS: [name, tree, most points, what each point does]. IDS: the talent numbers logs use (build 1.60.1.71619). */
@@ -1163,16 +1192,16 @@ const Hunter = (() => {
      A shot needs about 12 yards to the middle of an ordinary target and a swing about 5, more on a big one. In between a Hunter can't use either.
      So time out of shooting range is never a gap in itself. What counts is a shot that was ready when you went in, or that came back before you were out. */
   const IN = new Set(['Raptor Strike', 'Mongoose Bite', 'Wing Clip', 'Strider Kick', 'Counterattack']), TRAP = /^(Immolation|Explosive|Freezing|Frost|Ice) Trap$/;
-  const FAR = /^(Aimed Shot|Multi-Shot|Arcane Shot|Sniper Shot|Serpent Sting|Scorpid Sting|Viper Sting|Concussive Shot|Distracting Shot|Tranquilizing Shot|Volley)$/, SHOT = /^(Aimed Shot|Multi-Shot)$/;
+  const FAR = /^(Aimed Shot|Multi-Shot|Arcane Shot|Sniper Shot|Serpent Sting|Scorpid Sting|Viper Sting|Concussive Shot|Distracting Shot|Tranquilizing Shot|Volley|Summon Hawk)$/, SHOT = /^(Aimed Shot|Multi-Shot)$/;
   const STEP = 950;                                      // 6.7 yards of dead zone at running speed
   const LEAVE = 1500 + STEP;                             // after your last swing: the global cooldown, then walking out. Later than this the log can't tell where you were.
   const reach = k => FAR.test(k) ? 'far' : IN.has(k) || TRAP.test(k) ? 'near' : 'any';
   function cooldown(k, p) {
     const t = talents(p.tree), has = n => t?.has(n) || 0; if (TRAP.test(k)) return 30000 * (1 - .2 * has("Survivalist's Discipline"));
-    return { 'Arcane Shot': 6000 - 300 * has('Improved Arcane Shot'), 'Aimed Shot': 6000, 'Multi-Shot': 6000, 'Raptor Strike': 6000, 'Mongoose Bite': 5000, 'Strider Kick': 8000, 'Wing Clip': 0 }[k] ?? null;
+    return { 'Arcane Shot': 6000 - 300 * has('Improved Arcane Shot'), 'Aimed Shot': 6000, 'Multi-Shot': 6000, 'Raptor Strike': 6000, 'Mongoose Bite': 5000, 'Strider Kick': 8000, 'Wing Clip': 0, 'Summon Hawk': 6000 - 300 * has('Improved Arcane Shot'), 'Sniper Shot': 15000, 'Rapid Fire': 300000 - 60000 * has('Rapid Killing') }[k] ?? null;
   }
   const always = k => SHOT.test(k) || k === 'Arcane Shot';      // usable whenever you're in range, however rarely someone presses it
-  const shares = (a, b) => a !== b && (TRAP.test(a) && TRAP.test(b) || [a, b].every(k => SHOT.test(k) || k === 'Strider Kick'));
+  const shares = (a, b) => a !== b && (TRAP.test(a) && TRAP.test(b) || [a, b].every(k => SHOT.test(k) || k === 'Strider Kick') || [a, b].every(k => k === 'Arcane Shot' || k === 'Summon Hawk'));
   // Closest you ever shoot from, by target. Taken from the log, because it depends on how big the target is.
   function edges(p) {
     const foe = {}, d = {}, out = {}; for (const e of p.foePos || []) (foe[e.id] ||= []).push(e);
@@ -1275,6 +1304,117 @@ const Hunter = (() => {
 })();
 if (typeof module !== 'undefined') module.exports = Hunter;
 
+/* hunter-styles.js: Hunters who don't weave. A Hunter who stays at range or in melee is judged by different things, and never told to weave. No page code.
+   Rules come from the WoWSims Forever project's turret and melee rotations (ui/specs/hunter/dps/apls), read 30 December 2026. */
+const HunterStyles = (() => {
+  const H = typeof Hunter !== 'undefined' ? Hunter : require('./hunter.js'), C = typeof Core !== 'undefined' ? Core : require('./core.js'), { row, more, less, pack, missed, teller, beat, plural, used, secs } = typeof Rows !== 'undefined' ? Rows : require('./rows.js');
+  const sum = a => a.reduce((x, y) => x + y, 0), avg = a => a.length ? sum(a) / a.length : 0, base = C.base, { pct, f0, f1, clock } = C, fits = ' of the uses that fit', time = ' of the fight';
+  const IN = /^(Raptor Strike|Mongoose Bite|Wing Clip|Strider Kick|Counterattack)$/, SHOT = /^(Aimed Shot|Multi-Shot)$/, TRAP = /^(Immolation|Explosive) Trap$/, HAWK = 18000;
+
+  /* How this Hunter played: 'Weave' (in and out), 'Ranged' or 'Melee'. What they did decides. Someone built for weaving who hardly did it is still
+     judged as a weaver, because that's the mistake. */
+  const known = new WeakMap();
+  function styleOf(p) {
+    if (!p.casts || !p.dmg) return 'Weave'; if (known.has(p)) return known.get(p);
+    const min = Math.max(.25, Math.min(p.dur, p.deaths?.[0] ?? Infinity) / 60000), autos = p.casts.filter(c => c.key === 'Auto Shot' && !c.pet).length, swings = p.dmg.filter(e => !e.pet && (e.key === 'Melee' || base(e.key) === 'Raptor Strike')).length;
+    let trips = 0, last = -1e9; for (const c of p.casts) if (!c.pet && IN.test(base(c.key))) { if (c.t - last > 3000) trips++; last = c.t; }
+    const t = H.talents(p.tree), built = p.hands === 'two' && (t?.has('Predator\'s Edge') || 0) >= 3;
+    const s = autos / min < 8 && swings / min > 10 ? 'Melee' : trips >= 3 && trips / min >= 1 ? 'Weave' : built || autos < 5 ? 'Weave' : 'Ranged';
+    known.set(p, s); return s;
+  }
+
+  function common(p) {
+    const t = H.talents(p.tree), has = n => t?.has(n) || 0, end = Math.min(p.dur, p.deaths[0] ?? Infinity), cd = k => H.cooldown(k, p);
+    const all = p.casts.filter(c => !c.pet && c.t <= end).map(c => ({ ...c, k: base(c.key) })), own = all.filter(c => !c.auto); if (own.length < 5 || end < 15000) return null;
+    const hits = p.dmg.filter(e => !e.pet && e.t <= end).map(e => ({ ...e, k: base(e.key) })), pets = p.dmg.filter(e => e.pet && e.t <= end), n = k => own.filter(c => c.k === k), use = (k, ms) => ({ n: n(k).length, room: Math.floor(end / ms) + 1 });
+    const pay = f => { const l = own.filter(c => f.test(c.k)).length; return l ? sum(hits.filter(e => f.test(e.k)).map(e => e.amt)) / l : 0; };
+    const over = (o, k, who) => { const l = Object.entries(o).filter(([x]) => base(x) === k); return l.length ? { up: C.length(C.clip(C.union(l.flatMap(([, d]) => d[who])), 0, end)), of: end } : null; };
+    const hawks = n('Summon Hawk').map(c => c.t), mana = own.filter(c => c.mana != null), aspects = Object.keys(p.buffs).filter(k => /^Aspect of the (Hawk|Beast)/.test(k)), first = hits.find(e => e.k !== 'Melee')?.t ?? 0;
+    // A pet that keeps attacking lands something every couple of seconds. Hawks count as pets in a log, so with hawks out this can't be told.
+    const wolf = has('Lone Wolf') > 0, pet = !wolf && !hawks.length && pets.length > 10 ? beat(pets.map(e => e.t), end, { late: 3, floor: 300, slack: 3000 }) : null;
+    return { p, t, has, end, own, hits, n, use, pay, cd, wolf, pets: pets.length, pet, petUp: pet?.up || null,
+      sting: { ...(over(p.debuffs, 'Serpent Sting', 'own') || { up: 0, of: end }) }, mark: { ...(over(p.debuffs, 'Hunter\'s Mark', 'all') || { up: 0, of: end }) },
+      hawks: has('Summon Hawk') || hawks.length ? { up: Math.min(2 * end, sum(hawks.map((v, i) => Math.min(HAWK, end - v, (hawks[i + 2] ?? Infinity) - v)))), of: end } : null, birds: hawks.length,
+      rapid: use('Rapid Fire', 300000 - 60000 * has('Rapid Killing')), wrath: has('Bestial Wrath') || n('Bestial Wrath').length ? use('Bestial Wrath', 120000) : null,
+      aspect: aspects.length ? { up: aspects.some(k => p.pull.includes(k)) && !aspects.some(k => p.buffs[k].bands.length) ? end : C.length(C.clip(C.union(aspects.flatMap(k => p.buffs[k].bands)), 0, end)), of: end } : null,
+      low: mana.length ? { up: mana.filter(c => c.mana < .1).length, of: mana.length } : null, last: mana.length ? mana[mana.length - 1].mana : null, first };
+  }
+
+  /* ---- advice both share ---- */
+  function shared(p, s, x, tell, each) {
+    if (x.sting.up / x.sting.of < .85 && x.end > 30000) { const tick = x.hits.filter(e => e.k === 'Serpent Sting' && e.tick); tell(tick.length > 3 ? each((x.end * .97 - x.sting.up) / 3000 * avg(tick.map(e => e.amt))) : null, 'Keep Serpent Sting on the boss', `Yours was up ${pct(x.sting.up / x.sting.of)} of the time. Put it back on when it runs out, before your other shots.`); }
+    if (x.has('Summon Hawk') && x.hawks && x.hawks.up / x.hawks.of < 1.6) tell(null, 'Keep two hawks out', `You had ${f1(x.hawks.up / x.hawks.of)} out on average. A hawk stays for 18 seconds and shares its cooldown with Arcane Shot, so press Summon Hawk twice, then Arcane Shot once, over and over.`);
+    if (x.wrath && x.end > 30000 && x.wrath.n < Math.max(1, Math.floor(x.wrath.room * .75))) tell(null, 'Press Bestial Wrath more often', `You ${used(x.wrath.n)} and ${x.wrath.room} would fit. It isn't on the global cooldown.`);
+    if (!x.rapid.n && x.end > 30000) tell(null, 'Use Rapid Fire', 'You never pressed it in this fight. It isn\'t on the global cooldown and comes back in 5 minutes or less.');
+    if (x.pet && x.pet.lost / x.end > .1) tell(null, 'Keep your pet attacking', `It did nothing for ${secs(x.pet.lost)}. Send it in at the pull and again after every target change.`, x.pet.out.map(o => o[0]));
+    if (x.wolf && x.pets > 10 && !x.birds) tell(null, 'Send your pet away', 'You have Lone Wolf, which makes you stronger while you have no pet out, and this log shows a pet attacking.');
+    if (x.low && x.low.up / x.low.of > .08) tell(null, 'Don\'t run out of mana', `${pct(x.low.up / x.low.of)} of your casts came with under 10% mana. Use mana potions and runes early. When your mana falls behind the boss's health, Aimed Shot Rank 1 costs a quarter as much.`);
+    for (const t of H.advice(p, s, null)) tell(t.dps, t.title, t.text, t.at);
+  }
+  const STING = row('up', 'sting', 'Serpent Sting on the boss', 'Yours. It lasts 15 seconds, so it needs a new one four times a minute.', more('Keep Serpent Sting up', time)), HAWKS = row('up', 'hawks', 'Hawks out at once', 'On average, up to 2. Each stays for 18 seconds.', { off: (m, r) => m < r.lo - .1, title: 'Keep two hawks out', say: (m, r) => `They have ${f1(r.med)} out on average. You have ${f1(m)}.` }, f1);
+  const REST = [row('use', 'rapid', 'Rapid Fires', 'Used, out of the most that would fit.', more('Use Rapid Fire more often', fits)), row('use', 'wrath', 'Bestial Wraths', 'Used, out of the most that would fit.', more('Press Bestial Wrath more often', fits)),
+    row('up', 'petUp', 'Pet attacking', 'Worked out from the space between its hits.', more('Keep your pet attacking', time)), row('up', 'mark', 'Hunter\'s Mark on the boss', 'Anyone\'s. It adds ranged attack power for every Hunter.'), row('up', 'low', 'Casts while nearly out of mana', 'Under 10% mana.', less('Don\'t run out of mana', ' of casts'))];
+
+  const aspect = why => row('up', 'aspect', 'Aspect up', why);
+
+  /* ======== at range ======== */
+  function ranged(p) {
+    const x = common(p); if (!x) return null; const { has, end, own, n, use, cd } = x, autos = p.casts.filter(c => c.key === 'Auto Shot' && !c.pet && c.t <= end).map(c => c.t), auto = beat(autos.length >= 5 ? autos : x.hits.filter(e => e.k === 'Auto Shot').map(e => e.t), end, { late: 1.35, slack: 400 });
+    const big = own.filter(c => SHOT.test(c.k)), birds = x.birds > 0, quick = own.filter(c => c.k === 'Arcane Shot' || c.k === 'Summon Hawk').length;
+    // Several enemies: Multi-Shot instead of Aimed Shot. Read from who your own hits landed on around the cast.
+    const T = (p.targets || []).filter(e => e.t <= end), foes = t => new Set(T.filter(e => Math.abs(e.t - t) < 4000).map(e => e.id + '.' + e.n)).size, wrong = big.filter(c => c.k === 'Aimed Shot' && foes(c.t) >= 2).map(c => c.begin);
+    return { ...x, auto, autoUp: auto?.up || null, big: { n: big.length, room: Math.floor(end / 6000) + 1 }, multi: big.length ? { up: big.filter(c => c.k === 'Multi-Shot').length, of: big.length } : null, quick: { n: quick, room: Math.floor(end / cd('Arcane Shot')) + 1 }, birds: x.birds, wrong, aimed: n('Aimed Shot').length, sniper: has('Sniper Shot') || n('Sniper Shot').length ? use('Sniper Shot', 15000) : null, hawking: birds };
+  }
+  const rangedRows = pack([
+    row('use', 'big', 'Aimed or Multi-Shots', 'Used, out of the most that would fit. They share a 6 second cooldown.', more('Press Aimed or Multi-Shot more often', fits)),
+    row('use', 'quick', 'Arcane Shots and Summon Hawks', 'Used, out of the most that would fit. They share a cooldown too.', more('Press Arcane Shot more often', fits)),
+    HAWKS, STING,
+    row('up', 'autoUp', 'Auto Shot firing on time', 'Moving stops it, and so does a long cast at the wrong moment.', more('Keep Auto Shot firing', time)),
+    row('use', 'sniper', 'Sniper Shots', 'A filler for when nothing else is ready. Its 4 second cast holds up better shots, so nobody fits in all of these.'),
+    row('up', 'multi', 'Multi-Shot instead of Aimed Shot', 'Its share of the two. Aimed Shot on one target, Multi-Shot on two or more.'), ...REST, aspect('Aspect of the Hawk.')
+  ]);
+  function rangedTips(p, s, x) {
+    if (!x) return H.advice(p, s, null); const { tell, each, done } = teller(x.end);
+    const big = missed(x.big, .85); if (big) tell(each(big * x.pay(SHOT)), 'Press Aimed Shot or Multi-Shot more often', `You ${used(x.big.n)} and about ${x.big.room} would fit. Aimed Shot on one target, Multi-Shot on two or more or while you have to move.`);
+    const quick = missed(x.quick, .85); if (quick) tell(x.hawking ? null : each(quick * x.pay(/^Arcane Shot$/)), x.hawking ? 'Press Summon Hawk or Arcane Shot more often' : 'Press Arcane Shot more often', `You ${used(x.quick.n)} and about ${x.quick.room} would fit. It's instant, so it also works while you move.`);
+    if (x.auto && x.auto.lost / x.end > .08) { const h = x.hits.filter(e => e.k === 'Auto Shot' && !e.miss); tell(each(x.auto.lost / x.auto.every * avg(h.map(e => e.amt))), 'Keep Auto Shot firing', `About ${plural(Math.round(x.auto.lost / x.auto.every), 'Auto Shot')} went missing over ${secs(x.auto.lost)}. It needs you to stand still for a moment, so move right after one fires.`, [...x.auto.out].sort((a, b) => b[1] - a[1]).slice(0, 5).map(o => o[0]).sort((a, b) => a - b)); }
+    if (x.wrong.length > 2) tell(null, 'Use Multi-Shot on two or more enemies', `${x.wrong.length} Aimed Shots went out while you were hitting several enemies.`, x.wrong);
+    shared(p, s, x, tell, each); return done();
+  }
+  const rangedLog = x => ({ title: 'When Auto Shot stopped', head: ['Time', 'Late by'], note: x.auto ? `You usually fire one every ${secs(x.auto.every)}.${x.auto.out.length ? '' : ' It never stopped for long.'}` : '', rows: x.auto ? [...x.auto.out].sort((a, b) => b[1] - a[1]).slice(0, 12).sort((a, b) => a[0] - b[0]).map(([t, len]) => [clock(t), { t: secs(len), bad: len > 3000 }]) : [] });
+
+  /* ======== in melee ======== */
+  function melee(p) {
+    const x = common(p); if (!x) return null; const { has, end, own, n, use, cd } = x, s = beat(x.hits.filter(e => e.k === 'Melee' || e.k === 'Raptor Strike').map(e => e.t), end), traps = own.filter(c => TRAP.test(c.k)).length;
+    return { ...x, s, reach: s?.up || null, raptor: use('Raptor Strike', 6000), kick: has('Strider Kick') || n('Strider Kick').length ? use('Strider Kick', 8000) : null, bite: { up: n('Mongoose Bite').length, of: end / 60000 }, trap: { n: traps, room: Math.floor(end / cd('Immolation Trap')) + 1 } };
+  }
+  const meleeRows = pack([
+    row('use', 'raptor', 'Raptor Strikes', 'Used, out of the most that would fit. It isn\'t on the global cooldown, so press it whenever it\'s ready.', more('Press Raptor Strike more often', fits)),
+    row('use', 'kick', 'Strider Kicks', 'Used, out of the most that would fit.', more('Press Strider Kick more often', fits)),
+    row('up', 'bite', 'Mongoose Bites a minute', 'Only after a dodge or Expose Prey.', { off: (m, r) => m < r.lo * .9, title: 'Press Mongoose Bite whenever it lights up', say: (m, r) => `Goal: ${f1(r.med)} a minute. You: ${f1(m)}.` }, f1),
+    row('use', 'trap', 'Traps', 'Used, out of the most that would fit. Immolation on one target, Explosive on two or more.', more('Drop a trap whenever one is ready', fits)),
+    row('up', 'reach', 'Time in reach', 'Worked out from the space between your swings.', more('Stay in reach', time)), HAWKS, STING, ...REST, aspect('Aspect of the Beast or the Hawk.')
+  ]);
+  function meleeTips(p, s, x) {
+    if (!x) return H.advice(p, s, null); const { tell, each, done } = teller(x.end), lack = (u, f, title, text) => { const m = missed(u, .85); if (m) tell(each(m * x.pay(f)), title, `You ${used(u.n)} and about ${u.room} would fit. ${text}`); };
+    lack(x.raptor, /^Raptor Strike$/, 'Press Raptor Strike whenever it\'s ready', 'It replaces your next swing and isn\'t on the global cooldown.'); lack(x.kick, /^Strider Kick$/, 'Press Strider Kick whenever it\'s ready', 'It hits for your full weapon damage.'); lack(x.trap, TRAP, 'Drop a trap whenever one is ready', 'Immolation Trap on one target, Explosive Trap on two or more.');
+    if (x.s && x.s.lost / x.end > .1) tell(each(x.s.lost / x.s.every * avg(x.hits.filter(e => e.k === 'Melee' && !e.miss).map(e => e.amt))), 'Stay in reach', `About ${plural(Math.round(x.s.lost / x.s.every), 'swing')} went missing over ${secs(x.s.lost)}. Some of that may be the fight's mechanics.`, x.s.out.slice(0, 5).map(o => o[0]));
+    shared(p, s, x, tell, each); return done();
+  }
+  const meleeLog = x => ({ title: 'When you were out of reach', head: ['Time', 'For about'], note: x.s ? `You usually swing every ${secs(x.s.every)}.${x.s.out.length ? '' : ' You were never out of reach for long.'}` : '', rows: x.s ? x.s.out.slice(0, 15).map(([t, len]) => [clock(t), { t: secs(len), bad: len > 4000 }]) : [] });
+
+  const rest = { ...H, only: 'You didn\'t cast enough in this fight to judge.' }; for (const k of ['weave', 'weaves', 'BEST', 'zones', 'reach']) delete rest[k];      // without zones, no time counts as crossing the dead zone
+  const SPECS = {
+    Weave: Object.assign(H, { how: ['weave', 'weaves'] }),
+    Ranged: { ...rest, ...rangedRows, id: 'Hunter Ranged', how: ['stay at range', 'stays at range'], tab: 'Shots', play: ranged, advice: rangedTips, log: rangedLog,
+      intro: 'You stay at range, so nothing here asks you to weave. What matters is that Aimed or Multi-Shot and Arcane Shot never sit ready, that Serpent Sting and Auto Shot never stop, and that your pet or hawks keep attacking. This covers the whole fight.' },
+    Melee: { ...rest, ...meleeRows, id: 'Hunter Melee', how: ['stay in melee', 'stays in melee'], tab: 'Melee', play: melee, advice: meleeTips, log: meleeLog,
+      intro: 'You stay in melee, so nothing here asks you to weave. What matters is that Raptor Strike, Strider Kick and your traps never sit ready, that you press Mongoose Bite whenever it lights up, and that you stay in reach. This covers the whole fight.' }
+  };
+  return { SPECS, styleOf, of: p => SPECS[styleOf(p)] };
+})();
+if (typeof module !== 'undefined') module.exports = HunterStyles;
+
 /* rogue-data.js: Made from the WoWSims Forever project's game data (github.com/wowsims/forever, MIT licence, see THIRD-PARTY.txt), 24 December 2026.
    TALENTS: [name, tree, most points, what each point does]. IDS: the talent numbers logs use (build 1.60.1.71619). */
 const RogueData = {
@@ -1342,7 +1482,7 @@ if (typeof module !== 'undefined') module.exports = RogueData;
    Rules and formulas come from the WoWSims Forever project (its Rogue rotation, and evidence notes EV-0086, EV-0192, EV-0222, EV-0263), read 24 December 2026.
    They haven't been checked against a Rogue log opened in LogDuel yet. */
 const Rogue = (() => {
-  const D = typeof RogueData !== 'undefined' ? RogueData : require('./rogue-data.js'), C = typeof Core !== 'undefined' ? Core : require('./core.js'), TA = typeof Talents !== 'undefined' ? Talents : require('./talents.js');
+  const D = typeof RogueData !== 'undefined' ? RogueData : require('./rogue-data.js'), C = typeof Core !== 'undefined' ? Core : require('./core.js'), TA = typeof Talents !== 'undefined' ? Talents : require('./talents.js'), { beat, secs } = typeof Rows !== 'undefined' ? Rows : require('./rows.js');
   const W = typeof Weapons !== 'undefined' ? Weapons : require('./weapons.js'), R = typeof Rotation !== 'undefined' ? Rotation : require('./rotation.js');
   const { T, IDS, textOf, read: talents } = TA.from(D, { A: 'Assassination', C: 'Combat', S: 'Subtlety' });
   const sum = a => a.reduce((x, y) => x + y, 0), avg = a => a.length ? sum(a) / a.length : 0, med = a => a.length ? C.median(a) : null, base = C.base, { clock, pct, f0 } = C;
@@ -1378,13 +1518,14 @@ const Rogue = (() => {
   const hasOf = p => { const t = talents(p.tree); return n => t?.has(n) || 0; };
   function costOf(p) {
     const has = hasOf(p);
-    return k => { const e = SPELLS[k]?.energy; if (e == null) return { 'Blade Flurry': 25, Kick: 25, Feint: 20, Gouge: 45, 'Kidney Shot': 25 }[k] ?? null;
+    return k => { const e = SPELLS[k]?.energy; if (e == null) return { 'Blade Flurry': 25, Kick: 25, Feint: 20, Gouge: 45, 'Kidney Shot': 25, 'Restore Energy': 0 }[k] ?? null;
       return e - (/^(Sinister Strike|Hemorrhage)$/.test(k) ? [0, 3, 5][has('Efficient Strikes')] : k === 'Eviscerate' ? 15 * has('Flawless Execution') : k === 'Garrote' ? 10 * has('Dirty Deeds') : k === 'Expose Armor' ? 5 * has('Improved Expose Armor') : 0); };
   }
   // What the ability gives back at once. Shank always does.
-  const backOf = p => { const has = hasOf(p); return k => k === 'Shank' ? 25 + 3 * has('Flash of Steel') : 0; };
+  const TEA = 'Restore Energy';                          // what a log calls Thistle Tea
+  const backOf = p => { const has = hasOf(p); return k => k === 'Shank' ? 25 + 3 * has('Flash of Steel') : k === TEA ? 100 : 0; };
   function cooldown(k, p) {
-    const has = hasOf(p), l = { Shank: 10000 - 400 * has('Flash of Steel'), 'Ghostly Strike': 20000, 'Death Mark': 10000, Kick: 10000, Feint: 10000, 'Adrenaline Rush': 300000, 'Blade Flurry': 120000, 'Cold Blood': 180000, Premeditation: 120000, Preparation: 600000, Vanish: 300000 - 45000 * has('Elusiveness') };
+    const has = hasOf(p), l = { Shank: 10000 - 400 * has('Flash of Steel'), 'Ghostly Strike': 20000, 'Death Mark': 10000, Kick: 10000, Feint: 10000, 'Adrenaline Rush': 300000, 'Blade Flurry': 120000, 'Cold Blood': 180000, Premeditation: 120000, Preparation: 600000, 'Kidney Shot': 20000, Gouge: 10000, [TEA]: 300000, Vanish: 300000 - 45000 * has('Elusiveness') };
     return l[k] ?? (SPELLS[k] && k !== 'Riposte' ? 0 : null);
   }
   // For the Rotation tab: energy is only wasted while you sit at full, so that's where the missed casts are.
@@ -1426,12 +1567,14 @@ const Rogue = (() => {
     const cover = (k, every) => C.clip(C.union((by[k] || []).filter(e => e.tick).map(e => [e.t - every - 150, e.t])), 0, end);
     const slices = n('Slice and Dice').length, wantS = t && !has('Death Mark') ? true : slices >= 3, sB = bandsOf('Slice and Dice'), sUp = C.length(sB);
     const white = (by.Melee || []), inS = white.filter(e => sB.some(([a, b]) => e.t >= a && e.t <= b)), sLost = sUp > 8000 ? (end - sUp) * sum(inS.map(e => e.amt)) / sUp * .3 / 1.3 : 0;
-    const ruptures = n('Rupture').length, wantR = t ? !has('Flawless Execution') && (has('Blood Splatter') > 0 || has('Serrated Blades') > 0) : ruptures >= 2, garrotes = n('Garrote').length, wantG = t ? has('Ghostly Strike') > 0 : false;
+    const ruptures = n('Rupture').length, wantR = t ? !has('Flawless Execution') && (has('Blood Splatter') > 0 || has('Hemorrhage') > 0) : ruptures >= 2, garrotes = n('Garrote').length, wantG = t ? has('Ghostly Strike') > 0 : false;
 
     const room = cd => Math.floor(end / cd) + 1, shankCd = cooldown('Shank', p), pays = (by['Death Mark'] || []).filter(e => e.amt > 0);
     // Only an enemy in front of you can parry.
     const melee = hits.filter(e => !e.tick && !SPELLS[e.k]?.poison && (e.k === 'Melee' || SPELLS[e.k])), parried = melee.filter(e => e.hit === 8);
     const typical = k => avg(melee.filter(e => e.k === k && !e.miss).map(e => e.amt));
+    // Reach: any swing or strike shows you were next to something.
+    const near2 = beat(melee.map(e => e.t), end, { late: 3, floor: 200, slack: 2000 }), rush = n('Adrenaline Rush').filter(c => c.energy).map(c => ({ t: c.t, now: c.energy.now })), tea = n(TEA);
     const CDS = [['Adrenaline Rush', 300000], ['Blade Flurry', 120000], ['Cold Blood', 180000], ['Premeditation', 120000], ['Preparation', 600000], ['Vanish', cooldown('Vanish', p)]];
     const cds = CDS.filter(([k]) => k === 'Vanish' || (t ? has(k) : n(k).length)).map(([k, cd]) => ({ k, n: n(k).length, first: n(k)[0]?.t ?? null, room: room(cd) }));
     const after = (c, ms) => own.filter(x => x.t > c.t && x.t <= c.t + ms && SPELLS[x.k]);
@@ -1444,6 +1587,7 @@ const Rogue = (() => {
       parry: { n: parried.length, of: melee.length }, parryLost: sum(parried.map(e => typical(e.k))), cds,
       ghosts: n('Ghostly Strike').filter(c => !avoided(c) && c.t < end - MIN_LEFT && !after(c, 7300).some(x => /^(Garrote|Ambush)$/.test(x.k))).map(c => c.t),
       cold: n('Cold Blood').filter(c => /^(Sinister Strike|Backstab)$/.test(after(c, 20000).find(x => /^(Sinister Strike|Backstab|Ambush|Eviscerate|Mutilate)$/.test(x.k))?.k || '')).map(c => c.t),
+      near2, reach: near2?.up || null, rush, tea: { n: tea.length, room: Math.floor(end / 300000) + 1 }, teaFull: tea.filter(c => c.energy && c.energy.now > 40).map(c => c.t), white: sum(white.map(e => e.amt)),
       poisoned: hits.some(e => /Poison/.test(e.k)), evis: n('Eviscerate').filter(c => c.t < end - 10000).length
     };
   }
@@ -1452,9 +1596,9 @@ const Rogue = (() => {
   // The same numbers added up over several fights.
   function add(l) {
     const w = l.filter(Boolean); if (!w.length) return null; const n = f => sum(w.map(f)), two = (k, a, b) => { const x = w.map(v => v[k]).filter(Boolean); return x.length ? { [a]: sum(x.map(v => v[a])), [b]: sum(x.map(v => v[b])) } : null; };
-    return { min: n(x => x.min), seen: w.some(x => x.seen), lost: n(x => x.lost), over: n(x => x.over), points: w.flatMap(x => x.points), snd: two('snd', 'up', 'of'), rup: two('rup', 'up', 'of'), gar: two('gar', 'up', 'of'), shank: two('shank', 'n', 'room'), mark: two('mark', 'n', 'room'), parry: two('parry', 'n', 'of') };
+    return { min: n(x => x.min), seen: w.some(x => x.seen), lost: n(x => x.lost), over: n(x => x.over), points: w.flatMap(x => x.points), snd: two('snd', 'up', 'of'), rup: two('rup', 'up', 'of'), gar: two('gar', 'up', 'of'), shank: two('shank', 'n', 'room'), reach: two('reach', 'up', 'of'), tea: two('tea', 'n', 'room'), mark: two('mark', 'n', 'room'), parry: two('parry', 'n', 'of') };
   }
-  const slim = w => w && { lost: w.seen ? +(w.lost / w.min).toFixed(1) : null, snd: r3(w.snd && share(w.snd.up, w.snd.of)), rup: r3(w.rup && share(w.rup.up, w.rup.of)), gar: r3(w.gar && share(w.gar.up, w.gar.of)), shank: r3(share(w.shank.n, w.shank.room)), mark: r3(w.mark && share(w.mark.n, w.mark.room)),
+  const slim = w => w && { lost: w.seen ? +(w.lost / w.min).toFixed(1) : null, snd: r3(w.snd && share(w.snd.up, w.snd.of)), rup: r3(w.rup && share(w.rup.up, w.rup.of)), gar: r3(w.gar && share(w.gar.up, w.gar.of)), shank: r3(share(w.shank.n, w.shank.room)), reach: r3(w.reach && share(w.reach.up, w.reach.of)), tea: r3(w.tea && share(w.tea.n, w.tea.room)), mark: r3(w.mark && share(w.mark.n, w.mark.room)),
     points: w.points.length ? +avg(w.points.map(f => f.cp)).toFixed(2) : null, over: +(w.over / w.min).toFixed(2), parry: r3(share(w.parry.n, w.parry.of)) };
   const r3 = v => v == null ? null : +v.toFixed(3);
 
@@ -1466,6 +1610,8 @@ const Rogue = (() => {
     { k: 'gar', name: 'Garrote running', why: 'Ghostly Strike lets you put it back on without Stealth. Death Mark counts it double.', show: up('gar'), fmt: pct, aim: more('Keep Garrote running', ' of the fight') },
     { k: 'shank', name: 'Shanks', why: 'Used, out of the most that would fit. It gives energy back, so press it whenever your bar has room.', show: w => w.shank.room ? `${w.shank.n} of ${w.shank.room}` : null, fmt: pct, aim: more('Press Shank more often', ' of the uses that fit') },
     { k: 'mark', name: 'Death Marks', why: 'Used, out of the most that would fit.', show: w => w.mark ? `${w.mark.n} of ${w.mark.room}` : null, fmt: pct, aim: more('Press Death Mark more often', ' of the uses that fit') },
+    { k: 'tea', name: 'Thistle Teas', why: 'Used, out of the most that would fit. 100 energy at once, every 5 minutes. Drink it when you\'re nearly empty.', show: w => w.tea?.room ? `${w.tea.n} of ${w.tea.room}` : null, fmt: pct, aim: more('Drink Thistle Tea', ' of the uses that fit') },
+    { k: 'reach', name: 'Time in reach', why: 'Worked out from the space between your hits. Energy keeps coming while you\'re away, but your swings and poisons stop.', show: up('reach'), fmt: pct, aim: more('Stay in reach', ' of the fight') },
     { k: 'points', name: 'Combo points on each finisher', why: 'On average, leaving out Slice and Dice.', show: w => w.points.length ? one(avg(w.points.map(f => f.cp))) : null, fmt: one, aim: { off: (m, r) => m < r.lo - .2, title: 'Build more combo points before you finish', say: (m, r) => `They spend ${one(r.med)} at a time. You spend ${one(m)}.` } },
     { k: 'over', name: 'Combo points wasted', why: 'A minute, at the least. Points gained while you already had 5.', show: w => one(w.over / w.min), fmt: one },
     { k: 'parry', name: 'Attacks parried', why: 'Only an enemy in front of you can parry, so this should be close to zero.', show: w => w.parry.of ? pct(w.parry.n / w.parry.of) : null, fmt: pct }
@@ -1510,6 +1656,10 @@ const Rogue = (() => {
     if (w.over > 2) tell(null, 'Finish before you go past 5 points', `At least ${plural(w.over, 'combo point')} went to waste because you already had 5.`, w.fin.filter(f => f.over).map(f => f.t));
     if (w.early.length > 1) tell(null, 'Let Slice and Dice run out', `You renewed it early ${w.early.length} times. Those points would have been worth more in a damage finisher.`, w.early.map(f => f.t));
     if (w.parry.n > 2 && w.parry.n / w.parry.of > .01) tell(each(w.parryLost), 'Stay behind the target', `${w.parry.n} of your attacks were parried, which only happens from the front.`);
+    if (w.near2 && w.near2.lost / w.end > .08) tell(each(w.white * w.near2.lost / Math.max(1, w.end - w.near2.lost)), 'Stay in reach', `You hit nothing for ${secs(w.near2.lost)} in all. Some of that may be the fight's mechanics. The figure counts only the normal swings.`, w.near2.out.slice(0, 5).map(o => o[0]));
+    const full2 = w.rush.filter(r => r.now > 60); if (full2.length) tell(null, 'Press Adrenaline Rush at low energy', `You had ${f0(full2[0].now)} energy when you pressed it. At 50 or less, with Slice and Dice up, none of the extra energy overflows.`, full2.map(r => r.t));
+    if (w.seen && !w.tea.n && w.end > 60000) tell(each(100 * w.worth), 'Drink Thistle Tea', 'It gives 100 energy at once and you never used one. Drink it when you\'re almost out of energy. It comes back in 5 minutes.');
+    if (w.teaFull.length) tell(null, 'Drink Thistle Tea when you\'re empty', 'You still had more than 40 energy, so part of it overflowed.', w.teaFull);
     if (w.cold.length) tell(null, 'Save Cold Blood for Eviscerate', `${plural(w.cold.length, 'Cold Blood')} went into a combo point builder. A guaranteed crit is worth most on a full Eviscerate.`, w.cold);
     for (const c of w.cds) if (/Adrenaline|Flurry|Cold|Premed/.test(c.k) && w.end > 45000 && c.n < Math.max(1, Math.floor(c.room * .75))) tell(null, c.n ? `Use ${c.k} more often` : `Use ${c.k}`, c.n ? `You ${used(c.n)} and ${c.room} would fit.` : 'You have the talent and never pressed it.');
     if (!w.poisoned) tell(null, 'Poison your weapons', 'This log shows no poison damage at all.');
@@ -1596,7 +1746,7 @@ const Paladin = (() => {
   const W = typeof Weapons !== 'undefined' ? Weapons : require('./weapons.js'), R = typeof Rotation !== 'undefined' ? Rotation : require('./rotation.js');
   const { T, IDS, textOf, read: talents } = TA.from(D, { H: 'Holy', P: 'Protection', R: 'Retribution' });
   const sum = a => a.reduce((x, y) => x + y, 0), avg = a => a.length ? sum(a) / a.length : 0, med = a => a.length ? C.median(a) : null, base = C.base, { clock, pct, f0, f1 } = C;
-  const plural = (n, w) => `${f0(n)} ${w}${n === 1 ? '' : 's'}`, used = n => n ? `used it ${n === 1 ? 'once' : n + ' times'}` : 'never used it', r3 = v => v == null ? null : +v.toFixed(3), secs = ms => f1(ms / 1000) + ' s';
+  const { row, more, less, pack, missed, teller, beat, plural, used, secs } = typeof Rows !== 'undefined' ? Rows : require('./rows.js');
   const hasOf = p => { const t = talents(p.tree); return n => t?.has(n) || 0; };
   const SEAL = /^Seal of /, HURTS = /^Seal of (Command|Righteousness|Fury|Martyrdom)$/, MARK = /^Judgement of (the Crusader|Light|Wisdom|Justice)$/, HEALS = /^(Flash of Light|Holy Light|Holy Shock|Light's Vigil|Lay on Hands)$/;
   const SEAL_MS = 30000, LATE = 8000;                    // a seal's length, and how close to the end a missed press stops mattering
@@ -1648,29 +1798,14 @@ const Paladin = (() => {
     return { p, t, has, end, min: end / 60000, own, hits, n, room, use, pay, bandsOf, atPull, stints, early, sealed, raid, pots, seen: mana.length > 0, last: mana.length ? mana[mana.length - 1].mana : null,
       seal: { up: sealed(SEAL), of: end }, mark: marks.length || raid ? { up: mine, of: end } : null, low: mana.length ? { up: mana.filter(c => c.mana < .1).length, of: mana.length } : null, judge: use('Judgement') };
   }
-  // Swings: how much of the fight you spent out of reach, and what sits between them.
-  function swings(x) {
-    const l = x.hits.filter(e => e.k === 'Melee').map(e => e.t).filter((t, i, a) => !i || t - a[i - 1] > 100); if (l.length < 5) return null;
-    const g = l.slice(1).map((t, i) => t - l[i]), m = med(g.filter(v => v > 600)) || 3000, out = []; if (l[0] > m + 1500) out.push([0, l[0] - m]);
-    g.forEach((v, i) => { if (v > m * 1.5) out.push([l[i] + m, v - m]); }); if (x.end - l[l.length - 1] > m * 1.5) out.push([l[l.length - 1] + m, x.end - l[l.length - 1] - m]);
-    const lost = sum(out.map(o => o[1])); return { at: l, every: m, out: out.filter(o => o[1] > 1500), lost, up: { up: x.end - lost, of: x.end } };
-  }
+  // Swings: how much of the fight you spent out of reach.
+  const swings = x => beat(x.hits.filter(e => e.k === 'Melee').map(e => e.t), x.end);
 
-  /* ---- rows: every number is kept as two parts, so fights can be added up ---- */
-  const row = (kind, k, name, why, aim, fmt = pct) => ({ kind, k, name, why, fmt, ...(aim ? { aim } : {}), show: w => { const v = w?.[k], x = value(kind, v); return x == null ? null : kind === 'use' ? `${v.n} of ${v.room}` : fmt(x); } });
-  const value = (kind, v) => !v ? null : kind === 'use' ? v.room ? v.n / v.room : null : v.of ? v.up / v.of : null;
-  const more = (title, unit = '') => ({ off: (m, r) => m < r.lo - .03, title, say: (m, r) => `Goal: ${pct(r.med)}${unit}. You: ${pct(m)}.` }), fits = ' of the uses that fit', time = ' of the fight';
-  const less = (title, unit = '') => ({ off: (m, r) => m > r.hi + .04, title, say: (m, r) => `Goal: ${pct(r.med)}${unit}. You: ${pct(m)}.` });
-  function pack(rows) {
-    const add = l => { const w = l.filter(Boolean); if (!w.length) return null; const o = {}; for (const { k } of rows) { const v = w.map(x => x[k]).filter(Boolean); if (v.length) { o[k] = {}; for (const f of Object.keys(v[0])) o[k][f] = sum(v.map(x => x[f])); } } return o; };
-    return { rows, add, slim: w => w && Object.fromEntries(rows.map(r => [r.k, r3(value(r.kind, w[r.k]))])) };
-  }
+  /* ---- numbers all three show ---- */
+  const fits = ' of the uses that fit', time = ' of the fight';
   const JUDGE = row('use', 'judge', 'Judgements', 'Used, out of the most that would fit. It\'s off the global cooldown and keeps your seal, so there\'s nothing to wait for.', more('Press Judgement more often', fits));
   const KEEP = row('up', 'mark', 'Your judgement on the boss', 'The Crusader, Light or Wisdom. Your swings refresh it, so judge it once and it stays. Two Paladins in a real raid held theirs about 98% of the time on ordinary bosses.');
   const LOW = row('up', 'low', 'Casts while nearly out of mana', 'Under 10% mana. The fix is potions, runes and cheaper choices, not faster pressing.', less('Don\'t run out of mana', ' of casts'));
-  // How often an ability went unused, less a little slack. What it would have dealt sets the order of the advice.
-  const missed = (u, slack = .9) => u ? Math.max(0, Math.floor(u.room * slack) - u.n) : 0;
-  const teller = (x, out = []) => ({ out, tell: (dps, title, text, at) => { out.push({ dps, title, text, ...(at?.length ? { at } : {}) }); }, each: v => v / (x.end / 1000), done: () => out.sort((a, b) => (b.dps ?? -1) - (a.dps ?? -1)) });
   function manaTip(x, tell) {
     if (!x.low || x.low.up / x.low.of <= .08) return; const fit = Math.floor(x.end / 120000) + 1;
     tell(null, 'Don\'t run out of mana', `${pct(x.low.up / x.low.of)} of your casts came with under 10% mana. You used ${x.pots.length ? plural(x.pots.length, 'mana potion or rune') : 'no mana potions or runes'}. A potion fits every 2 minutes, about ${fit} here, and runes have a cooldown of their own.`);
@@ -1747,7 +1882,7 @@ const Paladin = (() => {
     KEEP, LOW
   ]);
   function retTips(p, sh, x) {
-    if (!x) return []; const { tell, each, done } = teller(x);
+    if (!x) return []; const { tell, each, done } = teller(x.end);
     const lack = (u, k, title, text, slack) => { const m = missed(u, slack); if (m > 0) tell(x.pay(k) ? each(m * x.pay(k)) : null, title, `You ${used(u.n)} and about ${u.room} would fit. ${text}`); };
     lack(x.judge, 'Judgement', 'Press Judgement the moment it\'s ready', 'It isn\'t on the global cooldown and it keeps your seal, so nothing is worth waiting for.');
     lack(x.strike, 'Holy Strike', 'Press Holy Strike the moment it\'s ready', 'It costs next to no mana.');
@@ -1815,7 +1950,7 @@ const Paladin = (() => {
     KEEP, LOW
   ]);
   function protTips(p, sh, x) {
-    if (!x) return []; const { tell, each, done } = teller(x), first = [];
+    if (!x) return []; const { tell, each, done } = teller(x.end), first = [];
     if (x.fury && x.fury.up / x.fury.of < .9) first.push(['Turn on Righteous Fury', `It was up ${pct(x.fury.up / x.fury.of)} of the time. It almost doubles your threat and then adds 90% more on Holy damage.${x.has('Improved Righteous Fury') ? ` With your talent it also cuts damage taken by ${4 * x.has('Improved Righteous Fury')}%.` : ''} It lasts 30 minutes, so cast it before the pull.`]);
     const bare = x.danger.filter(d => d.took > .5 && !d.shield && x.shield), late = x.danger.filter(d => d.took > .6 && d.ready && !d.wall);
     if (late.length) first.push(['Save yourself with Templar\'s Bulwark', `It was ready on ${plural(late.length, 'occasion')} when you lost over 60% of your health in 5 seconds. It absorbs your whole health bar for 8 seconds and isn't on the global cooldown.`, late.map(d => d.t)]);
@@ -1827,7 +1962,7 @@ const Paladin = (() => {
     lack(x.swift, 'Judgement', 'Press Swift Judgement every minute', 'It\'s free and has its own cooldown.');
     if (x.last != null && x.last > .3) lack(x.cons, 'Consecration', 'Use your spare mana on Consecration', `You finished with ${pct(x.last)} mana.`, .8);
     if (x.sf.up / x.sf.of < .85) tell(null, 'Keep Seal of Fury up', `It was up ${pct(x.sf.up / x.sf.of)} of the time. With a shield, every swing under it also absorbs damage for you.`);
-    earlyTip(x, tell); if (x.avoid && x.kinds.crit > 2) tell(null, 'Get more Defense', `The boss crit you ${x.kinds.crit} times in ${x.avoid.of} swings. Enough Defense stops that.`);
+    earlyTip(x, tell); if (x.avoid && x.kinds.crit > 2) tell(null, 'Get more Defense', `The boss crit you ${x.kinds.crit} times in ${x.avoid.of} swings. At 440 Defense a raid boss can't crit you with its swings.`);
     markTip(x, tell, 'Yours'); manaTip(x, tell); return [...first.map(([title, text, at]) => ({ dps: null, title, text, ...(at ? { at } : {}) })), ...done()];
   }
   const protLog = x => ({ title: 'Your most dangerous moments', head: ['Time', 'Lost in 5 seconds', 'Lowest health', 'Mostly from', 'What helped'], note: !x.known ? 'This log was read without damage taken.' : x.danger.length ? 'Whenever you lost half your health within 5 seconds or fell below 35%. Damage that was absorbed isn\'t counted.' : 'You never lost half your health within 5 seconds or fell below 35%.',
@@ -1926,11 +2061,14 @@ if (typeof module !== 'undefined') module.exports = Paladin;
 /* classes.js: which class has its own review. A class's checks are only used when both players are that class. No page code.
    Each module gives: id (defaults to cls), cls, tab (its tab's name), T, FOR, textOf, talents(tree), SPELLS, cost (Mana or Energy), sheet(p), play(p), add([plays]), rows, slim(play), intro, log(play), advice(p, sheet, play). */
 const Classes = (() => {
-  const ALL = {}, H = typeof Hunter !== 'undefined' ? Hunter : require('./hunter.js'), R = typeof Rogue !== 'undefined' ? Rogue : require('./rogue.js'), P = typeof Paladin !== 'undefined' ? Paladin : require('./paladin.js');
-  for (const m of [H, R, ...Object.values(P.SPECS)]) ALL[m.id || m.cls] = m;
+  const ALL = {}, H = typeof HunterStyles !== 'undefined' ? HunterStyles : require('./hunter-styles.js'), R = typeof Rogue !== 'undefined' ? Rogue : require('./rogue.js'), P = typeof Paladin !== 'undefined' ? Paladin : require('./paladin.js');
+  for (const m of [...Object.values(H.SPECS), R, ...Object.values(P.SPECS)]) ALL[m.id || m.cls] = m;
   // Paladins have one review per spec, because a healer, a tank and a damage dealer have nothing in common to judge.
-  const of = p => p?.cls === 'Paladin' ? P.of(p) : ALL[p?.cls] || null;
-  return { ALL, of, both: (p, q) => { const m = p && q && p.cls === q.cls ? of(p) : null; return m && m === of(q) ? m : null; } };
+  // Hunters have one per style: weaving, at range, or in melee.
+  const of = p => p?.cls === 'Paladin' ? P.of(p) : p?.cls === 'Hunter' ? H.of(p) : ALL[p?.cls] || null;
+  // Two styles of one class can't share a review, but may still share the tab that explains spells and talents.
+  const kin = (p, q) => { const a = of(p), b = of(q); return a && b && p.cls === q.cls && a.sheet === b.sheet ? a : null; };
+  return { ALL, of, kin, both: (p, q) => { const m = p && q && p.cls === q.cls ? of(p) : null; return m && m === of(q) ? m : null; } };
 })();
 if (typeof module !== 'undefined') module.exports = Classes;
 
@@ -2611,7 +2749,7 @@ const TALK = {
 const say2 = () => TALK[S.by || 'dmg'], rateOf = p => p.role === 'heal' ? `${f0(p.hps || 0)} HPS` : `${f0(p.dps)} DPS`;
 const TABS = [['rotation', 'Rotation'], ['summary', 'What to change'], ['damage', 'Damage and crit'], ['casts', 'Casts and timing'], ['buffs', 'Buffs and debuffs'], ['gear', 'Gear and stats']];
 // A class with its own review gets two more tabs, right after Rotation, but only when both players are that class.
-const mod = () => Classes.both(S.P, S.Q), tabsNow = () => { const m = mod(); const l = S.by === 'heal' ? TABS.map(t => t[0] === 'damage' ? ['damage', 'Healing and crit'] : t) : TABS; return m ? [l[0], ['play', m.tab], ['spells', 'Spells and talents'], ...l.slice(1)] : l; };
+const mod = () => Classes.both(S.P, S.Q), kin = () => mod() || Classes.kin(S.P, S.Q), tabsNow = () => { const m = mod(); const l = S.by === 'heal' ? TABS.map(t => t[0] === 'damage' ? ['damage', 'Healing and crit'] : t) : TABS; return m || kin() ? [l[0], ...(m ? [['play', m.tab]] : []), ['spells', 'Spells and talents'], ...l.slice(1)] : l; };
 function windows() {
   const { P, Q, win } = S;
   if (win[0] === 'p') { const get = p => { const x = p.phases.find(z => 'p' + z.id === win); return [x.a, x.b]; }; return [get(P), get(Q)]; }
@@ -2725,17 +2863,17 @@ const VIEWS = {
   casts() {
     const { a, b, Q } = S, seg = [['time', 'Timeline'], ['order', 'Order, step by step'], ['ability', 'By ability']];
     return `<div class="seg">${seg.map(([k, n]) => `<button data-view="${k}" aria-pressed="${S.view === k}">${n}</button>`).join('')}</div>${CASTS[S.view]()}
-    ${S.view === 'ability' ? '' : `<h2>Longest gaps between casts</h2><p class="soft">${S.P.role === 'heal' ? 'Pausing is fine when nobody is hurt. The Rotation tab lists only the pauses while the raid was taking damage.' : Core.onEnergy(S.P) ? 'Many of these are waiting for energy, which is fine. The Rotation tab shows when your energy was full.' : `An estimate that assumes a 1.5 second global cooldown. ${S.P.cls === 'Hunter' ? 'Time out of shooting range to weave is left out. ' : ''}Movement and boss mechanics can cause these too.`}</p><div class="pair">${[[a, 'y', 'You'], [b, 't', Q.name]].map(([m, c, n]) => `<div><b class="${c}">${esc(n)}</b><p>${m.holes.slice(0, 5).map(h => `${f1((h[1] - h[0]) / 1000)} s at ${clock(h[0])}`).join('<br>') || 'None over 1.5 seconds'}</p></div>`).join('')}</div>`}`;
+    ${S.view === 'ability' ? '' : `<h2>Longest gaps between casts</h2><p class="soft">${S.P.role === 'heal' ? 'Pausing is fine when nobody is hurt. The Rotation tab lists only the pauses while the raid was taking damage.' : Core.onEnergy(S.P) ? 'Many of these are waiting for energy, which is fine. The Rotation tab shows when your energy was full.' : `An estimate that assumes a 1.5 second global cooldown. ${Classes.of(S.P) === Classes.ALL.Hunter ? 'Time out of shooting range to weave is left out. ' : ''}Movement and boss mechanics can cause these too.`}</p><div class="pair">${[[a, 'y', 'You'], [b, 't', Q.name]].map(([m, c, n]) => `<div><b class="${c}">${esc(n)}</b><p>${m.holes.slice(0, 5).map(h => `${f1((h[1] - h[0]) / 1000)} s at ${clock(h[0])}`).join('<br>') || 'None over 1.5 seconds'}</p></div>`).join('')}</div>`}`;
   },
   play() {
     const { P, Q } = S, m = mod(), x = m.play(P), y = m.play(Q), tips = m.advice(P, m.sheet(P), x).map(t => ({ ...t, text: t.text + (t.at?.length ? ` First at ${t.at.slice(0, 5).map(v => clock(v)).join(', ')}.` : '') })), todo = tips.length ? `<h2>What to change</h2>${tipList(tips)}` : '';
     if (!x) return `<h2>${esc(m.tab)}</h2><p>${esc(m.only)}</p>${todo}`;
     const logs = m.logs ? m.logs(x) : [m.log(x)], cell = c => typeof c === 'object' ? `<td class="${c.bad ? 'neg' : ''}">${esc(c.t)}</td>` : `<td>${esc(c)}</td>`;
     return `<h2>${esc(m.tab)}</h2><p class="soft">${esc(m.intro)}</p>${playTable(m, [m.add([x]), m.add([y])], Q.name)}${todo}
-    ${logs.map(l => `<h2>${esc(l.title)}</h2>${l.note ? `<p class="soft">${esc(l.note)}</p>` : ''}${l.rows.length ? `<div class="scroll"><table><thead><tr>${l.head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${l.rows.map(r => `<tr>${r.map(cell).join('')}</tr>`).join('')}</tbody></table></div>` : ''}`).join('')}${P.cls === 'Hunter' ? coachPart([P], 'coach-one') : ''}`;
+    ${logs.map(l => `<h2>${esc(l.title)}</h2>${l.note ? `<p class="soft">${esc(l.note)}</p>` : ''}${l.rows.length ? `<div class="scroll"><table><thead><tr>${l.head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${l.rows.map(r => `<tr>${r.map(cell).join('')}</tr>`).join('')}</tbody></table></div>` : ''}`).join('')}${m === Classes.ALL.Hunter ? coachPart([P], 'coach-one') : ''}`;
   },
   spells() {
-    const { P, Q } = S, m = mod(), x = m.sheet(P), y = m.sheet(Q), t = [m.talents(P.tree), m.talents(Q.tree)], n = v => v == null ? '–' : f0(v), d = v => v == null ? '–' : f1(v);
+    const { P, Q } = S, m = kin(), x = m.sheet(P), y = m.sheet(Q), t = [m.talents(P.tree), m.talents(Q.tree)], n = v => v == null ? '–' : f0(v), d = v => v == null ? '–' : f1(v);
     const rows = x ? Object.keys(m.SPELLS).filter(k => x.rows[k].casts || y?.rows[k].casts) : [];
     const all = [...m.T.values()].filter(v => t[0]?.has(v.name) || t[1]?.has(v.name)), KIND = { damage: 'Damage', cooldown: 'Cooldown', mana: 'Mana', energy: 'Energy', points: 'Combo points', pet: 'Pet only', healing: 'Healing', both: 'Damage and healing', crit: 'Crit', defense: 'Survival' };
     const healing = m.heal && x ? `<h2>What each heal does</h2><p class="soft">${esc(m.footnote)}</p><p><span class="y">You</span> &nbsp; <span class="t">${esc(Q.name)}</span></p><div class="scroll"><table class="spells"><thead><tr><th>Spell</th><th>Casts</th><th>Normal heal</th><th>Crit</th><th>Overhealing</th><th>Mana paid</th><th>Healing per mana</th><th>Healing per second of casting</th></tr></thead><tbody>${rows.map(k => { const a = x.rows[k], b = y?.rows[k] || {}, p = v => v == null ? '–' : pct(v); return `<tr><td><b>${esc(k)}</b><br><small class="soft">${esc(m.SPELLS[k].tip)}</small></td><td>${two(a.casts, b.casts ?? '–')}</td><td>${two(n(a.hit), n(b.hit))}</td><td>${two(p(a.crit), p(b.crit))}</td><td>${two(p(a.over), p(b.over))}</td><td>${two(n(a.mana), n(b.mana))}</td><td>${two(d(a.perMana), d(b.perMana))}</td><td>${two(n(a.perSec), n(b.perSec))}</td></tr>`; }).join('')}</tbody></table></div>` : null;
@@ -2847,7 +2985,7 @@ let size = innerWidth; addEventListener('resize', () => { if (innerWidth !== siz
 function takeCoach(text) {
   S.coach = Coach.read(text); const n = S.coach.length;
   if (!n) return say('No fights in that file yet. The addon writes them when you type /reload or log out.');
-  if (!$('whole').hidden) { say(''); drawWhole(); $('coach-all')?.scrollIntoView(); } else if (S.raw && !/^SAMPLE/.test(S.raw[0].report.code) && !$('out').hidden && S.P?.cls === 'Hunter' && mod()) { say(''); go('play'); $('coach-one')?.scrollIntoView(); } else say(`${plus(n, 'fight')} from WeaveCoach added. Now open the same raid: its link, or your saved whole report. The check appears there.`);
+  if (!$('whole').hidden) { say(''); drawWhole(); $('coach-all')?.scrollIntoView(); } else if (S.raw && !/^SAMPLE/.test(S.raw[0].report.code) && !$('out').hidden && mod() === Classes.ALL.Hunter) { say(''); go('play'); $('coach-one')?.scrollIntoView(); } else say(`${plus(n, 'fight')} from WeaveCoach added. Now open the same raid: its link, or your saved whole report. The check appears there.`);
 }
 const SAID = { in: 'Walk in', out: 'Walk out', auto: 'Wait', swing: 'Wait for the swing', aimed: 'Aimed Shot', multi: 'Multi-Shot', arcane: 'Arcane Shot', sting: 'Serpent Sting', raptor: 'Raptor Strike', mongoose: 'Mongoose Bite', immolation: 'Immolation Trap', explosive: 'Explosive Trap', clip: 'Wing Clip', volley: 'Volley', bomb: 'Bomb', sapper: 'Sapper Charge', autoshot: 'Auto Shot', '-': 'Nothing' };
 const said = k => SAID[k] || k;
@@ -2895,7 +3033,7 @@ function drawWhole() {
     <p class="soft">${s.luck ? 'Over this many hits, the crit difference is still small enough to be luck.' : 'The crit difference is bigger than luck usually gives.'} You had ${f0(s.crit[0].critN)} direct hits and ${esc(them)} had ${f0(s.crit[1].critN)}.</p>
     <h2>${heal ? 'Pauses' : 'Habits that cost you most'}</h2><ul class="todo">${s.habits[0].slice(0, 8).map(h => { const o = theirs.get(h.id), [t, d] = slip(h, true); return `<li><b>${esc(t)}</b>${heal ? '' : `<em>~${f0(h.dps)} DPS</em>`}<span>${esc(d)} In ${h.fights} of ${plus(s.rows.length, 'pull')}. <span class="t">${heal ? sec(o?.total || 0) : `~${f0(o?.dps || 0)} DPS`}</span></span></li>`; }).join('')}</ul>
     ${cm && s.play[0] ? `<h2>${esc(cm.tab)}</h2>${playTable(cm, s.play, them)}` : ''}${s.tips.length ? `<h2>${esc(s.cls)} checks</h2>${tipList(s.tips.map(t => ({ ...t, text: `On ${t.n} of ${plus(s.rows.length, 'pull')}.` })))}` : ''}
-    ${s.cls === 'Hunter' ? coachPart(W.items.flatMap(it => { try { return [Core.normalize(Whole.unpack(it)[0])]; } catch { return []; } }), 'coach-all') : ''}
+    ${s.mod === 'Hunter' ? coachPart(W.items.flatMap(it => { try { return [Core.normalize(Whole.unpack(it)[0])]; } catch { return []; } }), 'coach-all') : ''}
     <h2>By ability</h2><p class="soft">${U.rate} you gain or lose from each cause.</p><div class="scroll"><table><thead><tr><th>Ability</th><th>${U.rate}</th><th>Gap</th>${U.heads.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${s.abilities.filter(x => Math.max(x.you, x.them) >= 1).map(x => `<tr><td><b>${esc(x.key)}</b></td><td>${two(f0(x.you), f0(x.them))}</td>${['gap', 'use', 'size', 'crit', 'land'].map(k => `<td class="${sgn(x[k])}">${signed(x[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
     <h2>Pull by pull</h2><div class="scroll"><table><thead><tr><th>Boss</th><th>Length</th><th>${U.rate}</th><th>Gap</th><th>Crit</th></tr></thead><tbody>${s.rows.map(r => `<tr><td><b>${esc(r.boss)}</b><br><small class="soft">${r.kill ? 'Kill' : 'Wipe'}${r.died[0] != null ? `, you died at ${clock(r.died[0])}` : ''}${r.died[1] != null ? `, ${esc(them)} died at ${clock(r.died[1])}` : ''}</small></td><td>${clock(r.dur)}</td><td>${two(f0(r.you), f0(r.them))}</td><td class="${sgn(r.you - r.them)}">${signed(r.you - r.them)}</td><td>${two(r.crit[0] == null ? '–' : pct(r.crit[0]), r.crit[1] == null ? '–' : pct(r.crit[1]))}</td></tr>`).join('')}</tbody></table></div>${s.failed.length ? `<p class="soft">Couldn't make sense of ${esc(names(s.failed))}. The saved file still includes ${s.failed.length > 1 ? 'them' : 'it'}.</p>` : ''}`;
 }

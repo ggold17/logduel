@@ -56,6 +56,17 @@ The user wants LogDuel to know tooltip damage, base damage and every talent. src
 The user plays Hunter but wants every class reviewed properly, one at a time: "hunter specific things should only be considered when comparing hunters". Rogue came second (24 December 2026). src/classes.js lists the classes that have a review and what each module must provide; Classes.both returns one only when both players share the class. The class tab, Spells and talents, the whole-report page and the top 100 all read from it, so a new class needs a data file, a module and a line there. Don't default to Hunter anywhere.
 Getting real logs of a class: the cloud can't reach the API (404 on both addresses, checked again 24 December 2026) and archon.gg and wowhead.com show a bot check. Ask the user to use Save top logs for Claude in LogDuel (app: logduel-study, items[].raw is an ordinary saved log). wow.gg can be read and publishes rankings made from logs.
 
+## Hunters who don't weave
+The user asked on 30 December 2026 to check the other Hunter specs. src/hunter-styles.js picks a style from what the player did: Weave (src/hunter.js, unchanged), Ranged or Melee. A weaving build (two-hander and three points in Predator's Edge) that hardly went in still counts as Weave, because that's the mistake. Two styles are never judged by each other's rules (Classes.both gives null), but Classes.kin keeps Spells and talents, and core.advise says why.
+- Sources: wowsims/forever's turret, turret_hawk and melee rotations. Only Survival has a weaving build there: "Beast Mastery deals more damage shooting from range".
+- At range: Aimed Shot on one target, Multi-Shot on two or more, Volley at four. Serpent Sting always up. Summon Hawk shares Arcane Shot's cooldown and a hawk stays 18 seconds, up to two, so Hawk, Hawk, Arcane. Sniper Shot is a filler. With mana behind the boss's health, Aimed Shot Rank 1.
+- In melee: Raptor Strike, trap, Mongoose Bite, Strider Kick, Wing Clip. These styles have no zones, so nothing counts as the dead zone.
+- Never put weaving words on their pages. test/class.check.cjs looks for them on every tab.
+- No real log of either style has been read yet. Hawks count as pets in a log, so whether the pet itself kept attacking can't be told while hawks are out.
+
+## Shared helpers
+src/rows.js holds what class modules share: rows that keep each number as two parts so fights add up (kinds 'use' and 'up'), missed uses, and beat, which finds where something regular stopped (swings, Auto Shots, pet hits). Paladin and the two Hunter styles use all of it, Rogue only beat.
+
 ## How a Rogue plays
 Sources: wowsims/forever (sim/rogue, its rotation in ui/specs/rogue/dps/apls and evidence notes measured on hundreds of real logs), game tables from wago.tools (build 1.60.1.71619), wow.gg's guides (21 December 2026).
 - Energy arrives 20 every 2 seconds, 40 with Adrenaline Rush. The bar holds 100, or 110 with Vigor. Waiting for energy is fine; a full bar is waste. A cast's logged energy is from just before it paid.
@@ -65,6 +76,7 @@ Sources: wowsims/forever (sim/rogue, its rotation in ui/specs/rogue/dps/apls and
 - Mutilate: Slice and Dice always up, Eviscerate at 3 or more, Cold Blood at 4 or more. No Rupture with Flawless Execution.
 - Subtlety (Death Mark): Garrote always up through Ghostly Strike, Rupture at 4 or more, Death Mark every 10 s at 4 or more, Hemorrhage to build. The simulator leaves out Slice and Dice and Eviscerate; wow.gg keeps Slice and Dice once the bleeds are up. Death Mark stores 12% of physical damage a point, bleeds twice, poisons never.
 - Average in Barrow Deeps on wow.gg, 23 December 2026: Subtlety 1,060 DPS, Assassination 952, Combat 874.
+- Rechecked 30 December 2026 against wowsims/forever's current code (its Rogue rotation hadn't changed since 24 December) and build 1.60.1.71619, still the newest: every energy cost and cooldown matches. Corrected: Rupture is worth keeping up with Blood Splatter or Hemorrhage, not Serrated Blades, and never with Flawless Execution. Added: time in reach, Adrenaline Rush at 50 energy or less, and Thistle Tea (logged as Restore Energy, 100 energy, 5 minutes).
 - src/rogue.js hasn't been checked against a real Rogue log in LogDuel. Do that first when one arrives: energy, combo points, buff names, hit types, and should-hit against did-hit.
 
 ## Roles

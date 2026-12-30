@@ -388,6 +388,7 @@ const Core = (() => {
     if (low(you) - low(them) > 0.08) add(todo, { tab: 'casts', title: 'You ran low on mana', text: `${pct(low(you))} of your casts came with under 10% mana, against ${pct(low(them))} of theirs.` });
 
     if (P.spec && Q.spec && P.spec !== Q.spec || P.cls !== Q.cls) add(notes, { text: `You're comparing ${P.spec} ${P.cls} with ${Q.spec} ${Q.cls}, so expect different abilities.` });
+    const [mp, mq] = [P, Q].map(p => classes().of(p)); if (P.cls === Q.cls && mp?.how && mq?.how && mp !== mq) add(notes, { text: `You ${mp.how[0]} and ${who} ${mq.how[1]}. Those are different ways to play a ${P.cls}, so the checks for your own style are left out here. Compare with someone who plays like you to see them.` });
     if (Math.max(P.dur, Q.dur) / Math.min(P.dur, Q.dur) > 1.2) add(notes, { text: `One fight lasted ${clock(P.dur)} and the other ${clock(Q.dur)}. Shorter fights favour cooldowns, so try the shared length too.` });
     if (P.kill !== Q.kill) add(notes, { text: 'One of these is a kill and the other is a wipe.' });
     const lvl = p => { const g = p.gear.filter(x => x?.ilvl > 1); return g.length ? sum(g.map(x => x.ilvl)) / g.length : null; };

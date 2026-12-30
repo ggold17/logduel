@@ -7,7 +7,7 @@ const Paladin = (() => {
   const W = typeof Weapons !== 'undefined' ? Weapons : require('./weapons.js'), R = typeof Rotation !== 'undefined' ? Rotation : require('./rotation.js');
   const { T, IDS, textOf, read: talents } = TA.from(D, { H: 'Holy', P: 'Protection', R: 'Retribution' });
   const sum = a => a.reduce((x, y) => x + y, 0), avg = a => a.length ? sum(a) / a.length : 0, med = a => a.length ? C.median(a) : null, base = C.base, { clock, pct, f0, f1 } = C;
-  const plural = (n, w) => `${f0(n)} ${w}${n === 1 ? '' : 's'}`, used = n => n ? `used it ${n === 1 ? 'once' : n + ' times'}` : 'never used it', r3 = v => v == null ? null : +v.toFixed(3), secs = ms => f1(ms / 1000) + ' s';
+  const { row, more, less, pack, missed, teller, beat, plural, used, secs } = typeof Rows !== 'undefined' ? Rows : require('./rows.js');
   const hasOf = p => { const t = talents(p.tree); return n => t?.has(n) || 0; };
   const SEAL = /^Seal of /, HURTS = /^Seal of (Command|Righteousness|Fury|Martyrdom)$/, MARK = /^Judgement of (the Crusader|Light|Wisdom|Justice)$/, HEALS = /^(Flash of Light|Holy Light|Holy Shock|Light's Vigil|Lay on Hands)$/;
   const SEAL_MS = 30000, LATE = 8000;                    // a seal's length, and how close to the end a missed press stops mattering
@@ -59,29 +59,14 @@ const Paladin = (() => {
     return { p, t, has, end, min: end / 60000, own, hits, n, room, use, pay, bandsOf, atPull, stints, early, sealed, raid, pots, seen: mana.length > 0, last: mana.length ? mana[mana.length - 1].mana : null,
       seal: { up: sealed(SEAL), of: end }, mark: marks.length || raid ? { up: mine, of: end } : null, low: mana.length ? { up: mana.filter(c => c.mana < .1).length, of: mana.length } : null, judge: use('Judgement') };
   }
-  // Swings: how much of the fight you spent out of reach, and what sits between them.
-  function swings(x) {
-    const l = x.hits.filter(e => e.k === 'Melee').map(e => e.t).filter((t, i, a) => !i || t - a[i - 1] > 100); if (l.length < 5) return null;
-    const g = l.slice(1).map((t, i) => t - l[i]), m = med(g.filter(v => v > 600)) || 3000, out = []; if (l[0] > m + 1500) out.push([0, l[0] - m]);
-    g.forEach((v, i) => { if (v > m * 1.5) out.push([l[i] + m, v - m]); }); if (x.end - l[l.length - 1] > m * 1.5) out.push([l[l.length - 1] + m, x.end - l[l.length - 1] - m]);
-    const lost = sum(out.map(o => o[1])); return { at: l, every: m, out: out.filter(o => o[1] > 1500), lost, up: { up: x.end - lost, of: x.end } };
-  }
+  // Swings: how much of the fight you spent out of reach.
+  const swings = x => beat(x.hits.filter(e => e.k === 'Melee').map(e => e.t), x.end);
 
-  /* ---- rows: every number is kept as two parts, so fights can be added up ---- */
-  const row = (kind, k, name, why, aim, fmt = pct) => ({ kind, k, name, why, fmt, ...(aim ? { aim } : {}), show: w => { const v = w?.[k], x = value(kind, v); return x == null ? null : kind === 'use' ? `${v.n} of ${v.room}` : fmt(x); } });
-  const value = (kind, v) => !v ? null : kind === 'use' ? v.room ? v.n / v.room : null : v.of ? v.up / v.of : null;
-  const more = (title, unit = '') => ({ off: (m, r) => m < r.lo - .03, title, say: (m, r) => `Goal: ${pct(r.med)}${unit}. You: ${pct(m)}.` }), fits = ' of the uses that fit', time = ' of the fight';
-  const less = (title, unit = '') => ({ off: (m, r) => m > r.hi + .04, title, say: (m, r) => `Goal: ${pct(r.med)}${unit}. You: ${pct(m)}.` });
-  function pack(rows) {
-    const add = l => { const w = l.filter(Boolean); if (!w.length) return null; const o = {}; for (const { k } of rows) { const v = w.map(x => x[k]).filter(Boolean); if (v.length) { o[k] = {}; for (const f of Object.keys(v[0])) o[k][f] = sum(v.map(x => x[f])); } } return o; };
-    return { rows, add, slim: w => w && Object.fromEntries(rows.map(r => [r.k, r3(value(r.kind, w[r.k]))])) };
-  }
+  /* ---- numbers all three show ---- */
+  const fits = ' of the uses that fit', time = ' of the fight';
   const JUDGE = row('use', 'judge', 'Judgements', 'Used, out of the most that would fit. It\'s off the global cooldown and keeps your seal, so there\'s nothing to wait for.', more('Press Judgement more often', fits));
   const KEEP = row('up', 'mark', 'Your judgement on the boss', 'The Crusader, Light or Wisdom. Your swings refresh it, so judge it once and it stays. Two Paladins in a real raid held theirs about 98% of the time on ordinary bosses.');
   const LOW = row('up', 'low', 'Casts while nearly out of mana', 'Under 10% mana. The fix is potions, runes and cheaper choices, not faster pressing.', less('Don\'t run out of mana', ' of casts'));
-  // How often an ability went unused, less a little slack. What it would have dealt sets the order of the advice.
-  const missed = (u, slack = .9) => u ? Math.max(0, Math.floor(u.room * slack) - u.n) : 0;
-  const teller = (x, out = []) => ({ out, tell: (dps, title, text, at) => { out.push({ dps, title, text, ...(at?.length ? { at } : {}) }); }, each: v => v / (x.end / 1000), done: () => out.sort((a, b) => (b.dps ?? -1) - (a.dps ?? -1)) });
   function manaTip(x, tell) {
     if (!x.low || x.low.up / x.low.of <= .08) return; const fit = Math.floor(x.end / 120000) + 1;
     tell(null, 'Don\'t run out of mana', `${pct(x.low.up / x.low.of)} of your casts came with under 10% mana. You used ${x.pots.length ? plural(x.pots.length, 'mana potion or rune') : 'no mana potions or runes'}. A potion fits every 2 minutes, about ${fit} here, and runes have a cooldown of their own.`);
@@ -158,7 +143,7 @@ const Paladin = (() => {
     KEEP, LOW
   ]);
   function retTips(p, sh, x) {
-    if (!x) return []; const { tell, each, done } = teller(x);
+    if (!x) return []; const { tell, each, done } = teller(x.end);
     const lack = (u, k, title, text, slack) => { const m = missed(u, slack); if (m > 0) tell(x.pay(k) ? each(m * x.pay(k)) : null, title, `You ${used(u.n)} and about ${u.room} would fit. ${text}`); };
     lack(x.judge, 'Judgement', 'Press Judgement the moment it\'s ready', 'It isn\'t on the global cooldown and it keeps your seal, so nothing is worth waiting for.');
     lack(x.strike, 'Holy Strike', 'Press Holy Strike the moment it\'s ready', 'It costs next to no mana.');
@@ -226,7 +211,7 @@ const Paladin = (() => {
     KEEP, LOW
   ]);
   function protTips(p, sh, x) {
-    if (!x) return []; const { tell, each, done } = teller(x), first = [];
+    if (!x) return []; const { tell, each, done } = teller(x.end), first = [];
     if (x.fury && x.fury.up / x.fury.of < .9) first.push(['Turn on Righteous Fury', `It was up ${pct(x.fury.up / x.fury.of)} of the time. It almost doubles your threat and then adds 90% more on Holy damage.${x.has('Improved Righteous Fury') ? ` With your talent it also cuts damage taken by ${4 * x.has('Improved Righteous Fury')}%.` : ''} It lasts 30 minutes, so cast it before the pull.`]);
     const bare = x.danger.filter(d => d.took > .5 && !d.shield && x.shield), late = x.danger.filter(d => d.took > .6 && d.ready && !d.wall);
     if (late.length) first.push(['Save yourself with Templar\'s Bulwark', `It was ready on ${plural(late.length, 'occasion')} when you lost over 60% of your health in 5 seconds. It absorbs your whole health bar for 8 seconds and isn't on the global cooldown.`, late.map(d => d.t)]);
@@ -238,7 +223,7 @@ const Paladin = (() => {
     lack(x.swift, 'Judgement', 'Press Swift Judgement every minute', 'It\'s free and has its own cooldown.');
     if (x.last != null && x.last > .3) lack(x.cons, 'Consecration', 'Use your spare mana on Consecration', `You finished with ${pct(x.last)} mana.`, .8);
     if (x.sf.up / x.sf.of < .85) tell(null, 'Keep Seal of Fury up', `It was up ${pct(x.sf.up / x.sf.of)} of the time. With a shield, every swing under it also absorbs damage for you.`);
-    earlyTip(x, tell); if (x.avoid && x.kinds.crit > 2) tell(null, 'Get more Defense', `The boss crit you ${x.kinds.crit} times in ${x.avoid.of} swings. Enough Defense stops that.`);
+    earlyTip(x, tell); if (x.avoid && x.kinds.crit > 2) tell(null, 'Get more Defense', `The boss crit you ${x.kinds.crit} times in ${x.avoid.of} swings. At 440 Defense a raid boss can't crit you with its swings.`);
     markTip(x, tell, 'Yours'); manaTip(x, tell); return [...first.map(([title, text, at]) => ({ dps: null, title, text, ...(at ? { at } : {}) })), ...done()];
   }
   const protLog = x => ({ title: 'Your most dangerous moments', head: ['Time', 'Lost in 5 seconds', 'Lowest health', 'Mostly from', 'What helped'], note: !x.known ? 'This log was read without damage taken.' : x.danger.length ? 'Whenever you lost half your health within 5 seconds or fell below 35%. Damage that was absorbed isn\'t counted.' : 'You never lost half your health within 5 seconds or fell below 35%.',

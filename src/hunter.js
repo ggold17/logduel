@@ -71,16 +71,16 @@ const Hunter = (() => {
      A shot needs about 12 yards to the middle of an ordinary target and a swing about 5, more on a big one. In between a Hunter can't use either.
      So time out of shooting range is never a gap in itself. What counts is a shot that was ready when you went in, or that came back before you were out. */
   const IN = new Set(['Raptor Strike', 'Mongoose Bite', 'Wing Clip', 'Strider Kick', 'Counterattack']), TRAP = /^(Immolation|Explosive|Freezing|Frost|Ice) Trap$/;
-  const FAR = /^(Aimed Shot|Multi-Shot|Arcane Shot|Sniper Shot|Serpent Sting|Scorpid Sting|Viper Sting|Concussive Shot|Distracting Shot|Tranquilizing Shot|Volley)$/, SHOT = /^(Aimed Shot|Multi-Shot)$/;
+  const FAR = /^(Aimed Shot|Multi-Shot|Arcane Shot|Sniper Shot|Serpent Sting|Scorpid Sting|Viper Sting|Concussive Shot|Distracting Shot|Tranquilizing Shot|Volley|Summon Hawk)$/, SHOT = /^(Aimed Shot|Multi-Shot)$/;
   const STEP = 950;                                      // 6.7 yards of dead zone at running speed
   const LEAVE = 1500 + STEP;                             // after your last swing: the global cooldown, then walking out. Later than this the log can't tell where you were.
   const reach = k => FAR.test(k) ? 'far' : IN.has(k) || TRAP.test(k) ? 'near' : 'any';
   function cooldown(k, p) {
     const t = talents(p.tree), has = n => t?.has(n) || 0; if (TRAP.test(k)) return 30000 * (1 - .2 * has("Survivalist's Discipline"));
-    return { 'Arcane Shot': 6000 - 300 * has('Improved Arcane Shot'), 'Aimed Shot': 6000, 'Multi-Shot': 6000, 'Raptor Strike': 6000, 'Mongoose Bite': 5000, 'Strider Kick': 8000, 'Wing Clip': 0 }[k] ?? null;
+    return { 'Arcane Shot': 6000 - 300 * has('Improved Arcane Shot'), 'Aimed Shot': 6000, 'Multi-Shot': 6000, 'Raptor Strike': 6000, 'Mongoose Bite': 5000, 'Strider Kick': 8000, 'Wing Clip': 0, 'Summon Hawk': 6000 - 300 * has('Improved Arcane Shot'), 'Sniper Shot': 15000, 'Rapid Fire': 300000 - 60000 * has('Rapid Killing') }[k] ?? null;
   }
   const always = k => SHOT.test(k) || k === 'Arcane Shot';      // usable whenever you're in range, however rarely someone presses it
-  const shares = (a, b) => a !== b && (TRAP.test(a) && TRAP.test(b) || [a, b].every(k => SHOT.test(k) || k === 'Strider Kick'));
+  const shares = (a, b) => a !== b && (TRAP.test(a) && TRAP.test(b) || [a, b].every(k => SHOT.test(k) || k === 'Strider Kick') || [a, b].every(k => k === 'Arcane Shot' || k === 'Summon Hawk'));
   // Closest you ever shoot from, by target. Taken from the log, because it depends on how big the target is.
   function edges(p) {
     const foe = {}, d = {}, out = {}; for (const e of p.foePos || []) (foe[e.id] ||= []).push(e);

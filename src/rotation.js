@@ -95,7 +95,7 @@ const Rotation = (() => {
       const mine = val[i], out = {};
       for (const [k, x] of Object.entries(mine)) {
         const y = val[1 - i][k], v = x.n < 3 && y?.n >= 3 && P.cls === Q.cls ? y.v : x.v, every = Math.max(cd[k] || 0, dot[k] || 0);
-        const situational = !m?.always?.(base(k)) && (REACTIVE.has(base(k)) || P.cls === 'Hunter' && MELEE.has(base(k)) || !!wait[k] && (wait[k].w > Math.max(3500, .5 * cd[k]) || wait[k].first > .35));
+        const situational = !m?.always?.(base(k)) && (REACTIVE.has(base(k)) || P.cls === 'Hunter' && MELEE.has(base(k)) && !!classes().of(sides[i])?.zones || !!wait[k] && (wait[k].w > Math.max(3500, .5 * cd[k]) || wait[k].first > .35));
         out[k] = { ...x, v, every, cd: cd[k] || 0, dot: dot[k] || 0, known: cd[k] != null || !!dot[k], situational, share: share[k] || [], offGcd: !x.occ };
       }
       const fill = Math.max(0, ...Object.values(out).filter(x => x.known && !x.every && x.n >= 3 && x.occ).map(x => x.v / x.occ));
@@ -128,8 +128,8 @@ const Rotation = (() => {
     let at = 0, away = 0, empty = 0, woven = 0, resting = 0; const filler = fill > 0 || Z.length > 0 || energy; const swing = Object.keys(facts).find(k => base(k) === 'Raptor Strike');
     // Takes out the time a Hunter spent out of shooting range, and any time around it with no shot ready. What's left could have been a cast.
     const reachable = (a, b) => { let l = [[a, b]]; for (const z of Z) { if (z.from >= b || z.to <= a) continue; const s = Math.max(a, z.from), x = far.some(k => isUp(k, s + 300)) ? z.a : z.from, y = Math.min(z.to, Math.max(z.b, Math.min(...far.map(k => readyAt(k, z.b))))); l = l.flatMap(([c, d]) => x >= d || y <= c ? [[c, d]] : [[c, x], [y, d]].filter(([e, f]) => f > e)); } woven += b - a - sum(l.map(([c, d]) => d - c)); return l; };
-    // With few buttons a long gap doesn't mean you'd left: swings and casts off the global cooldown show you were still there.
-    const signs = filler || heal ? [] : sorted([...off.map(c => c.t), ...p.dmg.filter(e => e.key === 'Melee' && !e.pet).map(e => e.t)]), there = (a, b) => { const l = [a, ...signs.filter(t => t > a && t < b), b]; return l.length > 2 && l.every((t, i) => !i || t - l[i - 1] < AWAY * .8); };
+    // With few buttons a long gap doesn't mean you'd left: swings, auto shots and casts off the global cooldown show you were still there.
+    const signs = filler || heal ? [] : sorted([...off.map(c => c.t), ...p.casts.filter(c => c.auto && !c.pet).map(c => c.t), ...p.dmg.filter(e => e.key === 'Melee' && !e.pet).map(e => e.t)]), there = (a, b) => { const l = [a, ...signs.filter(t => t > a && t < b), b]; return l.length > 2 && l.every((t, i) => !i || t - l[i - 1] < AWAY * .8); };
     // How many casts really fit in a gap when there's nothing to fill it with: only what was off cooldown.
     const fit = (a, b) => sum(best(far).map(k => { const r = Math.max(a, readyAt(k, a)); return r < b - 300 ? Math.floor((b - r - 1) / Math.max(gcd, facts[k].every)) + 1 : 0; }));
     for (const c of [...on, { begin: p.dur, end: p.dur, last: true }]) {
@@ -186,7 +186,7 @@ const Rotation = (() => {
     }
 
     // 5. Auto attacks held up, and the cast that did it.
-    for (const k of heal ? [] : p.cls === 'Hunter' ? ['Auto Shot'] : ['Melee']) {
+    for (const k of heal || p.cls === 'Hunter' && !own1.zones && own1.id === 'Hunter Melee' ? [] : p.cls === 'Hunter' ? ['Auto Shot'] : ['Melee']) {
       const hits = p.dmg.filter(e => e.key === k && !e.pet); let s = p.casts.filter(c => c.key === k && !c.pet).map(c => c.t); if (s.length < 5) s = hits.map(e => e.t);
       if (s.length < 5 || !hits.length || (k === 'Melee' && !energy && p.cls !== 'Paladin' && p.cls !== 'Shaman')) continue;
       const g = s.slice(1).map((x, i) => x - s[i]), m = C.median(g), avg = sum(hits.map(e => e.amt)) / hits.length;
