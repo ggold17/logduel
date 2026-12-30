@@ -24,6 +24,13 @@ function log({ id = 5, name = 'Shiv', dur = 60000, plan, white = 1000, parry = 0
     buffs: { data: { auras: [...(snd.length ? [{ name: 'Slice and Dice (Rank 2)', guid: 6774, bands: snd.map(([a, b]) => ({ startTime: at(a), endTime: at(b) })) }] : [])] } }, info: [{ talentTree: tree(build), gear, auras: [] }], deaths: deaths.map(t => ({ targetID: id, timestamp: at(t) })), debuffs: [], casts, damage };
   return Object.assign(raw, { real });
 }
+// A Rogue whose two weapons swing on their own timers, as real ones do. haste: [from, to, times faster]. away: out of reach in between. Speeds in seconds.
+function twoWeapons({ mh = 2.6, oh = 1.8, haste = [], away = null, dur = 180000, ids, ...o } = {}) {
+  let r = 7; const fast = t => haste.reduce((a, [x, y, f]) => t >= x && t < y ? a * f : a, 1), wobble = () => ((r = r * 16807 % 2147483647) / 2147483647 - .5) * 60, raw = log({ dur, white: 1e9, plan: Array.from({ length: Math.floor(dur / 3100) }, (_, i) => ['Sinister Strike (Rank 8)', 1000 + i * 3000]).filter(c => !away || c[1] < away[0] || c[1] > away[1]), ...o });
+  raw.damage = raw.damage.filter(e => e.abilityGameID !== 1 && e.abilityGameID !== 11337); if (ids) [15, 16].forEach((s, i) => { raw.info[0].gear[s] = ids[i] ? { id: ids[i], itemLevel: 63 } : { id: 999999, itemLevel: 63 }; });
+  for (const [speed, amount, from] of [[mh, 300, 300], [oh, 150, 500]]) for (let t = from; t < dur; t += speed * 1000 / fast(t)) { if (away && t >= away[0] && t < away[1]) t = away[1]; raw.damage.push({ type: 'damage', timestamp: 5000 + Math.round(t + wobble()), sourceID: raw.playerId, targetID: 90, abilityGameID: 1, hitType: 1, amount, unmitigatedAmount: amount }); }
+  raw.damage.sort((a, b) => a.timestamp - b.timestamp); return raw;
+}
 // Two whole fights: one that keeps energy moving, one that pauses, clips and finishes early.
 const SS = 'Sinister Strike (Rank 8)', EV = 'Eviscerate (Rank 8)', SD = 'Slice and Dice (Rank 2)', SH = 'Shank (Rank 2)';
 function good(o = {}) {
@@ -39,4 +46,4 @@ function poor(o = {}) {
   const plan = [], snd = [[6000, 16000], [30000, 41000]], dur = 120000; for (let t = 1000, i = 0; t < dur - 1000; i++) { if (i % 4 === 3) { plan.push([i === 3 || i === 15 ? SD : EV, t, 3]); t += 5000; } else { plan.push([SS, t]); t += 7000; } }
   return log({ id: 6, name: 'Dullblade', plan, snd, dur, parry: 9, ...o });
 }
-module.exports = { log, good, poor, tree, BUILD, SS, EV, SD, SH };
+module.exports = { log, twoWeapons, good, poor, tree, BUILD, SS, EV, SD, SH };

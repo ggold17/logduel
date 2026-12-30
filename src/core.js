@@ -218,6 +218,14 @@ const Core = (() => {
 
   /* ---- numbers for one player in one time window ---- */
   const gcdOf = p => p.cls === 'Rogue' || p.cls === 'Druid' && /feral/i.test(p.spec) && p.buffs['Cat Form'] ? 1000 : 1500;
+  /* The longest a swing can take while you're in reach, in ms. A log calls both weapons' swings Melee and doesn't say which hand it was. Two weapons on
+     their own timers make an uneven beat, so an average gap says nothing: only a stretch longer than the faster weapon needs, with no haste at all, proves
+     that swings went missing. dual: whether two weapons are in play. */
+  const TOLERANCE = 300;
+  function swingLimit(p) {
+    const W = typeof Weapons !== 'undefined' ? Weapons : require('./weapons.js'), dual = p.hands === 'dual' || p.hands == null && p.cls === 'Rogue', form = p.cls === 'Druid';      // a Druid's forms have their own speed
+    const l = (dual ? [15, 16] : [15]).map(i => W[p.gear?.[i]?.id]?.[2]).filter(Boolean); return { dual, ms: form ? null : l.length ? Math.min(...l) * 1000 + TOLERANCE : dual ? 2900 + TOLERANCE : null };
+  }
   const onEnergy = p => gcdOf(p) === 1000;               // these players wait for energy, so a pause between casts isn't a mistake by itself
   function measure(p, a, b, by = byOf(p)) {
     const GCD = gcdOf(p);
@@ -264,8 +272,8 @@ const Core = (() => {
     const autos = {};
     for (const k of ['Auto Shot', 'Shoot', 'Melee']) {
       const t = all.filter(e => e.key === k).map(e => e.t); if (t.length < 2) continue;
-      const g = gaps(t), m = median(g);
-      autos[k] = { n: t.length, perMin: t.length / min, gap: m, late: g.filter(x => x > m * 1.35).length, longest: Math.max(...g), when: t };
+      const g = gaps(t), m = median(g), lim = k === 'Melee' ? swingLimit(p) : null;
+      autos[k] = { n: t.length, perMin: t.length / min, gap: m, ...(lim?.dual ? { dual: true } : {}), late: g.filter(x => x > (lim?.dual ? lim.ms : Math.max(m * 1.35, lim?.ms || 0))).length, longest: Math.max(...g), when: t };
     }
     let swaps = 0;
     if (autos['Auto Shot'] && autos.Melee) { let last; for (const e of dmg) if (e.key === 'Auto Shot' || e.key === 'Melee') { if (last && last !== e.key) swaps++; last = e.key; } }
@@ -398,6 +406,6 @@ const Core = (() => {
     return { todo, good, notes, ilvl: [la, lb] };
   }
 
-  return { roleOf, byOf, gcdOf, onEnergy, SETUP, HANDS, treeOf, talentGap, handsOf, sameSetup, SLOTS, base, isOffGcd, parseUrl, sharedEncounters, bestAttempt, findDetails, normalize, measure, explain, critLuck, align, advise, union, length, clip, median, clock, f0, f1, pct };
+  return { roleOf, byOf, swingLimit, gcdOf, onEnergy, SETUP, HANDS, treeOf, talentGap, handsOf, sameSetup, SLOTS, base, isOffGcd, parseUrl, sharedEncounters, bestAttempt, findDetails, normalize, measure, explain, critLuck, align, advise, union, length, clip, median, clock, f0, f1, pct };
 })();
 if (typeof module !== 'undefined') module.exports = Core;

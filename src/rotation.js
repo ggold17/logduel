@@ -189,8 +189,10 @@ const Rotation = (() => {
     for (const k of heal || p.cls === 'Hunter' && !own1.zones && own1.id === 'Hunter Melee' ? [] : p.cls === 'Hunter' ? ['Auto Shot'] : ['Melee']) {
       const hits = p.dmg.filter(e => e.key === k && !e.pet); let s = p.casts.filter(c => c.key === k && !c.pet).map(c => c.t); if (s.length < 5) s = hits.map(e => e.t);
       if (s.length < 5 || !hits.length || (k === 'Melee' && !energy && p.cls !== 'Paladin' && p.cls !== 'Shaman')) continue;
-      const g = s.slice(1).map((x, i) => x - s[i]), m = C.median(g), avg = sum(hits.map(e => e.amt)) / hits.length;
-      g.forEach((x, i) => { const d = x - m; if (d < m * .35 || d > AWAY) return; if (k === 'Auto Shot' && d < m * 1.5 && own.some(c => MELEE.has(base(c.key)) && c.t > s[i] - 200 && c.t < s[i + 1])) return; const due = s[i] + m, by = on.find(c => c.t - c.begin > 400 && c.begin < due && c.t > due) || null; out.push({ kind: 'auto', t: due, key: k, by: by?.key || null, out: k === 'Auto Shot' ? sum(Z.map(z => Math.max(0, Math.min(z.b, s[i + 1]) - Math.max(z.a, s[i])))) : 0, len: d, cost: d / m * avg }); });
+      const g = s.slice(1).map((x, i) => x - s[i]), m = C.median(g), avg = sum(hits.map(e => e.amt)) / hits.length, lim = k === 'Melee' ? C.swingLimit(p) : null;
+      // Two weapons: only a stretch that's too long for either of them counts, and it costs what both would have done.
+      if (lim?.dual) { const gone = g.filter(x => x > lim.ms), white = sum(hits.map(e => e.amt)) / Math.max(1, s[s.length - 1] - s[0] - sum(gone)); g.forEach((x, i) => { if (x > lim.ms && x <= AWAY + lim.ms) out.push({ kind: 'auto', t: s[i], key: k, by: null, out: 0, dual: true, len: x, cost: (x - m) * white }); }); continue; }
+      g.forEach((x, i) => { const d = x - m; if (d < m * .35 || d > AWAY || lim?.ms && x < lim.ms) return; if (k === 'Auto Shot' && d < m * 1.5 && own.some(c => MELEE.has(base(c.key)) && c.t > s[i] - 200 && c.t < s[i + 1])) return; const due = s[i] + m, by = on.find(c => c.t - c.begin > 400 && c.begin < due && c.t > due) || null; out.push({ kind: 'auto', t: due, key: k, by: by?.key || null, out: k === 'Auto Shot' ? sum(Z.map(z => Math.max(0, Math.min(z.b, s[i + 1]) - Math.max(z.a, s[i])))) : 0, len: d, cost: d / m * avg }); });
     }
 
     // How well each cooldown was used.

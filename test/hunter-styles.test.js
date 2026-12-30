@@ -49,3 +49,13 @@ test('Rogue: Adrenaline Rush and Thistle Tea', () => {
   const early = rogue({ dur: 120000, plan: [['Adrenaline Rush', 200], ...filler(3000)] }); assert.match(early.titles, /Adrenaline Rush at low energy/); assert.match(early.titles, /Drink Thistle Tea/); assert.doesNotMatch(rogue({ dur: 50000, plan: F.every(1000, 3000, 49000).map(t => [G.SS, t]) }).titles, /Thistle Tea/);
   assert.equal(CL.ALL.Rogue.cooldown('Restore Energy', early.p), 300000); assert.equal(CL.ALL.Rogue.pool(early.p).back('Restore Energy'), 100);
 });
+
+// Reported by the user, 30 December 2026: "Melee came late by 0.5 seconds" over and over. Both weapons are logged as Melee, and were judged as one.
+test('two weapons: an uneven beat is not a late swing', () => {
+  const W8 = require('../src/weapons.js'), of = s => +Object.entries(W8).find(([, w]) => w[2] === s && (w[3] === 1 || w[3] === 'D'))[0], late = raw => R.both(N(raw), N(G.good())).a.list.filter(x => x.kind === 'auto');
+  for (const [mh, oh] of [[2.6, 1.8], [2.7, 1.5], [1.8, 1.8], [2.8, 2.6]]) for (const haste of [[], [[20000, 60000, 1.3], [100000, 150000, 1.3]], [[5000, 160000, 1.3], [1000, 16000, 1.2]]]) for (const ids of [[of(mh), of(oh)], [of(mh), null], [null, null]]) {
+    const raw = G.twoWeapons({ mh, oh, haste, ids }), p = N(raw), x = CL.of(p).play(p), why = JSON.stringify([mh, oh, haste, ids]); assert.equal(late(raw).length, 0, why); assert.equal(C.measure(p, 0, p.dur).autos.Melee.late, 0, why); assert.equal(x.near2.lost, 0, why);
+  }
+  const gone = G.twoWeapons({ ids: [of(2.6), of(1.8)], away: [60000, 67000] }), l = late(gone), p = N(gone); assert.equal(l.length, 1); assert.ok(Math.abs(l[0].t - 60000) < 2500 && l[0].len > 7000 && l[0].len < 9000); assert.ok(l[0].cost > 1000 && l[0].cost < 2200, 'about 7 s of both weapons, ' + l[0].cost); assert.ok(Math.abs(CL.of(p).play(p).near2.lost - 7000) < 2000);
+  assert.deepEqual([C.swingLimit(N(G.twoWeapons({ ids: [of(2.6), of(1.8)] }))), C.swingLimit(N(F.meleeGood())).dual, C.swingLimit(N(F.melee({ hands: 'dual' }))).dual], [{ dual: true, ms: 2100 }, false, true]);
+});

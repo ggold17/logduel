@@ -113,7 +113,7 @@ table{border-collapse:collapse;width:100%}th{font-weight:600;color:var(--soft);f
   <p class="soft small" id="f-help"></p><div id="fr" aria-live="polite"></div>
 </div>
 </section>
-<p class="small soft wrap" id="ver">Version bd30120</p>
+<p class="small soft wrap" id="ver">Version 32f235f</p>
 </main>
 <div id="pop" hidden></div>
 <script>
@@ -337,6 +337,14 @@ const Core = (() => {
 
   /* ---- numbers for one player in one time window ---- */
   const gcdOf = p => p.cls === 'Rogue' || p.cls === 'Druid' && /feral/i.test(p.spec) && p.buffs['Cat Form'] ? 1000 : 1500;
+  /* The longest a swing can take while you're in reach, in ms. A log calls both weapons' swings Melee and doesn't say which hand it was. Two weapons on
+     their own timers make an uneven beat, so an average gap says nothing: only a stretch longer than the faster weapon needs, with no haste at all, proves
+     that swings went missing. dual: whether two weapons are in play. */
+  const TOLERANCE = 300;
+  function swingLimit(p) {
+    const W = typeof Weapons !== 'undefined' ? Weapons : require('./weapons.js'), dual = p.hands === 'dual' || p.hands == null && p.cls === 'Rogue', form = p.cls === 'Druid';      // a Druid's forms have their own speed
+    const l = (dual ? [15, 16] : [15]).map(i => W[p.gear?.[i]?.id]?.[2]).filter(Boolean); return { dual, ms: form ? null : l.length ? Math.min(...l) * 1000 + TOLERANCE : dual ? 2900 + TOLERANCE : null };
+  }
   const onEnergy = p => gcdOf(p) === 1000;               // these players wait for energy, so a pause between casts isn't a mistake by itself
   function measure(p, a, b, by = byOf(p)) {
     const GCD = gcdOf(p);
@@ -383,8 +391,8 @@ const Core = (() => {
     const autos = {};
     for (const k of ['Auto Shot', 'Shoot', 'Melee']) {
       const t = all.filter(e => e.key === k).map(e => e.t); if (t.length < 2) continue;
-      const g = gaps(t), m = median(g);
-      autos[k] = { n: t.length, perMin: t.length / min, gap: m, late: g.filter(x => x > m * 1.35).length, longest: Math.max(...g), when: t };
+      const g = gaps(t), m = median(g), lim = k === 'Melee' ? swingLimit(p) : null;
+      autos[k] = { n: t.length, perMin: t.length / min, gap: m, ...(lim?.dual ? { dual: true } : {}), late: g.filter(x => x > (lim?.dual ? lim.ms : Math.max(m * 1.35, lim?.ms || 0))).length, longest: Math.max(...g), when: t };
     }
     let swaps = 0;
     if (autos['Auto Shot'] && autos.Melee) { let last; for (const e of dmg) if (e.key === 'Auto Shot' || e.key === 'Melee') { if (last && last !== e.key) swaps++; last = e.key; } }
@@ -517,7 +525,7 @@ const Core = (() => {
     return { todo, good, notes, ilvl: [la, lb] };
   }
 
-  return { roleOf, byOf, gcdOf, onEnergy, SETUP, HANDS, treeOf, talentGap, handsOf, sameSetup, SLOTS, base, isOffGcd, parseUrl, sharedEncounters, bestAttempt, findDetails, normalize, measure, explain, critLuck, align, advise, union, length, clip, median, clock, f0, f1, pct };
+  return { roleOf, byOf, swingLimit, gcdOf, onEnergy, SETUP, HANDS, treeOf, talentGap, handsOf, sameSetup, SLOTS, base, isOffGcd, parseUrl, sharedEncounters, bestAttempt, findDetails, normalize, measure, explain, critLuck, align, advise, union, length, clip, median, clock, f0, f1, pct };
 })();
 if (typeof module !== 'undefined') module.exports = Core;
 
@@ -958,8 +966,10 @@ const Rotation = (() => {
     for (const k of heal || p.cls === 'Hunter' && !own1.zones && own1.id === 'Hunter Melee' ? [] : p.cls === 'Hunter' ? ['Auto Shot'] : ['Melee']) {
       const hits = p.dmg.filter(e => e.key === k && !e.pet); let s = p.casts.filter(c => c.key === k && !c.pet).map(c => c.t); if (s.length < 5) s = hits.map(e => e.t);
       if (s.length < 5 || !hits.length || (k === 'Melee' && !energy && p.cls !== 'Paladin' && p.cls !== 'Shaman')) continue;
-      const g = s.slice(1).map((x, i) => x - s[i]), m = C.median(g), avg = sum(hits.map(e => e.amt)) / hits.length;
-      g.forEach((x, i) => { const d = x - m; if (d < m * .35 || d > AWAY) return; if (k === 'Auto Shot' && d < m * 1.5 && own.some(c => MELEE.has(base(c.key)) && c.t > s[i] - 200 && c.t < s[i + 1])) return; const due = s[i] + m, by = on.find(c => c.t - c.begin > 400 && c.begin < due && c.t > due) || null; out.push({ kind: 'auto', t: due, key: k, by: by?.key || null, out: k === 'Auto Shot' ? sum(Z.map(z => Math.max(0, Math.min(z.b, s[i + 1]) - Math.max(z.a, s[i])))) : 0, len: d, cost: d / m * avg }); });
+      const g = s.slice(1).map((x, i) => x - s[i]), m = C.median(g), avg = sum(hits.map(e => e.amt)) / hits.length, lim = k === 'Melee' ? C.swingLimit(p) : null;
+      // Two weapons: only a stretch that's too long for either of them counts, and it costs what both would have done.
+      if (lim?.dual) { const gone = g.filter(x => x > lim.ms), white = sum(hits.map(e => e.amt)) / Math.max(1, s[s.length - 1] - s[0] - sum(gone)); g.forEach((x, i) => { if (x > lim.ms && x <= AWAY + lim.ms) out.push({ kind: 'auto', t: s[i], key: k, by: null, out: 0, dual: true, len: x, cost: (x - m) * white }); }); continue; }
+      g.forEach((x, i) => { const d = x - m; if (d < m * .35 || d > AWAY || lim?.ms && x < lim.ms) return; if (k === 'Auto Shot' && d < m * 1.5 && own.some(c => MELEE.has(base(c.key)) && c.t > s[i] - 200 && c.t < s[i + 1])) return; const due = s[i] + m, by = on.find(c => c.t - c.begin > 400 && c.begin < due && c.t > due) || null; out.push({ kind: 'auto', t: due, key: k, by: by?.key || null, out: k === 'Auto Shot' ? sum(Z.map(z => Math.max(0, Math.min(z.b, s[i + 1]) - Math.max(z.a, s[i])))) : 0, len: d, cost: d / m * avg }); });
     }
 
     // How well each cooldown was used.
@@ -1050,10 +1060,11 @@ const Rows = (() => {
   const missed = (u, slack = .9) => u ? Math.max(0, Math.floor(u.room * slack) - u.n) : 0;
   const teller = (end, out = []) => ({ out, tell: (dps, title, text, at) => { out.push({ dps, title, text, ...(at?.length ? { at } : {}) }); }, each: v => v / (end / 1000), done: () => out.sort((a, b) => (b.dps ?? -1) - (a.dps ?? -1)) });
   // Something that should happen at a steady beat, such as swings: its usual gap, and every stretch where it stopped. times: when it happened.
-  function beat(times, end, { late = 1.5, floor = 600, slack = 1500 } = {}) {
+  // limit: how long a gap has to be before it counts, for beats that are uneven by nature, such as two weapons.
+  function beat(times, end, { late = 1.5, floor = 600, slack = 1500, limit = null } = {}) {
     const l = [...times].sort((a, b) => a - b).filter((t, i, a) => t <= end && (!i || t - a[i - 1] > 100)); if (l.length < 5) return null;
-    const g = l.slice(1).map((t, i) => t - l[i]), m = C.median(g.filter(v => v > floor)) || 3000, out = []; if (l[0] > m + slack) out.push([0, l[0] - m]);
-    g.forEach((v, i) => { if (v > m * late) out.push([l[i] + m, v - m]); }); if (end - l[l.length - 1] > m * late) out.push([l[l.length - 1] + m, end - l[l.length - 1] - m]);
+    const g = l.slice(1).map((t, i) => t - l[i]), m = C.median(g.filter(v => v > floor)) || 3000, long = limit || m * late, out = []; if (l[0] > m + slack) out.push([0, l[0] - m]);
+    g.forEach((v, i) => { if (v > long) out.push([l[i] + m, v - m]); }); if (end - l[l.length - 1] > long) out.push([l[l.length - 1] + m, end - l[l.length - 1] - m]);
     const lost = sum(out.map(o => o[1])); return { at: l, every: m, out: out.filter(o => o[1] > slack), lost, up: { up: end - lost, of: end } };
   }
   return { row, value, more, less, pack, missed, teller, beat, plural, used, secs, r3 };
@@ -1385,7 +1396,7 @@ const HunterStyles = (() => {
 
   /* ======== in melee ======== */
   function melee(p) {
-    const x = common(p); if (!x) return null; const { has, end, own, n, use, cd } = x, s = beat(x.hits.filter(e => e.k === 'Melee' || e.k === 'Raptor Strike').map(e => e.t), end), traps = own.filter(c => TRAP.test(c.k)).length;
+    const x = common(p); if (!x) return null; const { has, end, own, n, use, cd } = x, s = beat(x.hits.filter(e => e.k === 'Melee' || e.k === 'Raptor Strike').map(e => e.t), end, C.swingLimit(p).dual ? { floor: 200, limit: C.swingLimit(p).ms } : {}), traps = own.filter(c => TRAP.test(c.k)).length;
     return { ...x, s, reach: s?.up || null, raptor: use('Raptor Strike', 6000), kick: has('Strider Kick') || n('Strider Kick').length ? use('Strider Kick', 8000) : null, bite: { up: n('Mongoose Bite').length, of: end / 60000 }, trap: { n: traps, room: Math.floor(end / cd('Immolation Trap')) + 1 } };
   }
   const meleeRows = pack([
@@ -1574,7 +1585,7 @@ const Rogue = (() => {
     const melee = hits.filter(e => !e.tick && !SPELLS[e.k]?.poison && (e.k === 'Melee' || SPELLS[e.k])), parried = melee.filter(e => e.hit === 8);
     const typical = k => avg(melee.filter(e => e.k === k && !e.miss).map(e => e.amt));
     // Reach: any swing or strike shows you were next to something.
-    const near2 = beat(melee.map(e => e.t), end, { late: 3, floor: 200, slack: 2000 }), rush = n('Adrenaline Rush').filter(c => c.energy).map(c => ({ t: c.t, now: c.energy.now })), tea = n(TEA);
+    const near2 = beat(melee.map(e => e.t), end, { floor: 200, slack: 1500, limit: C.swingLimit(p).ms }), rush = n('Adrenaline Rush').filter(c => c.energy).map(c => ({ t: c.t, now: c.energy.now })), tea = n(TEA);
     const CDS = [['Adrenaline Rush', 300000], ['Blade Flurry', 120000], ['Cold Blood', 180000], ['Premeditation', 120000], ['Preparation', 600000], ['Vanish', cooldown('Vanish', p)]];
     const cds = CDS.filter(([k]) => k === 'Vanish' || (t ? has(k) : n(k).length)).map(([k, cd]) => ({ k, n: n(k).length, first: n(k)[0]?.t ?? null, room: room(cd) }));
     const after = (c, ms) => own.filter(x => x.t > c.t && x.t <= c.t + ms && SPELLS[x.k]);
@@ -2794,6 +2805,7 @@ function slip(x, many) {
   if (x.kind === 'choice') return [`Cast ${x.key} while ${x.x} was ready`, many ? `You did this ${times(x.n)}. Cast ${x.x} first, then ${x.key}.` : `${x.x} first, then ${x.key}, would have done more.`];
   if (x.kind === 'late') return [many ? `Press ${x.key} sooner` : `${x.key} came ${sec(x.len)} late`, many ? `It sat ready for ${sec(x.total)} over ${times(x.n) === 'once' ? 'one use' : x.n + ' uses'}. It doesn't take up a global cooldown.` : 'It doesn\'t take up a global cooldown, so it can go in between other casts.'];
   if (x.kind === 'early') return [many ? `Let ${x.key} run longer` : `${x.key} put back on too early`, many ? `You renewed it early ${times(x.n)}.` : `It had about ${sec(x.len)} left.`];
+  if (x.dual) return many ? ['Both weapons stopped swinging', `${x.n === 1 ? 'Once' : x.n + ' times'}, ${sec(x.total)} in all. Each stretch was too long for either weapon, so you were probably out of reach or facing away.`] : [`No swings for ${sec(x.len)}`, 'That\'s too long for either weapon, so you were probably out of reach or facing away.'];
   if (!x.by && (many ? x.outAll : x.out > 1000)) return [`${x.key} came late`, many ? `${x.n === 1 ? 'Once' : x.n + ' times'}, by ${sec(x.total)} in total. On ${x.outAll} of those you were out of shooting range for over a second.` : `By ${sec(x.len)}. You were out of shooting range for ${sec(x.out)} of it.`];
   return [x.by ? `${x.by} held up ${x.key}` : `${x.key} came late`, many ? `${x.n === 1 ? 'Once' : x.n + ' times'}, by ${sec(x.total)} in total.${x.by ? ` Start ${x.by} right after a shot.` : ' No cast bar was in the way, so look at the notes on each one below.'}` : `By ${sec(x.len)}.${x.by ? '' : ' No cast bar was in the way.'}`];
 }
@@ -2933,7 +2945,7 @@ const CASTS = {
     const { a, b, Q } = S, E = { casts: [], cpm: 0 }, t = x => x.first == null ? '–' : clock(x.first), g = x => x.gap ? f1(x.gap / 1000) + ' s' : '–', nx = x => x.next ? `${esc(x.next.key)} ${pct(x.next.share)}` : '–';
     const rows = keysCast().map(k => [k, a.abilities[k] || E, b.abilities[k] || E]).sort((x, y) => (y[2].cpm - y[1].cpm) - (x[2].cpm - x[1].cpm)), au = [...new Set([...Object.keys(a.autos), ...Object.keys(b.autos)])], z = { n: 0, perMin: 0, late: 0, longest: 0 };
     return `<h2>Casts by ability</h2><p class="soft">Sorted by what ${esc(Q.name)} casts more often than you.</p><p><span class="y">You</span> &nbsp; <span class="t">${esc(Q.name)}</span></p><div class="scroll"><table><thead><tr><th>Ability</th><th>Casts</th><th>A minute</th><th>First use</th><th>Usual gap</th><th>Usually followed by</th></tr></thead><tbody>${rows.map(([k, x, y]) => `<tr><td><span class="ab">${icon(k)}${esc(k)}</span></td><td>${two(x.casts.length, y.casts.length)}</td><td>${two(f1(x.cpm), f1(y.cpm))}</td><td>${two(t(x), t(y))}</td><td>${two(g(x), g(y))}</td><td>${two(nx(x), nx(y))}</td></tr>`).join('')}</tbody></table></div>
-    ${au.length ? `<h2>Auto attacks</h2><p class="soft">A late attack came at least a third slower than that player's usual rhythm.</p><div class="scroll"><table><thead><tr><th>Attack</th><th>Count</th><th>A minute</th><th>Usual gap</th><th>Late</th><th>Longest gap</th></tr></thead><tbody>${au.map(k => { const x = a.autos[k] || z, y = b.autos[k] || z; return `<tr><td><b>${esc(k)}</b></td><td>${two(x.n, y.n)}</td><td>${two(f1(x.perMin), f1(y.perMin))}</td><td>${two(g(x), g(y))}</td><td>${two(x.late, y.late)}</td><td>${two(f1(x.longest / 1000) + ' s', f1(y.longest / 1000) + ' s')}</td></tr>`; }).join('')}</tbody></table></div>${a.swaps || b.swaps ? `<p>Weaving: you switched between shots and swings ${f1(a.swaps)} times a minute, and ${esc(Q.name)} ${f1(b.swaps)}.</p>` : ''}` : ''}`;
+    ${au.length ? `<h2>Auto attacks</h2><p class="soft">A late attack came at least a third slower than that player's usual rhythm.${a.autos.Melee?.dual || b.autos.Melee?.dual ? ' With two weapons, the log doesn\'t say which one swung, so the usual gap mixes both and only a stretch too long for either one counts as late.' : ''}</p><div class="scroll"><table><thead><tr><th>Attack</th><th>Count</th><th>A minute</th><th>Usual gap</th><th>Late</th><th>Longest gap</th></tr></thead><tbody>${au.map(k => { const x = a.autos[k] || z, y = b.autos[k] || z; return `<tr><td><b>${esc(k)}</b></td><td>${two(x.n, y.n)}</td><td>${two(f1(x.perMin), f1(y.perMin))}</td><td>${two(g(x), g(y))}</td><td>${two(x.late, y.late)}</td><td>${two(f1(x.longest / 1000) + ' s', f1(y.longest / 1000) + ' s')}</td></tr>`; }).join('')}</tbody></table></div>${a.swaps || b.swaps ? `<p>Weaving: you switched between shots and swings ${f1(a.swaps)} times a minute, and ${esc(Q.name)} ${f1(b.swaps)}.</p>` : ''}` : ''}`;
   }
 };
 function chart() {

@@ -79,7 +79,7 @@ const HunterStyles = (() => {
 
   /* ======== in melee ======== */
   function melee(p) {
-    const x = common(p); if (!x) return null; const { has, end, own, n, use, cd } = x, s = beat(x.hits.filter(e => e.k === 'Melee' || e.k === 'Raptor Strike').map(e => e.t), end), traps = own.filter(c => TRAP.test(c.k)).length;
+    const x = common(p); if (!x) return null; const { has, end, own, n, use, cd } = x, s = beat(x.hits.filter(e => e.k === 'Melee' || e.k === 'Raptor Strike').map(e => e.t), end, C.swingLimit(p).dual ? { floor: 200, limit: C.swingLimit(p).ms } : {}), traps = own.filter(c => TRAP.test(c.k)).length;
     return { ...x, s, reach: s?.up || null, raptor: use('Raptor Strike', 6000), kick: has('Strider Kick') || n('Strider Kick').length ? use('Strider Kick', 8000) : null, bite: { up: n('Mongoose Bite').length, of: end / 60000 }, trap: { n: traps, room: Math.floor(end / cd('Immolation Trap')) + 1 } };
   }
   const meleeRows = pack([

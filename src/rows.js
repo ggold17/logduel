@@ -16,10 +16,11 @@ const Rows = (() => {
   const missed = (u, slack = .9) => u ? Math.max(0, Math.floor(u.room * slack) - u.n) : 0;
   const teller = (end, out = []) => ({ out, tell: (dps, title, text, at) => { out.push({ dps, title, text, ...(at?.length ? { at } : {}) }); }, each: v => v / (end / 1000), done: () => out.sort((a, b) => (b.dps ?? -1) - (a.dps ?? -1)) });
   // Something that should happen at a steady beat, such as swings: its usual gap, and every stretch where it stopped. times: when it happened.
-  function beat(times, end, { late = 1.5, floor = 600, slack = 1500 } = {}) {
+  // limit: how long a gap has to be before it counts, for beats that are uneven by nature, such as two weapons.
+  function beat(times, end, { late = 1.5, floor = 600, slack = 1500, limit = null } = {}) {
     const l = [...times].sort((a, b) => a - b).filter((t, i, a) => t <= end && (!i || t - a[i - 1] > 100)); if (l.length < 5) return null;
-    const g = l.slice(1).map((t, i) => t - l[i]), m = C.median(g.filter(v => v > floor)) || 3000, out = []; if (l[0] > m + slack) out.push([0, l[0] - m]);
-    g.forEach((v, i) => { if (v > m * late) out.push([l[i] + m, v - m]); }); if (end - l[l.length - 1] > m * late) out.push([l[l.length - 1] + m, end - l[l.length - 1] - m]);
+    const g = l.slice(1).map((t, i) => t - l[i]), m = C.median(g.filter(v => v > floor)) || 3000, long = limit || m * late, out = []; if (l[0] > m + slack) out.push([0, l[0] - m]);
+    g.forEach((v, i) => { if (v > long) out.push([l[i] + m, v - m]); }); if (end - l[l.length - 1] > long) out.push([l[l.length - 1] + m, end - l[l.length - 1] - m]);
     const lost = sum(out.map(o => o[1])); return { at: l, every: m, out: out.filter(o => o[1] > slack), lost, up: { up: end - lost, of: end } };
   }
   return { row, value, more, less, pack, missed, teller, beat, plural, used, secs, r3 };

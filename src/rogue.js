@@ -94,7 +94,7 @@ const Rogue = (() => {
     const melee = hits.filter(e => !e.tick && !SPELLS[e.k]?.poison && (e.k === 'Melee' || SPELLS[e.k])), parried = melee.filter(e => e.hit === 8);
     const typical = k => avg(melee.filter(e => e.k === k && !e.miss).map(e => e.amt));
     // Reach: any swing or strike shows you were next to something.
-    const near2 = beat(melee.map(e => e.t), end, { late: 3, floor: 200, slack: 2000 }), rush = n('Adrenaline Rush').filter(c => c.energy).map(c => ({ t: c.t, now: c.energy.now })), tea = n(TEA);
+    const near2 = beat(melee.map(e => e.t), end, { floor: 200, slack: 1500, limit: C.swingLimit(p).ms }), rush = n('Adrenaline Rush').filter(c => c.energy).map(c => ({ t: c.t, now: c.energy.now })), tea = n(TEA);
     const CDS = [['Adrenaline Rush', 300000], ['Blade Flurry', 120000], ['Cold Blood', 180000], ['Premeditation', 120000], ['Preparation', 600000], ['Vanish', cooldown('Vanish', p)]];
     const cds = CDS.filter(([k]) => k === 'Vanish' || (t ? has(k) : n(k).length)).map(([k, cd]) => ({ k, n: n(k).length, first: n(k)[0]?.t ?? null, room: room(cd) }));
     const after = (c, ms) => own.filter(x => x.t > c.t && x.t <= c.t + ms && SPELLS[x.k]);
