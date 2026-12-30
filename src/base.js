@@ -6,7 +6,7 @@ const Base = (() => {
   const CONSUME = /elixir|flask|potion|well fed|juju|scroll of|weightstone|sharpening|mana oil|wizard oil|mageblood|firewater|r\.o\.i\.d\.s|ground scorpok|cerebral cortex|lung juice|gizzard|dumpling|spirit of zanza|swiftness of zanza|sheen of zanza|increased (stamina|agility|strength|intellect|spirit)|food|arcane elixir|greater armor|winterfall|dark rune|demonic rune|bandage|healthstone|sapper|dynamite|grenade/i;
   const isConsume = n => CONSUME.test(n);
   const classes = () => typeof Classes !== 'undefined' ? Classes : require('./classes.js');
-  const playOf = l => l.play || l.weave || null, modOf = l => classes().of(l) || (l.weave ? classes().ALL.Hunter : null);      // weave: the name used on 24 December 2026, when only Hunters had this
+  const playOf = l => l.play || l.weave || null, modOf = l => classes().ALL[l.mod] || classes().of(l) || (l.weave ? classes().ALL.Hunter : null);      // weave: the name used on 24 December 2026, when only Hunters had this
   const round = (n, d = 2) => n == null ? null : +n.toFixed(d);
 
   // Keep only what a baseline needs, so 100 logs take well under a megabyte.
@@ -18,7 +18,7 @@ const Base = (() => {
     for (const [n, v] of Object.entries(m.buffs)) buffs[n] = { up: round(v.up, 3), pull: v.pull, n: v.count };
     return {
       v: 2, tree: p.tree, hands: p.hands, name: p.name, code: p.code, fight: p.fightId, dur: p.dur, amt: amount ?? m.dps, cpm: round(m.castsPerMin), idle: round(m.idleShare, 3), crit: round(m.crit, 3), swaps: round(m.swaps, 1),
-      ...(play ? { play } : {}), cls: p.cls, ab, buffs, seq: m.own.map(c => [c.key, Math.round(c.begin)]),
+      ...(play ? { play } : {}), ...(mod ? { mod: mod.id || mod.cls } : {}), role: p.role, over: m.by === 'heal' ? round(m.over, 3) : null, cls: p.cls, ab, buffs, seq: m.own.map(c => [c.key, Math.round(c.begin)]),
       gear: p.gear.filter(Boolean).map(g => ({ slot: g.slot, id: g.id, name: g.name, ilvl: g.ilvl, enchant: g.enchant, temp: g.temp })),
       talents: p.talents.length === 3 && p.talents.every(t => t.id <= 61) ? p.talents.map(t => t.id).join(' / ') : null
     };
@@ -31,7 +31,7 @@ const Base = (() => {
     const N = logs.length; if (!N) return null;
     const out = { n: N, amt: range(logs.map(l => l.amt)), dur: range(logs.map(l => l.dur)), cpm: range(logs.map(l => l.cpm)), idle: range(logs.map(l => l.idle)), crit: range(logs.map(l => l.crit)),
       swaps: range(logs.map(l => l.swaps)), ilvl: range(logs.map(ilvl).filter(Boolean)), ab: {}, buffs: {}, slots: [], talents: tally(logs.filter(l => l.talents).map(l => ({ k: l.talents }))) };
-    const mod = modOf(logs.find(playOf) || {}), pl = logs.map(playOf).filter(Boolean); if (mod && pl.length >= 5) { out.play = { n: pl.length, cls: mod.cls }; for (const { k } of mod.rows) out.play[k] = range(pl.map(w => w[k]).filter(v => v != null)); }
+    const mod = modOf(logs.find(playOf) || {}), pl = logs.map(playOf).filter(Boolean); if (mod && pl.length >= 5) { out.play = { n: pl.length, cls: mod.id || mod.cls }; for (const { k } of mod.rows) out.play[k] = range(pl.map(w => w[k]).filter(v => v != null)); }
     for (const k of new Set(logs.flatMap(l => Object.keys(l.ab)))) {
       const u = logs.map(l => l.ab[k]).filter(x => x && (x.n || x.auto)); if (!u.length) continue;
       const times = logs.map(l => l.seq.filter(s => s[0] === k).map(s => s[1])).filter(t => t.length), uses = [];
@@ -112,16 +112,15 @@ const Base = (() => {
       if (s.temps.reduce((a, x) => a + x.n, 0) / s.n >= .5 && g.some(x => !x.temp)) todo.push({ tab: 'gear', title: `Put a stone or oil on your ${slot}`, text: `Most popular: ${s.temps[0].name} (${pct(s.temps[0].share)}).` });
     });
     if (bare.length) todo.push({ tab: 'gear', title: 'Enchant your ' + bare.map(x => x[0]).join(', '), text: 'Most popular choices. ' + bare.map(x => x[1]).join(', ') + '.' });
-    if (y.idle > b.idle.hi + .03 && y.cls !== 'Rogue') todo.push({ tab: 'when', title: 'Leave fewer gaps between casts', text: `Goal: about ${pct(b.idle.med)} of the fight not casting. You: about ${pct(y.idle)}.` });
+    if (y.idle > b.idle.hi + .03 && y.cls !== 'Rogue' && y.role !== 'heal') todo.push({ tab: 'when', title: 'Leave fewer gaps between casts', text: `Goal: about ${pct(b.idle.med)} of the fight not casting. You: about ${pct(y.idle)}.` });
     const mine = playOf(y), mod = modOf(y);
-    if (b.play && mine && mod?.cls === b.play.cls) for (const r of mod.rows) { const g = b.play[r.k], m = mine[r.k]; if (r.aim && g?.med != null && m != null && r.aim.off(m, g)) todo.push({ tab: 'when', title: r.aim.title, text: r.aim.say(m, g) }); }
+    if (b.play && mine && mod && (mod.id || mod.cls) === b.play.cls) for (const r of mod.rows) { const g = b.play[r.k], m = mine[r.k]; if (r.aim && g?.med != null && m != null && r.aim.off(m, g)) todo.push({ tab: 'when', title: r.aim.title, text: r.aim.say(m, g) }); }
     todo.sort((x, z) => (z.impact || 0) - (x.impact || 0));
     return { todo, ok };
   }
 
   /* ---- collecting ---- */
-  const HEAL = /^(Paladin\|Holy|Priest\|(Holy|Discipline)|Druid\|Restoration|Shaman\|Restoration)$/;
-  const metricFor = (cls, spec) => HEAL.test(cls + '|' + spec) ? 'hps' : 'dps';
+  const metricFor = (cls, spec) => C.roleOf(cls, spec) === 'heal' ? 'hps' : 'dps';
   const id = (code, fight, name) => `${code}#${fight}#${name}`;
 
   /* Fills base.logs until it holds `target` logs. Safe to stop and call again: anything already saved is kept.

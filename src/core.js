@@ -8,7 +8,7 @@ const Core = (() => {
   const OFF_GCD = new Set(['Raptor Strike', 'Heroic Strike', 'Cleave', 'Maul', 'Rapid Fire', 'Blood Fury', 'Berserking',
     'Stoneform', 'Cold Blood', 'Premeditation', 'Vanish', 'Stealth', 'Sprint', 'Evasion', 'Riposte', 'Thistle Tea', 'Restore Energy', 'Nature\'s Swiftness', 'Presence of Mind', 'Arcane Power', 'Combustion',
     'Elemental Mastery', 'Inner Focus', 'Death Wish', 'Bloodrage', 'Recklessness', 'Readiness', 'Healthstone', 'Pummel',
-    'Counterspell', 'Feign Death', 'Tiger\'s Fury', 'Divine Favor']);
+    'Counterspell', 'Feign Death', 'Tiger\'s Fury', 'Divine Favor', 'Judgement', 'Swift Judgement', 'Templar\'s Bulwark', 'Restore Mana']);
   const base = n => String(n).replace(/ \(Rank \d+\)$/, '');      // Forever puts the rank in the name
   const isOffGcd = n => OFF_GCD.has(base(n)) || /potion|rune|trinket|gem$/i.test(n);
   const SLOTS = ['Head', 'Neck', 'Shoulders', 'Shirt', 'Chest', 'Waist', 'Legs', 'Feet', 'Wrists', 'Hands',
@@ -27,6 +27,13 @@ const Core = (() => {
   const clip = (bands, a, b) => bands.map(([x, y]) => [Math.max(x, a), Math.min(y, b)]).filter(([x, y]) => y > x);
   const length = bands => sum(bands.map(([a, b]) => b - a));
   const inside = (bands, t) => bands.some(([a, b]) => t >= a && t <= b);
+
+  /* What a player is there to do. A healer is measured by healing, everyone else by damage. */
+  const HEAL = /^(Paladin\|Holy|Priest\|(Holy|Discipline)|Druid\|Restoration|Shaman\|Restoration)$/, TANK = /^((Paladin|Warrior)\|Protection|Druid\|Guardian)$/;
+  const roleOf = (cls, spec) => HEAL.test(cls + '|' + spec) ? 'heal' : TANK.test(cls + '|' + spec) ? 'tank' : 'dps';
+  const classes = () => typeof Classes !== 'undefined' ? Classes : require('./classes.js');      // looked up late, because the class files use this one
+  // Two healers are compared by healing. Any other pair is compared by damage.
+  const byOf = (P, Q = P) => P.role === 'heal' && Q.role === 'heal' && P.heals && Q.heals ? 'heal' : 'dmg';
 
   /* ---- raw responses -> one tidy record per player ---- */
   function parseUrl(text) {
@@ -93,6 +100,7 @@ const Core = (() => {
     const tag = e => { const a = abOf(e), pet = petName(e); const key = pet ? 'Pet: ' + a.name : a.name; if (a.icon) icons[key] = a.icon; return { ...a, key, pet: !!pet }; };
 
     const spot = (e, who) => typeof e.x === 'number' && (e.resourceActor === 2 ? e.targetID : e.sourceID) === who;      // positions are in hundredths of a yard
+    const health = e => e.resourceActor === 2 && e.maxHitPoints > 0 ? e.hitPoints / e.maxHitPoints : null;       // of whoever was hit or healed, just after
     const casts = [], pending = new Map(), stopped = [];
     for (const e of [...raw.casts].sort((x, y) => x.timestamp - y.timestamp)) {
       if (e.fake) continue;
@@ -109,7 +117,7 @@ const Core = (() => {
         t, begin: b != null && t - b < 12000 ? b : t, key: a.key, id: a.id, pet: a.pet,
         auto: AUTO_IDS.has(a.id) || AUTO_NAMES.has(a.name),
         target: e.targetID != null && e.targetID > 0 ? actors.get(e.targetID)?.name || null : null, ...(e.targetID > 0 && !a.pet ? { tid: e.targetID } : {}), ...(spot(e, playerId) ? { x: e.x / 100, y: e.y / 100 } : {}),
-        mana: mana && !a.pet && (e.resourceActor ?? 1) === 1 ? mana.amount / mana.max : null, ap: !a.pet && (e.resourceActor ?? 1) === 1 && e.attackPower || null,
+        mana: mana && !a.pet && (e.resourceActor ?? 1) === 1 ? mana.amount / mana.max : null, ap: !a.pet && (e.resourceActor ?? 1) === 1 && e.attackPower || null, ...(mine && e.spellPower > 0 ? { sp: e.spellPower } : {}), ...(mine && mana?.cost > 0 ? { cost: mana.cost } : {}),
         // Energy and combo points just before the cast. Points are only logged on finishers.
         ...(pool ? { energy: { now: pool.amount / tenth, max: pool.max / tenth } } : {}), ...(pts ? { cp: pts.amount } : {})
       });
@@ -117,14 +125,19 @@ const Core = (() => {
     const dmg = raw.damage.filter(e => e.type === 'damage' && !e.targetIsFriendly).map(e => {
       const a = tag(e);
       return { t: T(e.timestamp), key: a.key, id: a.id, pet: a.pet, amt: (e.amount || 0) + (e.absorbed || 0), hit: e.hitType, tick: !!e.tick, raw: e.unmitigatedAmount || null,
-        crit: CRIT.has(e.hitType), miss: AVOID.has(e.hitType) && !(e.amount || e.absorbed), target: actors.get(e.targetID)?.name || 'Unknown' };
+        crit: CRIT.has(e.hitType), miss: AVOID.has(e.hitType) && !(e.amount || e.absorbed), target: actors.get(e.targetID)?.name || 'Unknown', ...(health(e) != null ? { hp: health(e), boss: actors.get(e.targetID)?.subType === 'Boss' } : {}) };
+    }).sort((x, y) => x.t - y.t);
+    // Your healing, with shields counted as they absorb. amt is what was needed and over is what was wasted. Only loaded for classes that heal.
+    const heals = raw.heals && raw.heals.filter(e => e.type === 'heal' || e.type === 'absorbed').map(e => {
+      const a = tag(e);
+      return { t: T(e.timestamp), key: a.key, id: a.id, pet: a.pet, amt: (e.amount || 0) + (e.type === 'heal' ? e.absorbed || 0 : 0), over: e.overheal || 0, hit: e.hitType, tick: !!e.tick, crit: CRIT.has(e.hitType), miss: false, shield: e.type === 'absorbed', target: actors.get(e.targetID)?.name || 'Someone', tid: e.targetID };
     }).sort((x, y) => x.t - y.t);
 
     // Where you stood and what was going on. foes and taken are missing from files saved before 23 December 2026.
     const pos = [...raw.casts, ...(raw.taken || [])].filter(e => spot(e, playerId)).map(e => ({ t: T(e.timestamp), x: e.x / 100, y: e.y / 100 })).sort((x, y) => x.t - y.t);
     const foePos = [...raw.damage, ...(raw.foes || [])].filter(e => typeof e.x === 'number').map(e => ({ t: T(e.timestamp), id: e.resourceActor === 2 ? e.targetID : e.sourceID, x: e.x / 100, y: e.y / 100 })).filter(e => e.id !== playerId).sort((x, y) => x.t - y.t);
     const foes = raw.foes && raw.foes.filter(e => (e.type === 'cast' || e.type === 'begincast') && abOf(e).id !== 1 && abOf(e).name !== 'Melee').map(e => ({ t: T(e.timestamp), start: e.type === 'begincast', key: abOf(e).name, by: actors.get(e.sourceID)?.name || 'Enemy' }));
-    const taken = raw.taken && raw.taken.filter(e => e.type === 'damage').map(e => ({ t: T(e.timestamp), key: abOf(e).name, amt: (e.amount || 0) + (e.absorbed || 0), tick: !!e.tick }));
+    const taken = raw.taken && raw.taken.filter(e => e.type === 'damage').map(e => ({ t: T(e.timestamp), key: abOf(e).name, amt: (e.amount || 0) + (e.absorbed || 0), tick: !!e.tick, melee: abOf(e).id === 1, hit: e.hitType, blk: e.blocked || 0, abs: e.absorbed || 0, hp: health(e), max: e.resourceActor === 2 ? e.maxHitPoints || null : null, by: actors.get(e.sourceID)?.name || 'Enemy' })).sort((x, y) => x.t - y.t);
 
     const buffs = {};
     for (const a of raw.buffs?.data?.auras || raw.buffs?.auras || []) {
@@ -192,29 +205,31 @@ const Core = (() => {
     (fight.phaseTransitions || []).forEach((p, i, all) => phases.push({ id: p.id, name: names.get(p.id) || 'Phase ' + p.id, a: Math.max(0, T(p.startTime)), b: all[i + 1] ? T(all[i + 1].startTime) : dur }));
 
     const spec = det.specs?.[0]?.spec || (typeof det.specs?.[0] === 'string' ? det.specs[0] : null) || raw.spec || '';
-    return {
+    const p = {
       code: report.code, title: report.title, date: report.startTime + start, fightId: fight.id, boss: fight.name, encounterID: fight.encounterID, kill: !!fight.kill, dur,
       playerId, name: player.name, cls: player.subType || det.type || '', spec,
-      pos, foePos, foes, taken, targets: raw.damage.map(e => ({ t: T(e.timestamp), id: e.targetID, n: e.targetInstance || 0, boss: actors.get(e.targetID)?.subType === 'Boss' })), tree: treeOf(info.talentTree) || treeOf(ci.talentTree), hands: handsOf(info.gear) || handsOf(ci.gear), casts, stopped, dmg, buffs, pull: [...pull], debuffs, gear, stats, icons, phases,
+      pos, foePos, foes, taken, targets: raw.damage.map(e => ({ t: T(e.timestamp), id: e.targetID, n: e.targetInstance || 0, boss: actors.get(e.targetID)?.subType === 'Boss' })), tree: treeOf(info.talentTree) || treeOf(ci.talentTree), hands: handsOf(info.gear) || handsOf(ci.gear), casts, stopped, dmg, ...(heals ? { heals } : {}), hurt: raw.hurt || null, given: (raw.given || []).map(g => ({ ...g, name: actors.get(g.to)?.name || 'Someone', key: abil.get(g.ability)?.name || g.key || '' })),
+      fallen: raw.fallen ? raw.fallen.map(f => ({ ...f, t: T(f.t), name: actors.get(f.id)?.name || 'Someone' })) : null, buffs, pull: [...pull], debuffs, gear, stats, icons, phases,
       talents: (info.talents || ci.talents || []).map(t => ({ name: t.name, id: t.id ?? t.guid })),
       deaths: raw.deaths.filter(e => e.targetID === playerId && (!e.type || e.type === 'death')).map(e => T(e.timestamp))
     };
+    p.role = classes().of(p)?.role || roleOf(p.cls, p.spec); return p;
   }
 
   /* ---- numbers for one player in one time window ---- */
   const gcdOf = p => p.cls === 'Rogue' || p.cls === 'Druid' && /feral/i.test(p.spec) && p.buffs['Cat Form'] ? 1000 : 1500;
   const onEnergy = p => gcdOf(p) === 1000;               // these players wait for energy, so a pause between casts isn't a mistake by itself
-  function measure(p, a, b) {
+  function measure(p, a, b, by = byOf(p)) {
     const GCD = gcdOf(p);
     b = Math.min(b, p.dur); const span = Math.max(1, b - a), min = span / 60000, sec = span / 1000;
     const inW = e => e.t >= a && e.t <= b;
     const abilities = {};
-    const get = k => abilities[k] ||= { key: k, dmg: 0, attempts: 0, landed: 0, crits: 0, misses: 0, ticks: 0, critDmg: 0, casts: [], ids: new Set(), max: 0 };
-    const dmg = p.dmg.filter(inW), casts = p.casts.filter(inW);
+    const get = k => abilities[k] ||= { key: k, dmg: 0, attempts: 0, landed: 0, crits: 0, misses: 0, ticks: 0, critDmg: 0, over: 0, critOver: 0, casts: [], ids: new Set(), max: 0 };
+    const own1 = classes().of(p), all = p.dmg.filter(inW), dmg = by === 'heal' ? p.heals.filter(inW) : all, casts = p.casts.filter(inW);
     for (const e of dmg) {
       const x = get(e.key); x.dmg += e.amt; x.attempts++; x.ids.add(e.id); x.max = Math.max(x.max, e.amt);
       if (e.miss) x.misses++; else x.landed++;
-      if (e.crit) { x.crits++; x.critDmg += e.amt; }
+      if (e.crit) { x.crits++; x.critDmg += e.amt; x.critOver += e.over || 0; } x.over += e.over || 0;
       if (e.tick) x.ticks++;
     }
     for (const c of casts) { const x = get(c.key); x.casts.push(c.t); x.ids.add(c.id); x.auto = c.auto; x.pet = c.pet; }
@@ -222,13 +237,13 @@ const Core = (() => {
     for (const x of Object.values(abilities)) {
       x.dps = x.dmg / sec; x.crit = x.landed ? x.crits / x.landed : null; x.avg = x.landed ? x.dmg / x.landed : 0;
       x.cpm = x.casts.length / min; x.first = x.casts[0] ?? null; x.gap = median(gaps(x.casts));
-      x.auto ??= AUTO_NAMES.has(x.key);
+      x.auto ??= AUTO_NAMES.has(x.key); if (own1?.passive?.(base(x.key))) x.passive = true;
       const next = {}; own.forEach((c, i) => { if (c.key === x.key && own[i + 1]) next[own[i + 1].key] = (next[own[i + 1].key] || 0) + 1; });
       const top = Object.entries(next).sort((m, n) => n[1] - m[1])[0];
       x.next = top ? { key: top[0], share: top[1] / sum(Object.values(next)) } : null;
     }
     // Idle estimate: time not covered by a 1.5 s global cooldown or a cast bar.
-    const zones = (typeof Classes !== 'undefined' ? Classes : require('./classes.js')).of(p)?.zones?.(p) || [];      // time out of shooting range, where a Hunter can't cast
+    const zones = own1?.zones?.(p) || [];      // time out of shooting range, where a Hunter can't cast
     const busy = union([...own.filter(c => !isOffGcd(c.key)).map(c => [c.begin, Math.max(c.begin + GCD, c.t)]), ...zones.map(z => [z.a, z.b])].map(([x, y]) => [Math.max(a, x), Math.min(b, y)]));
     const holes = []; let at = a; for (const [x, y] of [...busy, [b, b]]) { if (x - at >= GCD) holes.push([at, x]); at = Math.max(at, y); }
     const idle = span - length(busy);
@@ -248,14 +263,15 @@ const Core = (() => {
     const targets = {}; for (const e of dmg) targets[e.target] = (targets[e.target] || 0) + e.amt;
     const autos = {};
     for (const k of ['Auto Shot', 'Shoot', 'Melee']) {
-      const t = dmg.filter(e => e.key === k).map(e => e.t); if (t.length < 2) continue;
+      const t = all.filter(e => e.key === k).map(e => e.t); if (t.length < 2) continue;
       const g = gaps(t), m = median(g);
       autos[k] = { n: t.length, perMin: t.length / min, gap: m, late: g.filter(x => x > m * 1.35).length, longest: Math.max(...g), when: t };
     }
     let swaps = 0;
     if (autos['Auto Shot'] && autos.Melee) { let last; for (const e of dmg) if (e.key === 'Auto Shot' || e.key === 'Melee') { if (last && last !== e.key) swaps++; last = e.key; } }
     const mana = casts.filter(c => c.mana != null).map(c => [c.t, c.mana]);
-    return { a, b, span, min, total, dps: total / sec, abilities, casts, own, castsPerMin: own.length / min, idle, idleShare: idle / span,
+    const over = sum(dmg.map(e => e.over || 0));
+    return { a, b, by, span, min, total, over: total + over ? over / (total + over) : 0, dps: total / sec, abilities, casts, own, castsPerMin: own.length / min, idle, idleShare: idle / span,
       holes: holes.sort((x, y) => (y[1] - y[0]) - (x[1] - x[0])), buffs, debuffs, targets, autos, swaps: swaps / min, mana,
       crit: direct.length ? direct.filter(e => e.crit).length / direct.length : 0, critN: direct.length, deaths: p.deaths.filter(t => t >= a && t <= b),
       cumulative: (() => { let s = 0; return dmg.map(e => [e.t, s += e.amt]); })() };
@@ -263,17 +279,19 @@ const Core = (() => {
 
   /* ---- why is the damage different? ----
      Each ability's DPS = attempts per second x share that land x size of a non-crit hit x crit bonus.
+     For healing, the share that lands is the share that wasn't overhealing, and sizes are before overhealing.
      The logarithmic mean splits the gap between those four so that the parts add up exactly to the whole. */
   const L = (x, y) => Math.abs(x - y) < 1e-9 ? x : (x - y) / Math.log(x / y);
   function factors(x, other, sec) {
-    const nonN = x.landed - x.crits;
-    const critAvg = x.crits ? x.critDmg / x.crits : 0;
-    let normal = nonN > 0 ? (x.dmg - x.critDmg) / nonN : 0;
+    const whole = v => v.dmg + v.over, crit = v => v.critDmg + v.critOver;
+    const nonN = x.landed - x.crits, all = whole(x), avg = x.landed ? all / x.landed : 0;
+    const critAvg = x.crits ? crit(x) / x.crits : 0;
+    let normal = nonN > 0 ? (all - crit(x)) / nonN : 0;
     if (!normal) {
-      const oN = other.landed - other.crits, m = oN > 0 && other.crits ? (other.critDmg / other.crits) / ((other.dmg - other.critDmg) / oN) : 2;
+      const oN = other.landed - other.crits, m = oN > 0 && other.crits ? (crit(other) / other.crits) / ((whole(other) - crit(other)) / oN) : 2;
       normal = critAvg / (m || 2);
     }
-    return [x.attempts / sec, x.landed / x.attempts, normal, normal ? x.avg / normal : 0];
+    return [x.attempts / sec, x.landed / x.attempts * (all ? x.dmg / all : 1), normal, normal ? avg / normal : 0];
   }
   function explain(you, them) {
     const keys = new Set([...Object.keys(you.abilities), ...Object.keys(them.abilities)]), rows = [];
@@ -322,18 +340,24 @@ const Core = (() => {
   const f0 = n => Math.round(n).toLocaleString('en-US'), f1 = n => n.toFixed(1), pct = n => Math.round(n * 100) + '%';
   const clock = ms => { const s = Math.max(0, ms) / 1000; return Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0'); };
   function advise(P, Q, you, them, ex) {
-    const todo = [], good = [], notes = [], big = Math.max(3, them.dps * 0.01), who = Q.name;
+    const todo = [], good = [], notes = [], big = Math.max(3, them.dps * 0.01), who = Q.name, heal = you.by === 'heal';
     const add = (list, o) => list.push(o);
+    if (heal) {                                            // more healing isn't better by itself, so only what's clearly wasted is called a mistake
+      add(notes, { text: `Healing depends on who got hurt and who else was healing. Read the differences below as differences, not mistakes. The ${classes().of(P)?.tab || 'Rotation'} tab judges what was yours to control.` });
+      if (you.over - them.over > .05) add(todo, { tab: 'damage', title: 'Overheal less', text: `${pct(you.over)} of your healing wasn't needed, against ${pct(them.over)} of theirs. Stop a cast when someone else gets there first, or use a smaller heal.` });
+    }
     for (const r of ex.rows) {
       const x = you.abilities[r.key], y = them.abilities[r.key], auto = (x || y).auto;
       if (Math.abs(r.use) < big) continue;
-      const cx = x?.casts.length ? x.cpm : (x?.attempts || 0) / you.min, cy = y?.casts.length ? y.cpm : (y?.attempts || 0) / them.min;
-      const unit = (x?.casts.length || y?.casts.length) ? 'casts' : 'hits';
+      const pas = (x || y).passive, cx = x?.casts.length && !pas ? x.cpm : (x?.attempts || 0) / you.min, cy = y?.casts.length && !pas ? y.cpm : (y?.attempts || 0) / them.min;
+      const unit = !pas && (x?.casts.length || y?.casts.length) ? 'casts' : heal ? 'heals' : 'hits';
       const o = { tab: 'casts', impact: r.use, key: r.key };
-      if (r.use < 0) {
+      if (heal) { if (r.use < 0) add(todo, { ...o, title: `${who} healed more with ${r.key}`, text: `You: ${f1(cx)} ${unit} a minute. ${who}: ${f1(cy)}.` }); else add(good, { ...o, text: `More from ${r.key}: ${f1(cx)} ${unit} a minute against ${f1(cy)}.` }); }
+      else if (r.use < 0) {
         if (!x) add(todo, { ...o, title: `Start using ${r.key}`, text: `${who} uses it ${f1(cy)} times a minute. It never shows up in your log.` });
         else if (auto) add(todo, { ...o, title: `Land more ${r.key} attacks`, text: `You made ${f1(x.attempts / you.min)} a minute and ${who} made ${f1(y.attempts / them.min)}. Haste, weapon speed and delayed swings all change this.` });
         else if (Math.abs(cx - cy) < 0.05 * cy) add(todo, { ...o, title: `Get more hits from ${r.key}`, text: `You cast it about as often, but it hit ${f1(x.attempts / you.min)} times a minute against ${f1(y.attempts / them.min)}. Look at targets hit or ticks lost.` });
+        else if (pas) add(todo, { ...o, title: `Get more hits from ${r.key}`, text: `It hit ${f1(cx)} times a minute for you and ${f1(cy)} for ${who}. It comes from your swings while the seal is on.` });
         else add(todo, { ...o, title: `Use ${r.key} more often`, text: `You: ${f1(cx)} ${unit} a minute. ${who}: ${f1(cy)}.` });
       } else if (x && y) add(good, { ...o, text: `More ${r.key}: ${f1(cx)} a minute against ${f1(cy)}.` });
       else if (x) add(good, { ...o, text: `${r.key} adds damage that ${who} doesn't have.` });
@@ -356,7 +380,7 @@ const Core = (() => {
     if (bare.length) add(todo, { tab: 'gear', title: 'Enchant your ' + bare.join(', '), text: `${who} has an enchant there and you don't.` });
     const stone = [15, 16].filter(i => Q.gear[i]?.temp && P.gear[i] && !P.gear[i].temp);
     if (stone.length) add(todo, { tab: 'gear', title: 'Put a stone or oil on your weapon', text: `${who} had ${Q.gear[stone[0]].temp}.` });
-    if (you.idleShare - them.idleShare > 0.04 && !onEnergy(P)) add(todo, { tab: 'casts', title: 'Close the gaps between casts', text: `You pressed nothing for about ${pct(you.idleShare)} of the time, ${who} about ${pct(them.idleShare)}.` + (you.holes[0] ? ` Your longest gap was ${f1((you.holes[0][1] - you.holes[0][0]) / 1000)} s at ${clock(you.holes[0][0])}.` : '') });
+    if (!heal && you.idleShare - them.idleShare > 0.04 && !onEnergy(P)) add(todo, { tab: 'casts', title: 'Close the gaps between casts', text: `You pressed nothing for about ${pct(you.idleShare)} of the time, ${who} about ${pct(them.idleShare)}.` + (you.holes[0] ? ` Your longest gap was ${f1((you.holes[0][1] - you.holes[0][0]) / 1000)} s at ${clock(you.holes[0][0])}.` : '') });
     if (you.deaths.length && !them.deaths.length) add(todo, { tab: 'casts', title: 'Stay alive', text: `You died at ${you.deaths.map(clock).join(' and ')}. ${who} didn't die.` });
     const ranks = Object.keys(you.abilities).filter(k => { const x = you.abilities[k], y = them.abilities[k]; return y && !x.auto && !x.pet && x.landed && y.landed && ![...x.ids].some(i => y.ids.has(i)); });
     if (ranks.length) add(todo, { tab: 'damage', title: 'Check your spell ranks', text: `Your ${ranks.join(', ')} ${ranks.length > 1 ? 'have different spell IDs' : 'has a different spell ID'} from theirs. That often means a different rank.` });
@@ -373,6 +397,6 @@ const Core = (() => {
     return { todo, good, notes, ilvl: [la, lb] };
   }
 
-  return { gcdOf, onEnergy, SETUP, HANDS, treeOf, talentGap, handsOf, sameSetup, SLOTS, base, isOffGcd, parseUrl, sharedEncounters, bestAttempt, findDetails, normalize, measure, explain, critLuck, align, advise, union, length, clip, median, clock, f0, f1, pct };
+  return { roleOf, byOf, gcdOf, onEnergy, SETUP, HANDS, treeOf, talentGap, handsOf, sameSetup, SLOTS, base, isOffGcd, parseUrl, sharedEncounters, bestAttempt, findDetails, normalize, measure, explain, critLuck, align, advise, union, length, clip, median, clock, f0, f1, pct };
 })();
 if (typeof module !== 'undefined') module.exports = Core;

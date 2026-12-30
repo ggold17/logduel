@@ -69,7 +69,8 @@ const Rotation = (() => {
     const seqs = [...T.map(t => t.own.map(c => [c.key, c.begin, c.t])), ...extra.map(s => s.filter(c => !bars.has(c[0])))];
     const cd = cooldowns(seqs, gcd), dot = {}, m = classes().both(P, Q);
     // A class with its own review knows its cooldowns, so they aren't guessed.
-    if (m?.cooldown) for (const k of new Set(T.flatMap(t => t.own.map(c => c.key)))) { const v = sides.map(p => m.cooldown(base(k), p)).filter(x => x != null); if (v.length) cd[k] = Math.min(...v); }
+    const mods = sides.map(p => classes().of(p));
+    if (mods.some(x => x?.cooldown)) for (const k of new Set(T.flatMap(t => t.own.map(c => c.key)))) { const v = sides.map((p, i) => T[i].own.some(c => c.key === k) || m ? mods[i]?.cooldown?.(base(k), p) : null).filter(x => x != null); if (v.length) cd[k] = Math.min(...v); }
     for (const p of sides) for (const [k, d] of Object.entries(p.debuffs)) {
       const n = p.dmg.filter(e => e.key === k), len = sorted(d.own.filter(b => b[1] < p.dur - 50).map(b => b[1] - b[0]));
       if (len.length >= 3 && n.length && n.filter(e => e.tick).length / n.length > .6) dot[k] = Math.min(dot[k] || 1e9, q(len, .25));
@@ -77,11 +78,12 @@ const Rotation = (() => {
     const share = sharing(seqs, cd);
     if (m?.shares) for (const a of Object.keys(cd)) { const l = Object.keys(cd).filter(b => m.shares(base(a), base(b)) && T.some(t => t.own.some(c => c.key === b))); if (l.length || share[a]) share[a] = l; }
     const values = i => {
-      const p = sides[i], out = {}, white = p.dmg.filter(e => e.key === 'Melee' && !e.pet), wh = white.length ? sum(white.map(e => e.amt)) / white.length : 0;
+      const p = sides[i], out = {}, o = mods[i], one = k => o?.same?.(base(k)) || base(k), src = p.role === 'heal' && p.heals ? p.heals : p.dmg, white = p.dmg.filter(e => e.key === 'Melee' && !e.pet), wh = white.length ? sum(white.map(e => e.amt)) / white.length : 0;
       for (const k of new Set(T[i].own.map(c => c.key))) {
-        const n = T[i].own.filter(c => c.key === k), d = sum(p.dmg.filter(e => e.key === k && !e.pet).map(e => e.amt));
+        // Some classes' damage carries another name than the cast behind it. Their module says which cast to credit.
+        const n = T[i].own.filter(c => o?.credit ? one(c.key) === one(k) : c.key === k), d = sum(src.filter(e => !e.pet && (o?.credit ? o.credit(base(e.key)) === one(k) : e.key === k)).map(e => e.amt + (e.over || 0)));
         const on = T[i].on.filter(c => c.key === k);
-        out[k] = { n: n.length, v: Math.max(0, d / n.length - (ON_SWING.has(base(k)) ? wh : 0)), occ: on.length ? C.median(on.map(c => c.occ)) : 0 };
+        out[k] = { n: T[i].own.filter(c => c.key === k).length, v: Math.max(0, d / n.length - (ON_SWING.has(base(k)) ? wh : 0)), occ: on.length ? C.median(on.map(c => c.occ)) : 0 };
       }
       return out;
     };
@@ -105,7 +107,9 @@ const Rotation = (() => {
   }
 
   function review(p, t, facts, fill) {
-    const { on, off, own, gcd } = t, out = [], cast = {}, energy = resource(p), pool = energy && own.some(c => c.energy) ? classes().of(p)?.pool?.(p) : null;
+    const { on, off, own, gcd } = t, out = [], cast = {}, energy = resource(p), pool = energy && own.some(c => c.energy) ? classes().of(p)?.pool?.(p) : null, heal = p.role === 'heal';
+    // Healing is only needed while people are getting hurt, so a healer's pause counts only then. rate: the raid's average damage taken a second.
+    const rate = p.hurt?.length ? sum(p.hurt) / Math.max(1, p.dur / 1000) : 0, hurt = (a, b) => p.hurt ? sum(p.hurt.slice(Math.max(0, Math.floor(a / 1000) - 1), Math.ceil(b / 1000))) : null, calm = (a, b) => { const h = hurt(a, b); return h != null && h < rate * .5 * ((b - a) / 1000 + 1); };
     for (const c of own) (cast[c.key] ||= []).push(c);
     const lastBefore = (k, s) => { let r = null; for (const c of cast[k] || []) if (c.t <= s) r = c.t; else break; return r; };
     const readyAt = (k, s) => { let r = 0; for (const x of [k, ...facts[k].share]) { const l = lastBefore(x, s); if (l != null) r = Math.max(r, l + (x === k ? facts[k].every : facts[x].cd) + 150); } return r; };
@@ -117,21 +121,27 @@ const Rotation = (() => {
     // Abilities that share a cooldown wait together, so only the best of them counts.
     const best = l => l.filter(k => !l.some(x => x !== k && facts[k].share.includes(x) && (facts[x].k > facts[k].k || facts[x].k === facts[k].k && x < k)));
     // What doing nothing from a to b costs: a filler you could have cast, plus every ability it holds up, each from when it was ready.
-    const price = (a, b) => energy ? 0 : fill * (b - a) + sum(best(far).map(k => facts[k].k * Math.max(0, b - Math.max(a, readyAt(k, a)))));
+    const price = (a, b) => energy || heal ? 0 : fill * (b - a) + sum(best(far).map(k => facts[k].k * Math.max(0, b - Math.max(a, readyAt(k, a)))));
     const dead = p.deaths[0] ?? Infinity;
 
     // 1. Empty time: nothing cast and the global cooldown is free.
-    let at = 0, away = 0, empty = 0, woven = 0; const swing = Object.keys(facts).find(k => base(k) === 'Raptor Strike');
+    let at = 0, away = 0, empty = 0, woven = 0, resting = 0; const filler = fill > 0 || Z.length > 0 || energy; const swing = Object.keys(facts).find(k => base(k) === 'Raptor Strike');
     // Takes out the time a Hunter spent out of shooting range, and any time around it with no shot ready. What's left could have been a cast.
     const reachable = (a, b) => { let l = [[a, b]]; for (const z of Z) { if (z.from >= b || z.to <= a) continue; const s = Math.max(a, z.from), x = far.some(k => isUp(k, s + 300)) ? z.a : z.from, y = Math.min(z.to, Math.max(z.b, Math.min(...far.map(k => readyAt(k, z.b))))); l = l.flatMap(([c, d]) => x >= d || y <= c ? [[c, d]] : [[c, x], [y, d]].filter(([e, f]) => f > e)); } woven += b - a - sum(l.map(([c, d]) => d - c)); return l; };
+    // With few buttons a long gap doesn't mean you'd left: swings and casts off the global cooldown show you were still there.
+    const signs = filler || heal ? [] : sorted([...off.map(c => c.t), ...p.dmg.filter(e => e.key === 'Melee' && !e.pet).map(e => e.t)]), there = (a, b) => { const l = [a, ...signs.filter(t => t > a && t < b), b]; return l.length > 2 && l.every((t, i) => !i || t - l[i - 1] < AWAY * .8); };
+    // How many casts really fit in a gap when there's nothing to fill it with: only what was off cooldown.
+    const fit = (a, b) => sum(best(far).map(k => { const r = Math.max(a, readyAt(k, a)); return r < b - 300 ? Math.floor((b - r - 1) / Math.max(gcd, facts[k].every)) + 1 : 0; }));
     for (const c of [...on, { begin: p.dur, end: p.dur, last: true }]) {
       for (const [from, to] of Math.min(c.begin, dead) > at ? reachable(at, Math.min(c.begin, dead)) : []) { const gap = to - from;
-        if (gap >= AWAY || (c.last && gap > 4000)) away += gap;
+        if ((gap >= AWAY || (c.last && gap > 4000)) && !(!filler && !heal && there(from, to))) away += gap;
         else { empty += gap;
-          if (pool) { /* judged below by how long the energy bar was full */ } else
-          if (gap < 1000) { if (gap > 100) out.push({ kind: 'small', t: from, len: gap, cost: price(from, to) }); }
+          if (pool) { /* judged below by how long the energy bar was full */ } else if (heal && (gap < gcd || from > p.dur - 3000 || calm(from, to))) resting += gap; else
+          if (gap < 1000) { const cost = price(from, to); if (gap > 100 && (filler || cost > 0)) out.push({ kind: 'small', t: from, len: gap, cost }); }
           else { const up = far.filter(k => isUp(k, from + 300)).sort((x, y) => facts[y].v - facts[x].v).slice(0, 3), stop = (p.stopped || []).find(x => x.begin >= from - 50 && x.begin < to), m = manaAt(from);
-            out.push({ kind: 'gap', t: from, len: gap, cost: price(from, to), up, swing: !up.length && Z.length > 0 && !!swing && isUp(swing, from + 300), stopped: stop?.key || null, lowMana: m != null && m < .1, missed: Z.length && !up.length ? 0 : Math.max(1, Math.round(gap / gcd)) }); } }
+            // With nothing but cooldowns to press, a pause while they're all ticking is part of the rotation.
+            if (!heal && !filler && !up.length) { resting += gap; continue; }
+            out.push({ kind: 'gap', t: from, ...(heal ? { hurt: hurt(from, to) } : {}), len: gap, cost: price(from, to), up, swing: !up.length && Z.length > 0 && !!swing && isUp(swing, from + 300), stopped: stop?.key || null, lowMana: !heal && m != null && m < .1, missed: Z.length && !up.length ? 0 : Math.max(1, Math.min(Math.round(gap / gcd), filler || heal ? Infinity : fit(from, to))) }); } }
       }
       at = Math.max(at, c.end); if (at >= dead) break;
     }
@@ -154,7 +164,7 @@ const Rotation = (() => {
     // 2. A weaker choice. Casting Y first makes X wait for Y, and the other way round, so the dearer wait should go first.
     let quiet = 0;
     for (const c of on) {
-      const y = facts[c.key]; if (c.begin >= dead) break; if (!y.v) { quiet++; continue; } if (!y.known || y.situational || energy) continue;
+      const y = facts[c.key]; if (c.begin >= dead || heal) break; if (!y.v) { quiet++; continue; } if (!y.known || y.situational || energy) continue;
       const m = manaAt(c.begin); if (m != null && m < .1) continue;
       let best = null;
       for (const k of onCds) { if (k === c.key || y.share.includes(k) || !isUp(k, c.begin) || Z.length && reach(k) !== reach(c.key) && reach(k) !== 'any' && reach(c.key) !== 'any') continue; const x = facts[k], cost = c.occ * x.k - x.occ * y.k; if (cost > Math.max(1, .05 * x.v) && (!best || cost > best.cost)) best = { x: k, cost }; }
@@ -162,7 +172,7 @@ const Rotation = (() => {
     }
 
     // 3. Attacks that don't use the global cooldown, pressed late.
-    for (const k of cds) if (facts[k].offGcd) for (const c of cast[k]) {
+    if (!heal) for (const k of cds) if (facts[k].offGcd) for (const c of cast[k]) {
       if (c.t >= dead) break; const r = readyAt(k, c.t - 1), w = c.t - r; if (w >= 1500 && w < AWAY) out.push({ kind: 'late', t: c.t, key: k, len: w, cost: w * facts[k].k });
     }
 
@@ -176,7 +186,7 @@ const Rotation = (() => {
     }
 
     // 5. Auto attacks held up, and the cast that did it.
-    for (const k of p.cls === 'Hunter' ? ['Auto Shot'] : ['Melee']) {
+    for (const k of heal ? [] : p.cls === 'Hunter' ? ['Auto Shot'] : ['Melee']) {
       const hits = p.dmg.filter(e => e.key === k && !e.pet); let s = p.casts.filter(c => c.key === k && !c.pet).map(c => c.t); if (s.length < 5) s = hits.map(e => e.t);
       if (s.length < 5 || !hits.length || (k === 'Melee' && !energy && p.cls !== 'Paladin' && p.cls !== 'Shaman')) continue;
       const g = s.slice(1).map((x, i) => x - s[i]), m = C.median(g), avg = sum(hits.map(e => e.amt)) / hits.length;
@@ -188,7 +198,7 @@ const Rotation = (() => {
       const x = facts[k], end = Math.min(p.dur, dead), l = cast[k].filter(c => c.t <= end); let idle = 0, prev = 0; for (const c of l) { idle += Math.max(0, c.t - prev); prev = c.t + x.cd; } idle += Math.max(0, end - prev);
       return { key: k, n: l.length, most: Math.max(l.length, Math.floor(end / x.cd) + 1), cd: x.cd, idle, situational: x.situational, v: x.v };
     });
-    return { list: out.sort((x, y) => y.cost - x.cost), use, away, empty, quiet, woven, energy, pool: !!pool, gcd, casts: on.length };
+    return { list: out.sort((x, y) => y.cost - x.cost), use, away, empty, quiet, woven, resting, filler, heal, energy, pool: !!pool, gcd, casts: on.length };
   }
 
   // Mistakes inside one part of the fight, added up by kind.

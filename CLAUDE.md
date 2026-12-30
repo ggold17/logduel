@@ -67,6 +67,25 @@ Sources: wowsims/forever (sim/rogue, its rotation in ui/specs/rogue/dps/apls and
 - Average in Barrow Deeps on wow.gg, 23 December 2026: Subtlety 1,060 DPS, Assassination 952, Combat 874.
 - src/rogue.js hasn't been checked against a real Rogue log in LogDuel. Do that first when one arrives: energy, combo points, buff names, hit types, and should-hit against did-hit.
 
+## Roles
+The user, 30 December 2026: casts, when they're cast, how effective they are and missed opportunities matter for every class and role, and each spec then needs checks for its own abilities. So every player has p.role (dps, tank or heal, from the class module or Core.roleOf).
+- Two healers are compared by healing (Core.byOf gives 'heal'), anyone else by damage. measure(p, a, b, by) then reads p.heals. x.over holds overhealing, and the fourth cause in explain ('land') becomes the share that wasn't wasted. ui.js keeps both sets of words in TALK.
+- Never call more healing better play. Healers get no DPS or HPS price on a mistake. Only pauses while the raid was hurt count (raw.hurt: raid damage taken per second).
+- api.js reads Healing for healers and every Paladin, the whole raid's damage taken for healers (kept as hurt and fallen), and everyone's CombatantInfo for healers (kept as given: who carried their buffs).
+- A class with only cooldowns to press (Rotation's filler is false) isn't blamed for pauses with nothing ready, and a gap counts only the casts that were off cooldown.
+- A module can say which cast gets the credit for a hit with another name (credit), because Judgement's damage is logged as Judgement of Command and so on.
+- Mana potions are logged as Restore Mana and use no global cooldown.
+
+## How a Paladin plays
+src/paladin.js holds three reviews in SPECS, one per spec. specOf picks by talents, except a Holy build that did more damage than twice its healing, or a Protection build with a two-hander, which count as Retribution. Sources: wowsims/forever (sim/paladin, ui/specs/paladin and the evidence notes named in the file), game tables of build 1.60.1.71619, wow.gg guides of 21 December 2026. Classes.both gives a review only when both players are the same spec.
+- Judgement doesn't use up the seal and isn't on the global cooldown. 10 seconds, 8 with Improved Judgement. Seals last 30 seconds.
+- Judgement of the Crusader, Light and Wisdom last 40 seconds and only white swings refresh them (EV-0117). In the user's raid two Paladins held theirs about 98% of the time on ordinary bosses.
+- Retribution has two builds. Unsealed Wrath: each swing stores a copy of the seal, up to 3, and the first swing under another seal spends them, so three swings under Seal of Command, then one under Righteousness. Holy Shock: Judgement, Consecration, seal, Holy Strike, Holy Shock with Divine Favor. Never tell one to play like the other.
+- Hammer of Wrath with a cast time restarts the swing, and is instant with Champion of the Light 5/5 (EV-0334).
+- Protection: Righteous Fury multiplies threat by 1.8, and Holy threat by 1.9 again. Holy Shield has 4 charges, so it ends early. Holy Strike is 6 seconds with Shieldsworn. Judgement under Seal of Fury taunts.
+- Holy: Oath of Light adds up to 350 to Flash of Light and 600 to Holy Light and Holy Shock on one ally. A Holy Shock that uses a Light's Vigil starts no cooldown. Infusion of Light has no charges since 15 December.
+- Logged spell costs are before talents. Heals as the log shows them (amount, overheal) haven't been seen from the real site yet, and neither has any Paladin's own log. Check those first when one arrives: seal and buff names, which cast each hit is credited to, should-hit against did-hit, and whether Healing events carry absorbs from Seal of Fury.
+
 ## The raid sheet
 raid/index.html is a separate page the user asked to have online (/logduel/raid/): a weaving trainer, boss cards, a shopping list and a gear plan. It stands alone, isn't built from src/ and isn't linked from LogDuel. Edit it directly. Keep character names and report links out of it.
 

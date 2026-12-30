@@ -113,7 +113,7 @@ table{border-collapse:collapse;width:100%}th{font-weight:600;color:var(--soft);f
   <p class="soft small" id="f-help"></p><div id="fr" aria-live="polite"></div>
 </div>
 </section>
-<p class="small soft wrap" id="ver">Version 4e90ada</p>
+<p class="small soft wrap" id="ver">Version b25036e</p>
 </main>
 <div id="pop" hidden></div>
 <script>
@@ -127,7 +127,7 @@ const Core = (() => {
   const OFF_GCD = new Set(['Raptor Strike', 'Heroic Strike', 'Cleave', 'Maul', 'Rapid Fire', 'Blood Fury', 'Berserking',
     'Stoneform', 'Cold Blood', 'Premeditation', 'Vanish', 'Stealth', 'Sprint', 'Evasion', 'Riposte', 'Thistle Tea', 'Restore Energy', 'Nature\'s Swiftness', 'Presence of Mind', 'Arcane Power', 'Combustion',
     'Elemental Mastery', 'Inner Focus', 'Death Wish', 'Bloodrage', 'Recklessness', 'Readiness', 'Healthstone', 'Pummel',
-    'Counterspell', 'Feign Death', 'Tiger\'s Fury', 'Divine Favor']);
+    'Counterspell', 'Feign Death', 'Tiger\'s Fury', 'Divine Favor', 'Judgement', 'Swift Judgement', 'Templar\'s Bulwark', 'Restore Mana']);
   const base = n => String(n).replace(/ \(Rank \d+\)$/, '');      // Forever puts the rank in the name
   const isOffGcd = n => OFF_GCD.has(base(n)) || /potion|rune|trinket|gem$/i.test(n);
   const SLOTS = ['Head', 'Neck', 'Shoulders', 'Shirt', 'Chest', 'Waist', 'Legs', 'Feet', 'Wrists', 'Hands',
@@ -146,6 +146,13 @@ const Core = (() => {
   const clip = (bands, a, b) => bands.map(([x, y]) => [Math.max(x, a), Math.min(y, b)]).filter(([x, y]) => y > x);
   const length = bands => sum(bands.map(([a, b]) => b - a));
   const inside = (bands, t) => bands.some(([a, b]) => t >= a && t <= b);
+
+  /* What a player is there to do. A healer is measured by healing, everyone else by damage. */
+  const HEAL = /^(Paladin\|Holy|Priest\|(Holy|Discipline)|Druid\|Restoration|Shaman\|Restoration)$/, TANK = /^((Paladin|Warrior)\|Protection|Druid\|Guardian)$/;
+  const roleOf = (cls, spec) => HEAL.test(cls + '|' + spec) ? 'heal' : TANK.test(cls + '|' + spec) ? 'tank' : 'dps';
+  const classes = () => typeof Classes !== 'undefined' ? Classes : require('./classes.js');      // looked up late, because the class files use this one
+  // Two healers are compared by healing. Any other pair is compared by damage.
+  const byOf = (P, Q = P) => P.role === 'heal' && Q.role === 'heal' && P.heals && Q.heals ? 'heal' : 'dmg';
 
   /* ---- raw responses -> one tidy record per player ---- */
   function parseUrl(text) {
@@ -212,6 +219,7 @@ const Core = (() => {
     const tag = e => { const a = abOf(e), pet = petName(e); const key = pet ? 'Pet: ' + a.name : a.name; if (a.icon) icons[key] = a.icon; return { ...a, key, pet: !!pet }; };
 
     const spot = (e, who) => typeof e.x === 'number' && (e.resourceActor === 2 ? e.targetID : e.sourceID) === who;      // positions are in hundredths of a yard
+    const health = e => e.resourceActor === 2 && e.maxHitPoints > 0 ? e.hitPoints / e.maxHitPoints : null;       // of whoever was hit or healed, just after
     const casts = [], pending = new Map(), stopped = [];
     for (const e of [...raw.casts].sort((x, y) => x.timestamp - y.timestamp)) {
       if (e.fake) continue;
@@ -228,7 +236,7 @@ const Core = (() => {
         t, begin: b != null && t - b < 12000 ? b : t, key: a.key, id: a.id, pet: a.pet,
         auto: AUTO_IDS.has(a.id) || AUTO_NAMES.has(a.name),
         target: e.targetID != null && e.targetID > 0 ? actors.get(e.targetID)?.name || null : null, ...(e.targetID > 0 && !a.pet ? { tid: e.targetID } : {}), ...(spot(e, playerId) ? { x: e.x / 100, y: e.y / 100 } : {}),
-        mana: mana && !a.pet && (e.resourceActor ?? 1) === 1 ? mana.amount / mana.max : null, ap: !a.pet && (e.resourceActor ?? 1) === 1 && e.attackPower || null,
+        mana: mana && !a.pet && (e.resourceActor ?? 1) === 1 ? mana.amount / mana.max : null, ap: !a.pet && (e.resourceActor ?? 1) === 1 && e.attackPower || null, ...(mine && e.spellPower > 0 ? { sp: e.spellPower } : {}), ...(mine && mana?.cost > 0 ? { cost: mana.cost } : {}),
         // Energy and combo points just before the cast. Points are only logged on finishers.
         ...(pool ? { energy: { now: pool.amount / tenth, max: pool.max / tenth } } : {}), ...(pts ? { cp: pts.amount } : {})
       });
@@ -236,14 +244,19 @@ const Core = (() => {
     const dmg = raw.damage.filter(e => e.type === 'damage' && !e.targetIsFriendly).map(e => {
       const a = tag(e);
       return { t: T(e.timestamp), key: a.key, id: a.id, pet: a.pet, amt: (e.amount || 0) + (e.absorbed || 0), hit: e.hitType, tick: !!e.tick, raw: e.unmitigatedAmount || null,
-        crit: CRIT.has(e.hitType), miss: AVOID.has(e.hitType) && !(e.amount || e.absorbed), target: actors.get(e.targetID)?.name || 'Unknown' };
+        crit: CRIT.has(e.hitType), miss: AVOID.has(e.hitType) && !(e.amount || e.absorbed), target: actors.get(e.targetID)?.name || 'Unknown', ...(health(e) != null ? { hp: health(e), boss: actors.get(e.targetID)?.subType === 'Boss' } : {}) };
+    }).sort((x, y) => x.t - y.t);
+    // Your healing, with shields counted as they absorb. amt is what was needed and over is what was wasted. Only loaded for classes that heal.
+    const heals = raw.heals && raw.heals.filter(e => e.type === 'heal' || e.type === 'absorbed').map(e => {
+      const a = tag(e);
+      return { t: T(e.timestamp), key: a.key, id: a.id, pet: a.pet, amt: (e.amount || 0) + (e.type === 'heal' ? e.absorbed || 0 : 0), over: e.overheal || 0, hit: e.hitType, tick: !!e.tick, crit: CRIT.has(e.hitType), miss: false, shield: e.type === 'absorbed', target: actors.get(e.targetID)?.name || 'Someone', tid: e.targetID };
     }).sort((x, y) => x.t - y.t);
 
     // Where you stood and what was going on. foes and taken are missing from files saved before 23 December 2026.
     const pos = [...raw.casts, ...(raw.taken || [])].filter(e => spot(e, playerId)).map(e => ({ t: T(e.timestamp), x: e.x / 100, y: e.y / 100 })).sort((x, y) => x.t - y.t);
     const foePos = [...raw.damage, ...(raw.foes || [])].filter(e => typeof e.x === 'number').map(e => ({ t: T(e.timestamp), id: e.resourceActor === 2 ? e.targetID : e.sourceID, x: e.x / 100, y: e.y / 100 })).filter(e => e.id !== playerId).sort((x, y) => x.t - y.t);
     const foes = raw.foes && raw.foes.filter(e => (e.type === 'cast' || e.type === 'begincast') && abOf(e).id !== 1 && abOf(e).name !== 'Melee').map(e => ({ t: T(e.timestamp), start: e.type === 'begincast', key: abOf(e).name, by: actors.get(e.sourceID)?.name || 'Enemy' }));
-    const taken = raw.taken && raw.taken.filter(e => e.type === 'damage').map(e => ({ t: T(e.timestamp), key: abOf(e).name, amt: (e.amount || 0) + (e.absorbed || 0), tick: !!e.tick }));
+    const taken = raw.taken && raw.taken.filter(e => e.type === 'damage').map(e => ({ t: T(e.timestamp), key: abOf(e).name, amt: (e.amount || 0) + (e.absorbed || 0), tick: !!e.tick, melee: abOf(e).id === 1, hit: e.hitType, blk: e.blocked || 0, abs: e.absorbed || 0, hp: health(e), max: e.resourceActor === 2 ? e.maxHitPoints || null : null, by: actors.get(e.sourceID)?.name || 'Enemy' })).sort((x, y) => x.t - y.t);
 
     const buffs = {};
     for (const a of raw.buffs?.data?.auras || raw.buffs?.auras || []) {
@@ -311,29 +324,31 @@ const Core = (() => {
     (fight.phaseTransitions || []).forEach((p, i, all) => phases.push({ id: p.id, name: names.get(p.id) || 'Phase ' + p.id, a: Math.max(0, T(p.startTime)), b: all[i + 1] ? T(all[i + 1].startTime) : dur }));
 
     const spec = det.specs?.[0]?.spec || (typeof det.specs?.[0] === 'string' ? det.specs[0] : null) || raw.spec || '';
-    return {
+    const p = {
       code: report.code, title: report.title, date: report.startTime + start, fightId: fight.id, boss: fight.name, encounterID: fight.encounterID, kill: !!fight.kill, dur,
       playerId, name: player.name, cls: player.subType || det.type || '', spec,
-      pos, foePos, foes, taken, targets: raw.damage.map(e => ({ t: T(e.timestamp), id: e.targetID, n: e.targetInstance || 0, boss: actors.get(e.targetID)?.subType === 'Boss' })), tree: treeOf(info.talentTree) || treeOf(ci.talentTree), hands: handsOf(info.gear) || handsOf(ci.gear), casts, stopped, dmg, buffs, pull: [...pull], debuffs, gear, stats, icons, phases,
+      pos, foePos, foes, taken, targets: raw.damage.map(e => ({ t: T(e.timestamp), id: e.targetID, n: e.targetInstance || 0, boss: actors.get(e.targetID)?.subType === 'Boss' })), tree: treeOf(info.talentTree) || treeOf(ci.talentTree), hands: handsOf(info.gear) || handsOf(ci.gear), casts, stopped, dmg, ...(heals ? { heals } : {}), hurt: raw.hurt || null, given: (raw.given || []).map(g => ({ ...g, name: actors.get(g.to)?.name || 'Someone', key: abil.get(g.ability)?.name || g.key || '' })),
+      fallen: raw.fallen ? raw.fallen.map(f => ({ ...f, t: T(f.t), name: actors.get(f.id)?.name || 'Someone' })) : null, buffs, pull: [...pull], debuffs, gear, stats, icons, phases,
       talents: (info.talents || ci.talents || []).map(t => ({ name: t.name, id: t.id ?? t.guid })),
       deaths: raw.deaths.filter(e => e.targetID === playerId && (!e.type || e.type === 'death')).map(e => T(e.timestamp))
     };
+    p.role = classes().of(p)?.role || roleOf(p.cls, p.spec); return p;
   }
 
   /* ---- numbers for one player in one time window ---- */
   const gcdOf = p => p.cls === 'Rogue' || p.cls === 'Druid' && /feral/i.test(p.spec) && p.buffs['Cat Form'] ? 1000 : 1500;
   const onEnergy = p => gcdOf(p) === 1000;               // these players wait for energy, so a pause between casts isn't a mistake by itself
-  function measure(p, a, b) {
+  function measure(p, a, b, by = byOf(p)) {
     const GCD = gcdOf(p);
     b = Math.min(b, p.dur); const span = Math.max(1, b - a), min = span / 60000, sec = span / 1000;
     const inW = e => e.t >= a && e.t <= b;
     const abilities = {};
-    const get = k => abilities[k] ||= { key: k, dmg: 0, attempts: 0, landed: 0, crits: 0, misses: 0, ticks: 0, critDmg: 0, casts: [], ids: new Set(), max: 0 };
-    const dmg = p.dmg.filter(inW), casts = p.casts.filter(inW);
+    const get = k => abilities[k] ||= { key: k, dmg: 0, attempts: 0, landed: 0, crits: 0, misses: 0, ticks: 0, critDmg: 0, over: 0, critOver: 0, casts: [], ids: new Set(), max: 0 };
+    const own1 = classes().of(p), all = p.dmg.filter(inW), dmg = by === 'heal' ? p.heals.filter(inW) : all, casts = p.casts.filter(inW);
     for (const e of dmg) {
       const x = get(e.key); x.dmg += e.amt; x.attempts++; x.ids.add(e.id); x.max = Math.max(x.max, e.amt);
       if (e.miss) x.misses++; else x.landed++;
-      if (e.crit) { x.crits++; x.critDmg += e.amt; }
+      if (e.crit) { x.crits++; x.critDmg += e.amt; x.critOver += e.over || 0; } x.over += e.over || 0;
       if (e.tick) x.ticks++;
     }
     for (const c of casts) { const x = get(c.key); x.casts.push(c.t); x.ids.add(c.id); x.auto = c.auto; x.pet = c.pet; }
@@ -341,13 +356,13 @@ const Core = (() => {
     for (const x of Object.values(abilities)) {
       x.dps = x.dmg / sec; x.crit = x.landed ? x.crits / x.landed : null; x.avg = x.landed ? x.dmg / x.landed : 0;
       x.cpm = x.casts.length / min; x.first = x.casts[0] ?? null; x.gap = median(gaps(x.casts));
-      x.auto ??= AUTO_NAMES.has(x.key);
+      x.auto ??= AUTO_NAMES.has(x.key); if (own1?.passive?.(base(x.key))) x.passive = true;
       const next = {}; own.forEach((c, i) => { if (c.key === x.key && own[i + 1]) next[own[i + 1].key] = (next[own[i + 1].key] || 0) + 1; });
       const top = Object.entries(next).sort((m, n) => n[1] - m[1])[0];
       x.next = top ? { key: top[0], share: top[1] / sum(Object.values(next)) } : null;
     }
     // Idle estimate: time not covered by a 1.5 s global cooldown or a cast bar.
-    const zones = (typeof Classes !== 'undefined' ? Classes : require('./classes.js')).of(p)?.zones?.(p) || [];      // time out of shooting range, where a Hunter can't cast
+    const zones = own1?.zones?.(p) || [];      // time out of shooting range, where a Hunter can't cast
     const busy = union([...own.filter(c => !isOffGcd(c.key)).map(c => [c.begin, Math.max(c.begin + GCD, c.t)]), ...zones.map(z => [z.a, z.b])].map(([x, y]) => [Math.max(a, x), Math.min(b, y)]));
     const holes = []; let at = a; for (const [x, y] of [...busy, [b, b]]) { if (x - at >= GCD) holes.push([at, x]); at = Math.max(at, y); }
     const idle = span - length(busy);
@@ -367,14 +382,15 @@ const Core = (() => {
     const targets = {}; for (const e of dmg) targets[e.target] = (targets[e.target] || 0) + e.amt;
     const autos = {};
     for (const k of ['Auto Shot', 'Shoot', 'Melee']) {
-      const t = dmg.filter(e => e.key === k).map(e => e.t); if (t.length < 2) continue;
+      const t = all.filter(e => e.key === k).map(e => e.t); if (t.length < 2) continue;
       const g = gaps(t), m = median(g);
       autos[k] = { n: t.length, perMin: t.length / min, gap: m, late: g.filter(x => x > m * 1.35).length, longest: Math.max(...g), when: t };
     }
     let swaps = 0;
     if (autos['Auto Shot'] && autos.Melee) { let last; for (const e of dmg) if (e.key === 'Auto Shot' || e.key === 'Melee') { if (last && last !== e.key) swaps++; last = e.key; } }
     const mana = casts.filter(c => c.mana != null).map(c => [c.t, c.mana]);
-    return { a, b, span, min, total, dps: total / sec, abilities, casts, own, castsPerMin: own.length / min, idle, idleShare: idle / span,
+    const over = sum(dmg.map(e => e.over || 0));
+    return { a, b, by, span, min, total, over: total + over ? over / (total + over) : 0, dps: total / sec, abilities, casts, own, castsPerMin: own.length / min, idle, idleShare: idle / span,
       holes: holes.sort((x, y) => (y[1] - y[0]) - (x[1] - x[0])), buffs, debuffs, targets, autos, swaps: swaps / min, mana,
       crit: direct.length ? direct.filter(e => e.crit).length / direct.length : 0, critN: direct.length, deaths: p.deaths.filter(t => t >= a && t <= b),
       cumulative: (() => { let s = 0; return dmg.map(e => [e.t, s += e.amt]); })() };
@@ -382,17 +398,19 @@ const Core = (() => {
 
   /* ---- why is the damage different? ----
      Each ability's DPS = attempts per second x share that land x size of a non-crit hit x crit bonus.
+     For healing, the share that lands is the share that wasn't overhealing, and sizes are before overhealing.
      The logarithmic mean splits the gap between those four so that the parts add up exactly to the whole. */
   const L = (x, y) => Math.abs(x - y) < 1e-9 ? x : (x - y) / Math.log(x / y);
   function factors(x, other, sec) {
-    const nonN = x.landed - x.crits;
-    const critAvg = x.crits ? x.critDmg / x.crits : 0;
-    let normal = nonN > 0 ? (x.dmg - x.critDmg) / nonN : 0;
+    const whole = v => v.dmg + v.over, crit = v => v.critDmg + v.critOver;
+    const nonN = x.landed - x.crits, all = whole(x), avg = x.landed ? all / x.landed : 0;
+    const critAvg = x.crits ? crit(x) / x.crits : 0;
+    let normal = nonN > 0 ? (all - crit(x)) / nonN : 0;
     if (!normal) {
-      const oN = other.landed - other.crits, m = oN > 0 && other.crits ? (other.critDmg / other.crits) / ((other.dmg - other.critDmg) / oN) : 2;
+      const oN = other.landed - other.crits, m = oN > 0 && other.crits ? (crit(other) / other.crits) / ((whole(other) - crit(other)) / oN) : 2;
       normal = critAvg / (m || 2);
     }
-    return [x.attempts / sec, x.landed / x.attempts, normal, normal ? x.avg / normal : 0];
+    return [x.attempts / sec, x.landed / x.attempts * (all ? x.dmg / all : 1), normal, normal ? avg / normal : 0];
   }
   function explain(you, them) {
     const keys = new Set([...Object.keys(you.abilities), ...Object.keys(them.abilities)]), rows = [];
@@ -441,18 +459,24 @@ const Core = (() => {
   const f0 = n => Math.round(n).toLocaleString('en-US'), f1 = n => n.toFixed(1), pct = n => Math.round(n * 100) + '%';
   const clock = ms => { const s = Math.max(0, ms) / 1000; return Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0'); };
   function advise(P, Q, you, them, ex) {
-    const todo = [], good = [], notes = [], big = Math.max(3, them.dps * 0.01), who = Q.name;
+    const todo = [], good = [], notes = [], big = Math.max(3, them.dps * 0.01), who = Q.name, heal = you.by === 'heal';
     const add = (list, o) => list.push(o);
+    if (heal) {                                            // more healing isn't better by itself, so only what's clearly wasted is called a mistake
+      add(notes, { text: `Healing depends on who got hurt and who else was healing. Read the differences below as differences, not mistakes. The ${classes().of(P)?.tab || 'Rotation'} tab judges what was yours to control.` });
+      if (you.over - them.over > .05) add(todo, { tab: 'damage', title: 'Overheal less', text: `${pct(you.over)} of your healing wasn't needed, against ${pct(them.over)} of theirs. Stop a cast when someone else gets there first, or use a smaller heal.` });
+    }
     for (const r of ex.rows) {
       const x = you.abilities[r.key], y = them.abilities[r.key], auto = (x || y).auto;
       if (Math.abs(r.use) < big) continue;
-      const cx = x?.casts.length ? x.cpm : (x?.attempts || 0) / you.min, cy = y?.casts.length ? y.cpm : (y?.attempts || 0) / them.min;
-      const unit = (x?.casts.length || y?.casts.length) ? 'casts' : 'hits';
+      const pas = (x || y).passive, cx = x?.casts.length && !pas ? x.cpm : (x?.attempts || 0) / you.min, cy = y?.casts.length && !pas ? y.cpm : (y?.attempts || 0) / them.min;
+      const unit = !pas && (x?.casts.length || y?.casts.length) ? 'casts' : heal ? 'heals' : 'hits';
       const o = { tab: 'casts', impact: r.use, key: r.key };
-      if (r.use < 0) {
+      if (heal) { if (r.use < 0) add(todo, { ...o, title: `${who} healed more with ${r.key}`, text: `You: ${f1(cx)} ${unit} a minute. ${who}: ${f1(cy)}.` }); else add(good, { ...o, text: `More from ${r.key}: ${f1(cx)} ${unit} a minute against ${f1(cy)}.` }); }
+      else if (r.use < 0) {
         if (!x) add(todo, { ...o, title: `Start using ${r.key}`, text: `${who} uses it ${f1(cy)} times a minute. It never shows up in your log.` });
         else if (auto) add(todo, { ...o, title: `Land more ${r.key} attacks`, text: `You made ${f1(x.attempts / you.min)} a minute and ${who} made ${f1(y.attempts / them.min)}. Haste, weapon speed and delayed swings all change this.` });
         else if (Math.abs(cx - cy) < 0.05 * cy) add(todo, { ...o, title: `Get more hits from ${r.key}`, text: `You cast it about as often, but it hit ${f1(x.attempts / you.min)} times a minute against ${f1(y.attempts / them.min)}. Look at targets hit or ticks lost.` });
+        else if (pas) add(todo, { ...o, title: `Get more hits from ${r.key}`, text: `It hit ${f1(cx)} times a minute for you and ${f1(cy)} for ${who}. It comes from your swings while the seal is on.` });
         else add(todo, { ...o, title: `Use ${r.key} more often`, text: `You: ${f1(cx)} ${unit} a minute. ${who}: ${f1(cy)}.` });
       } else if (x && y) add(good, { ...o, text: `More ${r.key}: ${f1(cx)} a minute against ${f1(cy)}.` });
       else if (x) add(good, { ...o, text: `${r.key} adds damage that ${who} doesn't have.` });
@@ -475,7 +499,7 @@ const Core = (() => {
     if (bare.length) add(todo, { tab: 'gear', title: 'Enchant your ' + bare.join(', '), text: `${who} has an enchant there and you don't.` });
     const stone = [15, 16].filter(i => Q.gear[i]?.temp && P.gear[i] && !P.gear[i].temp);
     if (stone.length) add(todo, { tab: 'gear', title: 'Put a stone or oil on your weapon', text: `${who} had ${Q.gear[stone[0]].temp}.` });
-    if (you.idleShare - them.idleShare > 0.04 && !onEnergy(P)) add(todo, { tab: 'casts', title: 'Close the gaps between casts', text: `You pressed nothing for about ${pct(you.idleShare)} of the time, ${who} about ${pct(them.idleShare)}.` + (you.holes[0] ? ` Your longest gap was ${f1((you.holes[0][1] - you.holes[0][0]) / 1000)} s at ${clock(you.holes[0][0])}.` : '') });
+    if (!heal && you.idleShare - them.idleShare > 0.04 && !onEnergy(P)) add(todo, { tab: 'casts', title: 'Close the gaps between casts', text: `You pressed nothing for about ${pct(you.idleShare)} of the time, ${who} about ${pct(them.idleShare)}.` + (you.holes[0] ? ` Your longest gap was ${f1((you.holes[0][1] - you.holes[0][0]) / 1000)} s at ${clock(you.holes[0][0])}.` : '') });
     if (you.deaths.length && !them.deaths.length) add(todo, { tab: 'casts', title: 'Stay alive', text: `You died at ${you.deaths.map(clock).join(' and ')}. ${who} didn't die.` });
     const ranks = Object.keys(you.abilities).filter(k => { const x = you.abilities[k], y = them.abilities[k]; return y && !x.auto && !x.pet && x.landed && y.landed && ![...x.ids].some(i => y.ids.has(i)); });
     if (ranks.length) add(todo, { tab: 'damage', title: 'Check your spell ranks', text: `Your ${ranks.join(', ')} ${ranks.length > 1 ? 'have different spell IDs' : 'has a different spell ID'} from theirs. That often means a different rank.` });
@@ -492,7 +516,7 @@ const Core = (() => {
     return { todo, good, notes, ilvl: [la, lb] };
   }
 
-  return { gcdOf, onEnergy, SETUP, HANDS, treeOf, talentGap, handsOf, sameSetup, SLOTS, base, isOffGcd, parseUrl, sharedEncounters, bestAttempt, findDetails, normalize, measure, explain, critLuck, align, advise, union, length, clip, median, clock, f0, f1, pct };
+  return { roleOf, byOf, gcdOf, onEnergy, SETUP, HANDS, treeOf, talentGap, handsOf, sameSetup, SLOTS, base, isOffGcd, parseUrl, sharedEncounters, bestAttempt, findDetails, normalize, measure, explain, critLuck, align, advise, union, length, clip, median, clock, f0, f1, pct };
 })();
 if (typeof module !== 'undefined') module.exports = Core;
 
@@ -504,7 +528,7 @@ const Base = (() => {
   const CONSUME = /elixir|flask|potion|well fed|juju|scroll of|weightstone|sharpening|mana oil|wizard oil|mageblood|firewater|r\.o\.i\.d\.s|ground scorpok|cerebral cortex|lung juice|gizzard|dumpling|spirit of zanza|swiftness of zanza|sheen of zanza|increased (stamina|agility|strength|intellect|spirit)|food|arcane elixir|greater armor|winterfall|dark rune|demonic rune|bandage|healthstone|sapper|dynamite|grenade/i;
   const isConsume = n => CONSUME.test(n);
   const classes = () => typeof Classes !== 'undefined' ? Classes : require('./classes.js');
-  const playOf = l => l.play || l.weave || null, modOf = l => classes().of(l) || (l.weave ? classes().ALL.Hunter : null);      // weave: the name used on 24 December 2026, when only Hunters had this
+  const playOf = l => l.play || l.weave || null, modOf = l => classes().ALL[l.mod] || classes().of(l) || (l.weave ? classes().ALL.Hunter : null);      // weave: the name used on 24 December 2026, when only Hunters had this
   const round = (n, d = 2) => n == null ? null : +n.toFixed(d);
 
   // Keep only what a baseline needs, so 100 logs take well under a megabyte.
@@ -516,7 +540,7 @@ const Base = (() => {
     for (const [n, v] of Object.entries(m.buffs)) buffs[n] = { up: round(v.up, 3), pull: v.pull, n: v.count };
     return {
       v: 2, tree: p.tree, hands: p.hands, name: p.name, code: p.code, fight: p.fightId, dur: p.dur, amt: amount ?? m.dps, cpm: round(m.castsPerMin), idle: round(m.idleShare, 3), crit: round(m.crit, 3), swaps: round(m.swaps, 1),
-      ...(play ? { play } : {}), cls: p.cls, ab, buffs, seq: m.own.map(c => [c.key, Math.round(c.begin)]),
+      ...(play ? { play } : {}), ...(mod ? { mod: mod.id || mod.cls } : {}), role: p.role, over: m.by === 'heal' ? round(m.over, 3) : null, cls: p.cls, ab, buffs, seq: m.own.map(c => [c.key, Math.round(c.begin)]),
       gear: p.gear.filter(Boolean).map(g => ({ slot: g.slot, id: g.id, name: g.name, ilvl: g.ilvl, enchant: g.enchant, temp: g.temp })),
       talents: p.talents.length === 3 && p.talents.every(t => t.id <= 61) ? p.talents.map(t => t.id).join(' / ') : null
     };
@@ -529,7 +553,7 @@ const Base = (() => {
     const N = logs.length; if (!N) return null;
     const out = { n: N, amt: range(logs.map(l => l.amt)), dur: range(logs.map(l => l.dur)), cpm: range(logs.map(l => l.cpm)), idle: range(logs.map(l => l.idle)), crit: range(logs.map(l => l.crit)),
       swaps: range(logs.map(l => l.swaps)), ilvl: range(logs.map(ilvl).filter(Boolean)), ab: {}, buffs: {}, slots: [], talents: tally(logs.filter(l => l.talents).map(l => ({ k: l.talents }))) };
-    const mod = modOf(logs.find(playOf) || {}), pl = logs.map(playOf).filter(Boolean); if (mod && pl.length >= 5) { out.play = { n: pl.length, cls: mod.cls }; for (const { k } of mod.rows) out.play[k] = range(pl.map(w => w[k]).filter(v => v != null)); }
+    const mod = modOf(logs.find(playOf) || {}), pl = logs.map(playOf).filter(Boolean); if (mod && pl.length >= 5) { out.play = { n: pl.length, cls: mod.id || mod.cls }; for (const { k } of mod.rows) out.play[k] = range(pl.map(w => w[k]).filter(v => v != null)); }
     for (const k of new Set(logs.flatMap(l => Object.keys(l.ab)))) {
       const u = logs.map(l => l.ab[k]).filter(x => x && (x.n || x.auto)); if (!u.length) continue;
       const times = logs.map(l => l.seq.filter(s => s[0] === k).map(s => s[1])).filter(t => t.length), uses = [];
@@ -610,16 +634,15 @@ const Base = (() => {
       if (s.temps.reduce((a, x) => a + x.n, 0) / s.n >= .5 && g.some(x => !x.temp)) todo.push({ tab: 'gear', title: `Put a stone or oil on your ${slot}`, text: `Most popular: ${s.temps[0].name} (${pct(s.temps[0].share)}).` });
     });
     if (bare.length) todo.push({ tab: 'gear', title: 'Enchant your ' + bare.map(x => x[0]).join(', '), text: 'Most popular choices. ' + bare.map(x => x[1]).join(', ') + '.' });
-    if (y.idle > b.idle.hi + .03 && y.cls !== 'Rogue') todo.push({ tab: 'when', title: 'Leave fewer gaps between casts', text: `Goal: about ${pct(b.idle.med)} of the fight not casting. You: about ${pct(y.idle)}.` });
+    if (y.idle > b.idle.hi + .03 && y.cls !== 'Rogue' && y.role !== 'heal') todo.push({ tab: 'when', title: 'Leave fewer gaps between casts', text: `Goal: about ${pct(b.idle.med)} of the fight not casting. You: about ${pct(y.idle)}.` });
     const mine = playOf(y), mod = modOf(y);
-    if (b.play && mine && mod?.cls === b.play.cls) for (const r of mod.rows) { const g = b.play[r.k], m = mine[r.k]; if (r.aim && g?.med != null && m != null && r.aim.off(m, g)) todo.push({ tab: 'when', title: r.aim.title, text: r.aim.say(m, g) }); }
+    if (b.play && mine && mod && (mod.id || mod.cls) === b.play.cls) for (const r of mod.rows) { const g = b.play[r.k], m = mine[r.k]; if (r.aim && g?.med != null && m != null && r.aim.off(m, g)) todo.push({ tab: 'when', title: r.aim.title, text: r.aim.say(m, g) }); }
     todo.sort((x, z) => (z.impact || 0) - (x.impact || 0));
     return { todo, ok };
   }
 
   /* ---- collecting ---- */
-  const HEAL = /^(Paladin\|Holy|Priest\|(Holy|Discipline)|Druid\|Restoration|Shaman\|Restoration)$/;
-  const metricFor = (cls, spec) => HEAL.test(cls + '|' + spec) ? 'hps' : 'dps';
+  const metricFor = (cls, spec) => C.roleOf(cls, spec) === 'heal' ? 'hps' : 'dps';
   const id = (code, fight, name) => `${code}#${fight}#${name}`;
 
   /* Fills base.logs until it holds `target` logs. Safe to stop and call again: anything already saved is kept.
@@ -814,7 +837,8 @@ const Rotation = (() => {
     const seqs = [...T.map(t => t.own.map(c => [c.key, c.begin, c.t])), ...extra.map(s => s.filter(c => !bars.has(c[0])))];
     const cd = cooldowns(seqs, gcd), dot = {}, m = classes().both(P, Q);
     // A class with its own review knows its cooldowns, so they aren't guessed.
-    if (m?.cooldown) for (const k of new Set(T.flatMap(t => t.own.map(c => c.key)))) { const v = sides.map(p => m.cooldown(base(k), p)).filter(x => x != null); if (v.length) cd[k] = Math.min(...v); }
+    const mods = sides.map(p => classes().of(p));
+    if (mods.some(x => x?.cooldown)) for (const k of new Set(T.flatMap(t => t.own.map(c => c.key)))) { const v = sides.map((p, i) => T[i].own.some(c => c.key === k) || m ? mods[i]?.cooldown?.(base(k), p) : null).filter(x => x != null); if (v.length) cd[k] = Math.min(...v); }
     for (const p of sides) for (const [k, d] of Object.entries(p.debuffs)) {
       const n = p.dmg.filter(e => e.key === k), len = sorted(d.own.filter(b => b[1] < p.dur - 50).map(b => b[1] - b[0]));
       if (len.length >= 3 && n.length && n.filter(e => e.tick).length / n.length > .6) dot[k] = Math.min(dot[k] || 1e9, q(len, .25));
@@ -822,11 +846,12 @@ const Rotation = (() => {
     const share = sharing(seqs, cd);
     if (m?.shares) for (const a of Object.keys(cd)) { const l = Object.keys(cd).filter(b => m.shares(base(a), base(b)) && T.some(t => t.own.some(c => c.key === b))); if (l.length || share[a]) share[a] = l; }
     const values = i => {
-      const p = sides[i], out = {}, white = p.dmg.filter(e => e.key === 'Melee' && !e.pet), wh = white.length ? sum(white.map(e => e.amt)) / white.length : 0;
+      const p = sides[i], out = {}, o = mods[i], one = k => o?.same?.(base(k)) || base(k), src = p.role === 'heal' && p.heals ? p.heals : p.dmg, white = p.dmg.filter(e => e.key === 'Melee' && !e.pet), wh = white.length ? sum(white.map(e => e.amt)) / white.length : 0;
       for (const k of new Set(T[i].own.map(c => c.key))) {
-        const n = T[i].own.filter(c => c.key === k), d = sum(p.dmg.filter(e => e.key === k && !e.pet).map(e => e.amt));
+        // Some classes' damage carries another name than the cast behind it. Their module says which cast to credit.
+        const n = T[i].own.filter(c => o?.credit ? one(c.key) === one(k) : c.key === k), d = sum(src.filter(e => !e.pet && (o?.credit ? o.credit(base(e.key)) === one(k) : e.key === k)).map(e => e.amt + (e.over || 0)));
         const on = T[i].on.filter(c => c.key === k);
-        out[k] = { n: n.length, v: Math.max(0, d / n.length - (ON_SWING.has(base(k)) ? wh : 0)), occ: on.length ? C.median(on.map(c => c.occ)) : 0 };
+        out[k] = { n: T[i].own.filter(c => c.key === k).length, v: Math.max(0, d / n.length - (ON_SWING.has(base(k)) ? wh : 0)), occ: on.length ? C.median(on.map(c => c.occ)) : 0 };
       }
       return out;
     };
@@ -850,7 +875,9 @@ const Rotation = (() => {
   }
 
   function review(p, t, facts, fill) {
-    const { on, off, own, gcd } = t, out = [], cast = {}, energy = resource(p), pool = energy && own.some(c => c.energy) ? classes().of(p)?.pool?.(p) : null;
+    const { on, off, own, gcd } = t, out = [], cast = {}, energy = resource(p), pool = energy && own.some(c => c.energy) ? classes().of(p)?.pool?.(p) : null, heal = p.role === 'heal';
+    // Healing is only needed while people are getting hurt, so a healer's pause counts only then. rate: the raid's average damage taken a second.
+    const rate = p.hurt?.length ? sum(p.hurt) / Math.max(1, p.dur / 1000) : 0, hurt = (a, b) => p.hurt ? sum(p.hurt.slice(Math.max(0, Math.floor(a / 1000) - 1), Math.ceil(b / 1000))) : null, calm = (a, b) => { const h = hurt(a, b); return h != null && h < rate * .5 * ((b - a) / 1000 + 1); };
     for (const c of own) (cast[c.key] ||= []).push(c);
     const lastBefore = (k, s) => { let r = null; for (const c of cast[k] || []) if (c.t <= s) r = c.t; else break; return r; };
     const readyAt = (k, s) => { let r = 0; for (const x of [k, ...facts[k].share]) { const l = lastBefore(x, s); if (l != null) r = Math.max(r, l + (x === k ? facts[k].every : facts[x].cd) + 150); } return r; };
@@ -862,21 +889,27 @@ const Rotation = (() => {
     // Abilities that share a cooldown wait together, so only the best of them counts.
     const best = l => l.filter(k => !l.some(x => x !== k && facts[k].share.includes(x) && (facts[x].k > facts[k].k || facts[x].k === facts[k].k && x < k)));
     // What doing nothing from a to b costs: a filler you could have cast, plus every ability it holds up, each from when it was ready.
-    const price = (a, b) => energy ? 0 : fill * (b - a) + sum(best(far).map(k => facts[k].k * Math.max(0, b - Math.max(a, readyAt(k, a)))));
+    const price = (a, b) => energy || heal ? 0 : fill * (b - a) + sum(best(far).map(k => facts[k].k * Math.max(0, b - Math.max(a, readyAt(k, a)))));
     const dead = p.deaths[0] ?? Infinity;
 
     // 1. Empty time: nothing cast and the global cooldown is free.
-    let at = 0, away = 0, empty = 0, woven = 0; const swing = Object.keys(facts).find(k => base(k) === 'Raptor Strike');
+    let at = 0, away = 0, empty = 0, woven = 0, resting = 0; const filler = fill > 0 || Z.length > 0 || energy; const swing = Object.keys(facts).find(k => base(k) === 'Raptor Strike');
     // Takes out the time a Hunter spent out of shooting range, and any time around it with no shot ready. What's left could have been a cast.
     const reachable = (a, b) => { let l = [[a, b]]; for (const z of Z) { if (z.from >= b || z.to <= a) continue; const s = Math.max(a, z.from), x = far.some(k => isUp(k, s + 300)) ? z.a : z.from, y = Math.min(z.to, Math.max(z.b, Math.min(...far.map(k => readyAt(k, z.b))))); l = l.flatMap(([c, d]) => x >= d || y <= c ? [[c, d]] : [[c, x], [y, d]].filter(([e, f]) => f > e)); } woven += b - a - sum(l.map(([c, d]) => d - c)); return l; };
+    // With few buttons a long gap doesn't mean you'd left: swings and casts off the global cooldown show you were still there.
+    const signs = filler || heal ? [] : sorted([...off.map(c => c.t), ...p.dmg.filter(e => e.key === 'Melee' && !e.pet).map(e => e.t)]), there = (a, b) => { const l = [a, ...signs.filter(t => t > a && t < b), b]; return l.length > 2 && l.every((t, i) => !i || t - l[i - 1] < AWAY * .8); };
+    // How many casts really fit in a gap when there's nothing to fill it with: only what was off cooldown.
+    const fit = (a, b) => sum(best(far).map(k => { const r = Math.max(a, readyAt(k, a)); return r < b - 300 ? Math.floor((b - r - 1) / Math.max(gcd, facts[k].every)) + 1 : 0; }));
     for (const c of [...on, { begin: p.dur, end: p.dur, last: true }]) {
       for (const [from, to] of Math.min(c.begin, dead) > at ? reachable(at, Math.min(c.begin, dead)) : []) { const gap = to - from;
-        if (gap >= AWAY || (c.last && gap > 4000)) away += gap;
+        if ((gap >= AWAY || (c.last && gap > 4000)) && !(!filler && !heal && there(from, to))) away += gap;
         else { empty += gap;
-          if (pool) { /* judged below by how long the energy bar was full */ } else
-          if (gap < 1000) { if (gap > 100) out.push({ kind: 'small', t: from, len: gap, cost: price(from, to) }); }
+          if (pool) { /* judged below by how long the energy bar was full */ } else if (heal && (gap < gcd || from > p.dur - 3000 || calm(from, to))) resting += gap; else
+          if (gap < 1000) { const cost = price(from, to); if (gap > 100 && (filler || cost > 0)) out.push({ kind: 'small', t: from, len: gap, cost }); }
           else { const up = far.filter(k => isUp(k, from + 300)).sort((x, y) => facts[y].v - facts[x].v).slice(0, 3), stop = (p.stopped || []).find(x => x.begin >= from - 50 && x.begin < to), m = manaAt(from);
-            out.push({ kind: 'gap', t: from, len: gap, cost: price(from, to), up, swing: !up.length && Z.length > 0 && !!swing && isUp(swing, from + 300), stopped: stop?.key || null, lowMana: m != null && m < .1, missed: Z.length && !up.length ? 0 : Math.max(1, Math.round(gap / gcd)) }); } }
+            // With nothing but cooldowns to press, a pause while they're all ticking is part of the rotation.
+            if (!heal && !filler && !up.length) { resting += gap; continue; }
+            out.push({ kind: 'gap', t: from, ...(heal ? { hurt: hurt(from, to) } : {}), len: gap, cost: price(from, to), up, swing: !up.length && Z.length > 0 && !!swing && isUp(swing, from + 300), stopped: stop?.key || null, lowMana: !heal && m != null && m < .1, missed: Z.length && !up.length ? 0 : Math.max(1, Math.min(Math.round(gap / gcd), filler || heal ? Infinity : fit(from, to))) }); } }
       }
       at = Math.max(at, c.end); if (at >= dead) break;
     }
@@ -899,7 +932,7 @@ const Rotation = (() => {
     // 2. A weaker choice. Casting Y first makes X wait for Y, and the other way round, so the dearer wait should go first.
     let quiet = 0;
     for (const c of on) {
-      const y = facts[c.key]; if (c.begin >= dead) break; if (!y.v) { quiet++; continue; } if (!y.known || y.situational || energy) continue;
+      const y = facts[c.key]; if (c.begin >= dead || heal) break; if (!y.v) { quiet++; continue; } if (!y.known || y.situational || energy) continue;
       const m = manaAt(c.begin); if (m != null && m < .1) continue;
       let best = null;
       for (const k of onCds) { if (k === c.key || y.share.includes(k) || !isUp(k, c.begin) || Z.length && reach(k) !== reach(c.key) && reach(k) !== 'any' && reach(c.key) !== 'any') continue; const x = facts[k], cost = c.occ * x.k - x.occ * y.k; if (cost > Math.max(1, .05 * x.v) && (!best || cost > best.cost)) best = { x: k, cost }; }
@@ -907,7 +940,7 @@ const Rotation = (() => {
     }
 
     // 3. Attacks that don't use the global cooldown, pressed late.
-    for (const k of cds) if (facts[k].offGcd) for (const c of cast[k]) {
+    if (!heal) for (const k of cds) if (facts[k].offGcd) for (const c of cast[k]) {
       if (c.t >= dead) break; const r = readyAt(k, c.t - 1), w = c.t - r; if (w >= 1500 && w < AWAY) out.push({ kind: 'late', t: c.t, key: k, len: w, cost: w * facts[k].k });
     }
 
@@ -921,7 +954,7 @@ const Rotation = (() => {
     }
 
     // 5. Auto attacks held up, and the cast that did it.
-    for (const k of p.cls === 'Hunter' ? ['Auto Shot'] : ['Melee']) {
+    for (const k of heal ? [] : p.cls === 'Hunter' ? ['Auto Shot'] : ['Melee']) {
       const hits = p.dmg.filter(e => e.key === k && !e.pet); let s = p.casts.filter(c => c.key === k && !c.pet).map(c => c.t); if (s.length < 5) s = hits.map(e => e.t);
       if (s.length < 5 || !hits.length || (k === 'Melee' && !energy && p.cls !== 'Paladin' && p.cls !== 'Shaman')) continue;
       const g = s.slice(1).map((x, i) => x - s[i]), m = C.median(g), avg = sum(hits.map(e => e.amt)) / hits.length;
@@ -933,7 +966,7 @@ const Rotation = (() => {
       const x = facts[k], end = Math.min(p.dur, dead), l = cast[k].filter(c => c.t <= end); let idle = 0, prev = 0; for (const c of l) { idle += Math.max(0, c.t - prev); prev = c.t + x.cd; } idle += Math.max(0, end - prev);
       return { key: k, n: l.length, most: Math.max(l.length, Math.floor(end / x.cd) + 1), cd: x.cd, idle, situational: x.situational, v: x.v };
     });
-    return { list: out.sort((x, y) => y.cost - x.cost), use, away, empty, quiet, woven, energy, pool: !!pool, gcd, casts: on.length };
+    return { list: out.sort((x, y) => y.cost - x.cost), use, away, empty, quiet, woven, resting, filler, heal, energy, pool: !!pool, gcd, casts: on.length };
   }
 
   // Mistakes inside one part of the fight, added up by kind.
@@ -1494,13 +1527,410 @@ const Rogue = (() => {
 })();
 if (typeof module !== 'undefined') module.exports = Rogue;
 
+/* paladin-data.js: Made from the WoWSims Forever project's game data (github.com/wowsims/forever, MIT licence, see THIRD-PARTY.txt), 30 December 2026.
+   TALENTS: [name, tree, most points, what each point does]. IDS: the talent numbers logs use (build 1.60.1.71619). */
+const PaladinData = {
+  TALENTS: [
+    ["Spiritual Focus", "H", 5, ["Gives your Flash of Light, Holy Light, and Light's Vigil spells a 14% chance to not lose casting time when you take damage.", "Gives your Flash of Light, Holy Light, and Light's Vigil spells a 28% chance to not lose casting time when you take damage.", "Gives your Flash of Light, Holy Light, and Light's Vigil spells a 42% chance to not lose casting time when you take damage.", "Gives your Flash of Light, Holy Light, and Light's Vigil spells a 56% chance to not lose casting time when you take damage.", "Gives your Flash of Light, Holy Light, and Light's Vigil spells a 70% chance to not lose casting time when you take damage."]],
+    ["Divine Strength", "H", 5, ["Increases your Strength by 2%.", "Increases your Strength by 4%.", "Increases your Strength by 6%.", "Increases your Strength by 8%.", "Increases your Strength by 10%."]],
+    ["Healing Light", "H", 3, ["Increases the amount healed by your Holy Light, Flash of Light, and Holy Shock spells by 4%.", "Increases the amount healed by your Holy Light, Flash of Light, and Holy Shock spells by 8%.", "Increases the amount healed by your Holy Light, Flash of Light, and Holy Shock spells by 12%."]],
+    ["Reverence", "H", 2, ["Allows 15% of your Mana regeneration to continue while casting.", "Allows 30% of your Mana regeneration to continue while casting."]],
+    ["Improved Seals", "H", 5, ["Increases the damage done by your Seals and Judgements by 3%.", "Increases the damage done by your Seals and Judgements by 6%.", "Increases the damage done by your Seals and Judgements by 9%.", "Increases the damage done by your Seals and Judgements by 12%.", "Increases the damage done by your Seals and Judgements by 15%."]],
+    ["Purifying Power", "H", 2, ["Reduces the mana cost of your Cleanse and Purify spells by 10% and reduces the cooldown of your Exorcism and Holy Wrath spells by 17%.", "Reduces the mana cost of your Cleanse and Purify spells by 20% and reduces the cooldown of your Exorcism and Holy Wrath spells by 33%."]],
+    ["Divine Favor", "H", 1, ["When activated, gives your next Flash of Light, Holy Light, or Holy Shock spell a 100% critical effect chance."]],
+    ["Illumination", "H", 5, ["After getting a critical effect from your Flash of Light, Holy Light, Light's Vigil, or Holy Shock heal spell you have a 20% chance to gain Mana equal to 70% of the base cost of the spell.", "After getting a critical effect from your Flash of Light, Holy Light, Light's Vigil, or Holy Shock heal spell you have a 40% chance to gain Mana equal to 70% of the base cost of the spell.", "After getting a critical effect from your Flash of Light, Holy Light, Light's Vigil, or Holy Shock heal spell you have a 60% chance to gain Mana equal to 70% of the base cost of the spell.", "After getting a critical effect from your Flash of Light, Holy Light, Light's Vigil, or Holy Shock heal spell you have a 80% chance to gain Mana equal to 70% of the base cost of the spell.", "After getting a critical effect from your Flash of Light, Holy Light, Light's Vigil, or Holy Shock heal spell you have a 100% chance to gain Mana equal to 70% of the base cost of the spell."]],
+    ["Holy Conduit", "H", 2, ["Reduces the mana cost of your Consecration, Holy Wrath, Exorcism, and Hammer of Wrath spells by 20%.", "Reduces the mana cost of your Consecration, Holy Wrath, Exorcism, and Hammer of Wrath spells by 40%."]],
+    ["Divine Precision", "H", 2, ["Improves your chance to hit with Holy spells by 4%, and reduces the duration of Silence effects on you by 10%.", "Improves your chance to hit with Holy spells by 8%, and reduces the duration of Silence effects on you by 20%."]],
+    ["Infusion of Light", "H", 2, ["Your Holy Shock and Flash of Light critical hits reduce the cast time of your Holy Light by 0.5 sec for 15 sec.", "Your Holy Shock and Flash of Light critical hits reduce the cast time of your Holy Light by 1.0 sec for 15 sec."]],
+    ["Oath of Light", "H", 1, ["Swear an Oath to protect target ally for 1 hour, increasing the healing of your Holy Light on them by up to 600, your Flash of Light by up to 350, and your Holy Shock by up to 600. Only one Oath of Light may be sworn by the Paladin at any one time."]],
+    ["Consecrated Ground", "H", 2, ["Gives your Holy spells 5% increased damage against the first 4 enemies that enter your Consecration.", "Gives your Holy spells 10% increased damage against the first 4 enemies that enter your Consecration."]],
+    ["Holy Shock", "H", 1, ["Instant. Damages an enemy or heals an ally. 10 sec cooldown."]],
+    ["Boundless Light", "H", 2, ["Increases the critical strike chance of your Holy Shock spell by 15% when cast on allies not affected by your Oath of Light.", "Increases the critical strike chance of your Holy Shock spell by 30% when cast on allies not affected by your Oath of Light."]],
+    ["Holy Power", "H", 5, ["Increases the critical strike healing bonus of your Holy spells by 10%.", "Increases the critical strike healing bonus of your Holy spells by 20%.", "Increases the critical strike healing bonus of your Holy spells by 30%.", "Increases the critical strike healing bonus of your Holy spells by 40%.", "Increases the critical strike healing bonus of your Holy spells by 50%."]],
+    ["Light's Vigil", "H", 1, ["Puts a vigil on an ally for 30 sec. Your next Holy Shock on them has no cooldown and heals them and their party for about 700."]],
+    ["Divine Intellect", "P", 5, ["Increases your total Intellect by 2%.", "Increases your total Intellect by 4%.", "Increases your total Intellect by 6%.", "Increases your total Intellect by 8%.", "Increases your total Intellect by 10%."]],
+    ["Redoubt", "P", 5, ["Damaging melee attacks against you have a 10% chance to increase your chance to block by 6%. Lasts 10 sec or 5 blocks.", "Damaging melee attacks against you have a 10% chance to increase your chance to block by 12%. Lasts 10 sec or 5 blocks.", "Damaging melee attacks against you have a 10% chance to increase your chance to block by 18%. Lasts 10 sec or 5 blocks.", "Damaging melee attacks against you have a 10% chance to increase your chance to block by 24%. Lasts 10 sec or 5 blocks.", "Damaging melee attacks against you have a 10% chance to increase your chance to block by 30%. Lasts 10 sec or 5 blocks."]],
+    ["Precision", "P", 3, ["Improves your chance to hit by 1%.", "Improves your chance to hit by 2%.", "Improves your chance to hit by 3%."]],
+    ["Guardian's Favor", "P", 2, ["Reduces the cooldown of your Blessing of Protection by 1 min and increases the duration of your Blessing of Freedom by 3 sec.", "Reduces the cooldown of your Blessing of Protection by 2 min and increases the duration of your Blessing of Freedom by 6 sec."]],
+    ["Sacred Duty", "P", 2, ["Reduces the cooldown of your Divine Shield, Divine Protection, and Templar's Bulwark spells by 30 sec, and reduces the duration of Forbearance by 5 sec.", "Reduces the cooldown of your Divine Shield, Divine Protection, and Templar's Bulwark spells by 60 sec, and reduces the duration of Forbearance by 10 sec."]],
+    ["Templar's Bulwark", "P", 1, ["Absorbs damage equal to your full health for 8 sec. Causes Forbearance. 5 min cooldown."]],
+    ["Improved Hammer of Justice", "P", 3, ["Decreases the cooldown of your Hammer of Justice spell by 5 sec.", "Decreases the cooldown of your Hammer of Justice spell by 10 sec.", "Decreases the cooldown of your Hammer of Justice spell by 15 sec."]],
+    ["Shield Specialization", "P", 2, ["Increases the amount of damage absorbed by your shield by 15%, and gives your blocks a 50% chance to restore 4% of your maximum Mana. May only occur once every 3 sec.", "Increases the amount of damage absorbed by your shield by 30%, and gives your blocks a 100% chance to restore 4% of your maximum Mana. May only occur once every 3 sec."]],
+    ["Toughness", "P", 5, ["Increases your armor value from items by 2%.", "Increases your armor value from items by 4%.", "Increases your armor value from items by 6%.", "Increases your armor value from items by 8%.", "Increases your armor value from items by 10%."]],
+    ["Swift Judgement", "P", 1, ["Unleash the energy of a Seal spell upon an enemy. Does not consume the Seal. Refer to individual Seals for Judgement effect. Does not share a cooldown with your Judgement ability."]],
+    ["Improved Righteous Fury", "P", 3, ["While Righteous Fury is active, all damage taken is reduced by 4%.", "While Righteous Fury is active, all damage taken is reduced by 8%.", "While Righteous Fury is active, all damage taken is reduced by 12%."]],
+    ["Anticipation", "P", 5, ["Increases your Defense Skill by 4.", "Increases your Defense Skill by 8.", "Increases your Defense Skill by 12.", "Increases your Defense Skill by 16.", "Increases your Defense Skill by 20."]],
+    ["Stoicism", "P", 2, ["Reduces the duration of Stun and Charm effects on you by 10%.", "Reduces the duration of Stun and Charm effects on you by 20%."]],
+    ["Holy Shield", "P", 1, ["Increases chance to block by 30% for 10 sec, and deals 62 Holy damage for each attack blocked while active. Damage caused by Holy Shield causes 20% additional threat. Each block expends a charge. 4 charges."]],
+    ["Reckoning", "P", 5, ["Gives you a 8% chance after Blocking and a 20% chance after receiving a non-periodic critical strike to gain an extra attack. Stores up to 4 extra attacks. Cannot occur from Blocks more than once every 1.5 sec.", "Gives you a 16% chance after Blocking and a 40% chance after receiving a non-periodic critical strike to gain an extra attack. Stores up to 4 extra attacks. Cannot occur from Blocks more than once every 1.5 sec.", "Gives you a 24% chance after Blocking and a 60% chance after receiving a non-periodic critical strike to gain an extra attack. Stores up to 4 extra attacks. Cannot occur from Blocks more than once every 1.5 sec.", "Gives you a 32% chance after Blocking and a 80% chance after receiving a non-periodic critical strike to gain an extra attack. Stores up to 4 extra attacks. Cannot occur from Blocks more than once every 1.5 sec.", "Gives you a 40% chance after Blocking and a 100% chance after receiving a non-periodic critical strike to gain an extra attack. Stores up to 4 extra attacks. Cannot occur from Blocks more than once every 1.5 sec."]],
+    ["Iron Creed", "P", 3, ["Increases the threat generated by your Holy Strike ability by 10%. While Righteous Fury is active, Holy Strike also reduces your damage taken by 2% for 6 sec.", "Increases the threat generated by your Holy Strike ability by 20%. While Righteous Fury is active, Holy Strike also reduces your damage taken by 4% for 6 sec.", "Increases the threat generated by your Holy Strike ability by 30%. While Righteous Fury is active, Holy Strike also reduces your damage taken by 6% for 6 sec."]],
+    ["Shieldsworn", "P", 1, ["Reduces the cooldown of your Holy Strike ability by 4 sec. Additionally, Holy Strike now strikes with your shield, triggering your active Holy Shield and Shield Specialization talents without consuming their charges or triggering their cooldowns, and allowing you to Block spells for 6 sec."]],
+    ["Deflection", "R", 5, ["Increases your Parry chance by 1%.", "Increases your Parry chance by 2%.", "Increases your Parry chance by 3%.", "Increases your Parry chance by 4%.", "Increases your Parry chance by 5%."]],
+    ["Benediction", "R", 5, ["Reduces the Mana cost of all instant cast spells and abilities by 2%.", "Reduces the Mana cost of all instant cast spells and abilities by 4%.", "Reduces the Mana cost of all instant cast spells and abilities by 6%.", "Reduces the Mana cost of all instant cast spells and abilities by 8%.", "Reduces the Mana cost of all instant cast spells and abilities by 10%."]],
+    ["Improved Judgement", "R", 2, ["Decreases the cooldown of your Judgement ability by 1 sec.", "Decreases the cooldown of your Judgement ability by 2 sec."]],
+    ["Conviction", "R", 3, ["Improves your chance to get a critical strike with all spells and attacks by 2%.", "Improves your chance to get a critical strike with all spells and attacks by 4%.", "Improves your chance to get a critical strike with all spells and attacks by 6%."]],
+    ["Sanctified Judgement", "R", 3, ["Gives your Judgement ability a 33% chance to return 20% of the Mana cost of the judged seal.", "Gives your Judgement ability a 66% chance to return 40% of the Mana cost of the judged seal.", "Gives your Judgement ability a 100% chance to return 60% of the Mana cost of the judged seal."]],
+    ["Vindication", "R", 3, ["Gives your damaging melee attacks a chance to reduce the target's Attack Power by 68 for 30 sec.", "Gives your damaging melee attacks a chance to reduce the target's Attack Power by 136 for 30 sec.", "Gives your damaging melee attacks a chance to reduce the target's Attack Power by 204 for 30 sec."]],
+    ["Unyielding Faith", "R", 2, ["Reduces the duration of Fear and Disorient effects on you by 15%.", "Reduces the duration of Fear and Disorient effects on you by 30%."]],
+    ["Seal of Command", "R", 1, ["Your swings have a chance to deal 70% weapon damage as Holy. Judging it deals about 200 Holy damage, twice that on a stunned target."]],
+    ["Pursuit of Justice", "R", 2, ["Increases movement speed and mounted movement speed by 8%. This does not stack with other movement speed increasing effects.", "Increases movement speed and mounted movement speed by 15%. This does not stack with other movement speed increasing effects."]],
+    ["Eye for an Eye", "R", 2, ["All critical strikes against you cause 5% of the damage taken to the attacker as well. The damage caused by Eye for an Eye will not exceed 50% of the Paladin's total health.", "All critical strikes against you cause 10% of the damage taken to the attacker as well. The damage caused by Eye for an Eye will not exceed 50% of the Paladin's total health."]],
+    ["Sacred Arbiter", "R", 1, ["Increases the damage of your Holy Strike ability by 20% and causes it to refresh all Judgement effects on the target."]],
+    ["Two-Handed Weapon Specialization", "R", 3, ["Increases the Physical and Holy damage you deal by 2%, and reduces all threat you generate by 7% while a two-handed melee weapon is equipped.", "Increases the Physical and Holy damage you deal by 4%, and reduces all threat you generate by 14% while a two-handed melee weapon is equipped.", "Increases the Physical and Holy damage you deal by 6%, and reduces all threat you generate by 20% while a two-handed melee weapon is equipped."]],
+    ["Turn Evil", "R", 2, ["Reduces the cast time of your Turn Undead spell by 0.5 sec, its cooldown by 5 sec, and allows it to affect Demons.", "Reduces the cast time of your Turn Undead spell by 1.0 sec, its cooldown by 10 sec, and allows it to affect Demons."]],
+    ["Repentance", "R", 1, ["Puts the enemy target in a state of meditation, incapacitating them for up to 6 sec. Any damage caused will awaken the target. Only works against Humanoids."]],
+    ["Vengeance", "R", 3, ["Increases your Physical and Holy damage dealt by 1% for 30 sec after landing a non-periodic critical strike. Stacks up to 5 times.", "Increases your Physical and Holy damage dealt by 2% for 30 sec after landing a non-periodic critical strike. Stacks up to 5 times.", "Increases your Physical and Holy damage dealt by 3% for 30 sec after landing a non-periodic critical strike. Stacks up to 5 times."]],
+    ["Champion of the Light", "R", 5, ["Increases your spell damage by up to 12% of your Intellect, and reduces the cast time of your Hammer of Wrath by 0.2 sec.", "Increases your spell damage by up to 24% of your Intellect, and reduces the cast time of your Hammer of Wrath by 0.4 sec.", "Increases your spell damage by up to 36% of your Intellect, and reduces the cast time of your Hammer of Wrath by 0.6 sec.", "Increases your spell damage by up to 48% of your Intellect, and reduces the cast time of your Hammer of Wrath by 0.8 sec.", "Increases your spell damage by up to 60% of your Intellect, and reduces the cast time of your Hammer of Wrath by 1.0 sec."]],
+    ["Unsealed Wrath", "R", 1, ["Your melee attacks store a copy of your active Seal for 15 sec, stacking up to 3 times. Landing an attack with a different Seal consumes all stacks, giving the stored Seal its normal chance to activate once per stack."]]
+  ],
+  IDS: {"130014":"Light's Vigil","130015":"Holy Power","130017":"Holy Shock","130018":"Divine Precision","130019":"Divine Favor","130021":"Purifying Power","130023":"Illumination","130024":"Oath of Light","130025":"Unyielding Faith","130026":"Divine Intellect","130027":"Healing Light","130028":"Improved Seals","130029":"Spiritual Focus","130349":"Templar's Bulwark","130350":"Redoubt","130351":"Reckoning","130352":"Holy Shield","130354":"Toughness","130356":"Sacred Duty","130357":"Improved Hammer of Justice","130358":"Improved Righteous Fury","130360":"Anticipation","130361":"Guardian's Favor","130362":"Precision","130363":"Stoicism","130421":"Unsealed Wrath","130422":"Vengeance","130423":"Repentance","130425":"Seal of Command","130426":"Two-Handed Weapon Specialization","130427":"Eye for an Eye","130428":"Pursuit of Justice","130429":"Sacred Arbiter","130430":"Sanctified Judgement","130431":"Vindication","130432":"Conviction","130433":"Holy Conduit","130434":"Improved Judgement","130435":"Benediction","130436":"Deflection","137869":"Reverence","137870":"Consecrated Ground","137871":"Infusion of Light","137872":"Shield Specialization","137873":"Shieldsworn","137876":"Swift Judgement","137877":"Iron Creed","137880":"Champion of the Light","141291":"Turn Evil","141292":"Divine Strength","141293":"Boundless Light"}
+};
+if (typeof module !== 'undefined') module.exports = PaladinData;
+
+/* paladin.js: three reviews for one class, because Retribution, Protection and Holy have nothing in common to judge. No page code.
+   Every spec gets the same core: what was cast, when, how well it worked and what was missed. On top of that each has checks of its own.
+   Rules and numbers come from the WoWSims Forever project (its Paladin rotations and evidence notes EV-0022, EV-0059, EV-0061, EV-0117, EV-0262, EV-0334)
+   and the game tables of build 1.60.1.71619, read 30 December 2026. They haven't been checked against a Paladin's own log yet. */
+const Paladin = (() => {
+  const D = typeof PaladinData !== 'undefined' ? PaladinData : require('./paladin-data.js'), C = typeof Core !== 'undefined' ? Core : require('./core.js'), TA = typeof Talents !== 'undefined' ? Talents : require('./talents.js');
+  const W = typeof Weapons !== 'undefined' ? Weapons : require('./weapons.js'), R = typeof Rotation !== 'undefined' ? Rotation : require('./rotation.js');
+  const { T, IDS, textOf, read: talents } = TA.from(D, { H: 'Holy', P: 'Protection', R: 'Retribution' });
+  const sum = a => a.reduce((x, y) => x + y, 0), avg = a => a.length ? sum(a) / a.length : 0, med = a => a.length ? C.median(a) : null, base = C.base, { clock, pct, f0, f1 } = C;
+  const plural = (n, w) => `${f0(n)} ${w}${n === 1 ? '' : 's'}`, used = n => n ? `used it ${n === 1 ? 'once' : n + ' times'}` : 'never used it', r3 = v => v == null ? null : +v.toFixed(3), secs = ms => f1(ms / 1000) + ' s';
+  const hasOf = p => { const t = talents(p.tree); return n => t?.has(n) || 0; };
+  const SEAL = /^Seal of /, HURTS = /^Seal of (Command|Righteousness|Fury|Martyrdom)$/, MARK = /^Judgement of (the Crusader|Light|Wisdom|Justice)$/, HEALS = /^(Flash of Light|Holy Light|Holy Shock|Light's Vigil|Lay on Hands)$/;
+  const SEAL_MS = 30000, LATE = 8000;                    // a seal's length, and how close to the end a missed press stops mattering
+
+  /* Which spec someone was playing. Talents decide, unless what they did says otherwise: a Holy build can be played for damage. */
+  const known = new WeakMap();
+  function specOf(p) {
+    if (known.has(p)) return known.get(p);
+    const t = talents(p.tree), n = { Holy: 0, Protection: 0, Retribution: 0 }; if (t) for (const [k, v] of Object.entries(t.pts)) n[T.get(k).tree] += v;
+    let s = t && t.total > 10 ? Object.keys(n).reduce((a, k) => n[k] > n[a] ? k : a, 'Retribution') : /holy/i.test(p.spec || p.mod) ? 'Holy' : /prot/i.test(p.spec || p.mod) ? 'Protection' : 'Retribution';
+    if (p.dmg && s === 'Holy' && p.heals && sum(p.heals.map(e => e.amt)) < sum(p.dmg.map(e => e.amt)) * .5) s = 'Retribution';
+    if (p.dmg && s === 'Protection' && p.hands === 'two') s = 'Retribution';
+    if (typeof p === 'object') known.set(p, s); return s;
+  }
+
+  function cooldown(k, p) {
+    const has = hasOf(p), pure = 1 - [0, .17, .33][has('Purifying Power')], wall = 300000 - 30000 * has('Sacred Duty');
+    const l = { Judgement: 10000 - 1000 * has('Improved Judgement'), 'Swift Judgement': 60000, 'Holy Strike': has('Shieldsworn') ? 6000 : 10000, Consecration: 8000, Exorcism: 15000 * pure, 'Holy Wrath': 60000 * pure, 'Hammer of Wrath': 6000, 'Holy Shock': 10000, 'Holy Shield': 10000, 'Divine Favor': 120000,
+      'Templar\'s Bulwark': wall, 'Divine Shield': wall, 'Divine Protection': wall, 'Lay on Hands': 1200000, 'Hammer of Justice': 60000 - 5000 * has('Improved Hammer of Justice'), 'Blessing of Protection': 300000 - 60000 * has('Guardian\'s Favor'), 'Blessing of Freedom': 20000 };
+    return l[k] ?? (/^(Seal of|Flash of Light|Holy Light|Cleanse|Purify|Blessing of|Greater Blessing of|Oath of Light|Righteous Fury)| Aura$/.test(k) ? 0 : null);
+  }
+  // The cast behind each hit. A seal's damage comes from swings, so no cast gets the credit for it.
+  const credit = k => /^Judgement of (Command|Righteousness|Fury|Martyrdom)$/.test(k) ? 'Judgement' : HEALS.test(k) || /^(Holy Strike|Consecration|Exorcism|Hammer of Wrath|Holy Wrath|Holy Shield)$/.test(k) ? k : null;
+  const same = k => k === 'Swift Judgement' ? 'Judgement' : k, passive = k => SEAL.test(k);
+
+  /* ---- what all three share ---- */
+  function common(p) {
+    const t = talents(p.tree), has = n => t?.has(n) || 0, end = Math.min(p.dur, p.deaths[0] ?? Infinity);
+    const own = p.casts.filter(c => !c.pet && !c.auto && c.t <= end).map(c => ({ ...c, k: base(c.key) })).sort((x, y) => x.t - y.t); if (own.length < 5 || end < 15000) return null;
+    const hits = p.dmg.filter(e => !e.pet && e.t <= end).map(e => ({ ...e, k: base(e.key) })), n = k => own.filter(c => c.k === k), room = cd => Math.floor(end / cd) + 1, use = k => ({ n: n(k).length, room: room(cooldown(k, p)) });
+    const bandsOf = k => C.clip(C.union(Object.entries(p.buffs).filter(([x, b]) => base(x) === k && !b.pullOnly).flatMap(([, b]) => b.bands)), 0, end), atPull = k => p.pull.some(x => base(x) === k);
+    // What one cast of an ability did on average.
+    const pay = k => { const l = own.filter(c => same(c.k) === k).length; return l ? sum(hits.filter(e => credit(e.k) === k).map(e => e.amt)) / l : 0; };
+
+    // Seals. Judgement leaves the seal on, so recasting one with time left is a wasted global cooldown.
+    const stints = [], early = []; let cur = p.pull.map(base).filter(k => SEAL.test(k)).map(k => ({ k, a: 0, last: 0, pre: true }))[0] || null;
+    const close = to => { if (cur) { stints.push({ k: cur.k, a: cur.a, b: Math.min(to, cur.last + SEAL_MS, end), ran: to > cur.last + SEAL_MS }); cur = null; } };
+    for (const c of own.filter(c => SEAL.test(c.k))) {
+      const left = cur ? cur.last + SEAL_MS - c.t : -1;
+      if (cur && cur.k === c.k && left >= 0) { if (left > 10000 && !cur.pre) early.push({ t: c.t, k: c.k, left }); cur.last = c.t; cur.pre = false; continue; }
+      close(c.t); cur = { k: c.k, a: c.t, last: c.t };
+    }
+    close(end); stints.forEach((s, i) => { s.swap = !s.ran && !!stints[i + 1] && stints[i + 1].k !== s.k; });
+    const inBuffs = Object.entries(p.buffs).some(([k, b]) => SEAL.test(base(k)) && !b.pullOnly), sealed = f => C.length(C.clip(C.union(inBuffs ? Object.entries(p.buffs).filter(([k, b]) => f.test(base(k)) && !b.pullOnly).flatMap(([, b]) => b.bands) : stints.filter(s => f.test(s.k)).map(s => [s.a, s.b])), 0, end));
+
+    // Your judgement on the boss. Swings refresh it, so one press can last the whole fight.
+    const marks = Object.entries(p.debuffs).filter(([k]) => MARK.test(base(k))), mine = C.length(C.clip(C.union(marks.flatMap(([, d]) => d.own)), 0, end)), raid = marks.filter(([, d]) => C.length(d.all) > end * .5).length;
+    const mana = own.filter(c => c.mana != null), pots = own.filter(c => /^(Restore Mana|Dark Rune|Demonic Rune)$|Mana Potion/.test(c.k)).map(c => c.t);
+    return { p, t, has, end, min: end / 60000, own, hits, n, room, use, pay, bandsOf, atPull, stints, early, sealed, raid, pots, seen: mana.length > 0, last: mana.length ? mana[mana.length - 1].mana : null,
+      seal: { up: sealed(SEAL), of: end }, mark: marks.length || raid ? { up: mine, of: end } : null, low: mana.length ? { up: mana.filter(c => c.mana < .1).length, of: mana.length } : null, judge: use('Judgement') };
+  }
+  // Swings: how much of the fight you spent out of reach, and what sits between them.
+  function swings(x) {
+    const l = x.hits.filter(e => e.k === 'Melee').map(e => e.t).filter((t, i, a) => !i || t - a[i - 1] > 100); if (l.length < 5) return null;
+    const g = l.slice(1).map((t, i) => t - l[i]), m = med(g.filter(v => v > 600)) || 3000, out = []; if (l[0] > m + 1500) out.push([0, l[0] - m]);
+    g.forEach((v, i) => { if (v > m * 1.5) out.push([l[i] + m, v - m]); }); if (x.end - l[l.length - 1] > m * 1.5) out.push([l[l.length - 1] + m, x.end - l[l.length - 1] - m]);
+    const lost = sum(out.map(o => o[1])); return { at: l, every: m, out: out.filter(o => o[1] > 1500), lost, up: { up: x.end - lost, of: x.end } };
+  }
+
+  /* ---- rows: every number is kept as two parts, so fights can be added up ---- */
+  const row = (kind, k, name, why, aim, fmt = pct) => ({ kind, k, name, why, fmt, ...(aim ? { aim } : {}), show: w => { const v = w?.[k], x = value(kind, v); return x == null ? null : kind === 'use' ? `${v.n} of ${v.room}` : fmt(x); } });
+  const value = (kind, v) => !v ? null : kind === 'use' ? v.room ? v.n / v.room : null : v.of ? v.up / v.of : null;
+  const more = (title, unit = '') => ({ off: (m, r) => m < r.lo - .03, title, say: (m, r) => `Goal: ${pct(r.med)}${unit}. You: ${pct(m)}.` }), fits = ' of the uses that fit', time = ' of the fight';
+  const less = (title, unit = '') => ({ off: (m, r) => m > r.hi + .04, title, say: (m, r) => `Goal: ${pct(r.med)}${unit}. You: ${pct(m)}.` });
+  function pack(rows) {
+    const add = l => { const w = l.filter(Boolean); if (!w.length) return null; const o = {}; for (const { k } of rows) { const v = w.map(x => x[k]).filter(Boolean); if (v.length) { o[k] = {}; for (const f of Object.keys(v[0])) o[k][f] = sum(v.map(x => x[f])); } } return o; };
+    return { rows, add, slim: w => w && Object.fromEntries(rows.map(r => [r.k, r3(value(r.kind, w[r.k]))])) };
+  }
+  const JUDGE = row('use', 'judge', 'Judgements', 'Used, out of the most that would fit. It\'s off the global cooldown and keeps your seal, so there\'s nothing to wait for.', more('Press Judgement more often', fits));
+  const KEEP = row('up', 'mark', 'Your judgement on the boss', 'The Crusader, Light or Wisdom. Your swings refresh it, so judge it once and it stays. Two Paladins in a real raid held theirs about 98% of the time on ordinary bosses.');
+  const LOW = row('up', 'low', 'Casts while nearly out of mana', 'Under 10% mana. The fix is potions, runes and cheaper choices, not faster pressing.', less('Don\'t run out of mana', ' of casts'));
+  // How often an ability went unused, less a little slack. What it would have dealt sets the order of the advice.
+  const missed = (u, slack = .9) => u ? Math.max(0, Math.floor(u.room * slack) - u.n) : 0;
+  const teller = (x, out = []) => ({ out, tell: (dps, title, text, at) => { out.push({ dps, title, text, ...(at?.length ? { at } : {}) }); }, each: v => v / (x.end / 1000), done: () => out.sort((a, b) => (b.dps ?? -1) - (a.dps ?? -1)) });
+  function manaTip(x, tell) {
+    if (!x.low || x.low.up / x.low.of <= .08) return; const fit = Math.floor(x.end / 120000) + 1;
+    tell(null, 'Don\'t run out of mana', `${pct(x.low.up / x.low.of)} of your casts came with under 10% mana. You used ${x.pots.length ? plural(x.pots.length, 'mana potion or rune') : 'no mana potions or runes'}. A potion fits every 2 minutes, about ${fit} here, and runes have a cooldown of their own.`);
+  }
+  function markTip(x, tell, what) { if (x.raid < 3 && (!x.mark || x.mark.up / x.mark.of < .6) && x.end > 40000) tell(null, 'Keep a judgement on the boss', `${what} was up ${x.mark ? pct(x.mark.up / x.mark.of) : '0%'} of the time. Agree with the other Paladins who keeps the Crusader, Light and Wisdom. Judge yours once at the start and your swings keep it going.`); }
+  function earlyTip(x, tell) { if (x.early.length > 1) tell(null, 'Let your seal run out first', `${plural(x.early.length, 'time')} you recast the same seal with more than 10 seconds left on it. Judgement doesn't use the seal up in Forever, so those casts did nothing.`, x.early.map(e => e.t)); }
+
+  /* ---- what a hit should do. Attack power and spell power come from the log. ---- */
+  const DAMAGE = {
+    'Holy Strike': { tip: '50% weapon damage plus Holy damage. 10 sec cooldown, 6 with Shieldsworn. Costs almost nothing.', f: (w, sp) => .5 * (w.norm + 109 + .429 * sp), strike: 1 },
+    'Seal of Command': { tip: 'Your swings have a chance to hit again for 70% weapon damage as Holy, about 7 times a minute.', f: (w, sp) => .7 * (w.full + .29 * sp), seal: 1 },
+    'Seal of Righteousness': { tip: 'Extra Holy damage on every swing. Slower weapons get more.', f: (w, sp) => 18.8 * w.speed * (w.two ? 1.2 : .85 - .17 * Math.max(0, 2 - w.speed)) + (w.two ? .12 : .1) * sp, seal: 1 },
+    'Seal of Fury': { tip: '29 Holy damage on every swing. With a shield, you absorb as much as it deals.', f: (w, sp) => 29 + .082 * sp, seal: 1 },
+    'Judgement of Command': { tip: 'Twice as much on a stunned target.', f: (w, sp) => 202 + .429 * sp, seal: 1 },
+    'Judgement of Righteousness': { tip: 'What Judgement does under Seal of Righteousness.', f: (w, sp) => 195 + .429 * sp, seal: 1 },
+    'Judgement of Fury': { tip: 'What Judgement does under Seal of Fury. It also taunts.', f: (w, sp) => 131 + .352 * sp, seal: 1 },
+    'Consecration': { tip: 'One tick on one of the first 4 enemies in it. 8 ticks over 8 sec, 8 sec cooldown.', f: (w, sp) => 39 + .042 * sp, tick: 1 },
+    'Exorcism': { tip: 'Undead and Demons only. 15 sec cooldown.', f: (w, sp) => 518 + .429 * sp },
+    'Holy Shock': { tip: 'Instant. Damages an enemy or heals an ally. 10 sec cooldown.', f: (w, sp) => 348 + .429 * sp },
+    'Hammer of Wrath': { tip: 'Only on targets under 20% health. 6 sec cooldown. With a cast time, it restarts your swing.', f: (w, sp) => 513 + .429 * sp },
+    'Holy Shield': { tip: '30% block chance for 10 sec or 4 blocks. Deals this for each block.', f: (w, sp) => 181 + .065 * sp }
+  };
+  const priceOf = (p, k) => { const l = p.casts.filter(c => !c.pet && base(c.key) === k && c.cost > 0).map(c => c.cost), has = hasOf(p); if (!l.length) return null;
+    return med(l) * (/^(Holy Light|Flash of Light)$/.test(k) ? 1 : 1 - .02 * has('Benediction')) * (/^(Consecration|Holy Wrath|Exorcism|Hammer of Wrath)$/.test(k) ? 1 - .2 * has('Holy Conduit') : 1); };
+  function sheet(p) {
+    const ap = p.casts.filter(c => c.ap && !c.pet).map(c => c.ap), sp = med(p.casts.filter(c => c.sp && !c.pet).map(c => c.sp)), mh = W[p.gear[15]?.id], t = talents(p.tree); if (!ap.length || sp == null || !mh || mh[3] === 0) return null;
+    const has = n => t?.has(n) || 0, stone = /Dense (Sharpening|Weight)/i.test(p.gear[15]?.temp || '') ? 8 : 0, real = med(ap) - TA.fromWeapon(mh, stone), hit = (mh[0] + mh[1]) / 2 + stone, two = mh[3] === 2, w = { two, speed: mh[2], norm: hit + TA.NORM[mh[3]] * real / 14, full: hit + mh[2] * real / 14 };
+    const by = {}, sums = {}; for (const e of p.dmg) if (!e.pet) { const k = base(e.key), s = DAMAGE[k]; if (!s) continue; sums[k] = (sums[k] || 0) + e.amt; if (e.raw > 0 && !e.miss && !e.crit && !!e.tick === !!s.tick) (by[k] ||= []).push(e.raw); }
+    const out = {};
+    for (const [k, s] of Object.entries(DAMAGE)) {
+      const b = s.f(w, sp), mult = (two ? 1 + .02 * has('Two-Handed Weapon Specialization') : 1) * (s.seal ? 1 + .03 * has('Improved Seals') : 1) * (s.strike ? 1 + .2 * has('Sacred Arbiter') : 1), n = p.casts.filter(c => !c.pet && base(c.key) === k).length, pay = priceOf(p, k), seen = n || (by[k] || []).length;
+      out[k] = { base: b, mult, should: b * mult, did: by[k]?.length >= 3 ? med(by[k]) : null, casts: seen, each: n && sums[k] && !SEAL.test(k) ? sums[k] / n : null, mana: pay, perMana: n && pay && sums[k] && !SEAL.test(k) ? sums[k] / n / pay : null };
+    }
+    return { ap: real, sp, rows: out, talents: t };
+  }
+  const sheets = { sheet, SPELLS: DAMAGE, cost: 'Mana', sheetNote: s => `your weapon, ${f0(s.ap)} attack power, ${f0(s.sp)} spell power and your talents`, sheetHint: 'a missing buff',
+    footnote: 'Seals show one hit and Consecration one tick. Vengeance and Judgement of the Crusader aren\'t in the estimate, so real hits are often higher. Judgement\'s own damage is listed under the seal it was used with, and its mana cost isn\'t. These estimates haven\'t been checked against real Paladin logs yet.' };
+  const FOR = {
+    'Healing Light': 'healing', 'Reverence': 'mana', 'Improved Seals': 'damage', 'Purifying Power': 'cooldown', 'Divine Favor': 'crit', 'Illumination': 'mana', 'Holy Conduit': 'mana', 'Divine Precision': 'damage', 'Infusion of Light': 'healing', 'Oath of Light': 'healing', 'Consecrated Ground': 'damage', 'Holy Shock': 'both', 'Boundless Light': 'healing', 'Holy Power': 'healing', 'Light\'s Vigil': 'healing', 'Spiritual Focus': 'healing', 'Divine Strength': 'damage',
+    'Divine Intellect': 'mana', 'Redoubt': 'defense', 'Precision': 'damage', 'Sacred Duty': 'defense', 'Templar\'s Bulwark': 'defense', 'Shield Specialization': 'defense', 'Toughness': 'defense', 'Swift Judgement': 'damage', 'Improved Righteous Fury': 'defense', 'Anticipation': 'defense', 'Holy Shield': 'defense', 'Reckoning': 'damage', 'Iron Creed': 'defense', 'Shieldsworn': 'damage',
+    'Deflection': 'defense', 'Benediction': 'mana', 'Improved Judgement': 'cooldown', 'Conviction': 'damage', 'Sanctified Judgement': 'mana', 'Vindication': 'defense', 'Seal of Command': 'damage', 'Sacred Arbiter': 'damage', 'Two-Handed Weapon Specialization': 'damage', 'Vengeance': 'damage', 'Champion of the Light': 'damage', 'Unsealed Wrath': 'damage'
+  };
+  const shared = { cls: 'Paladin', T, IDS, FOR, textOf, talents, cooldown, credit, same, passive, only: 'You didn\'t cast enough in this fight to judge.' };
+
+  /* ======== Retribution ======== */
+  const COPIES = 3;                                      // Unsealed Wrath stores up to three
+  function ret(p) {
+    const x = common(p); if (!x) return null; const { has, end, hits, n, use } = x, s = swings(x);
+    // The last fifth of the boss's health, read from the health shown on your own hits.
+    const boss = hits.filter(e => e.boss && e.hp != null), under = C.clip(C.union(boss.filter(e => e.hp > 0 && e.hp <= .2).map(e => [e.t, e.t + 4000])), 0, end), len = C.length(under), hammers = n('Hammer of Wrath').length;
+    const how = len > 3000 ? { n: hammers, room: Math.max(hammers, Math.floor(len / cooldown('Hammer of Wrath', p)) + 1) } : null;
+
+    // Unsealed Wrath: each swing stores a copy of your seal, up to three, and the first swing under another seal spends them.
+    const white = s ? hits.filter(e => e.k === 'Melee' && !e.miss).map(e => e.t).filter((t, i, a) => !i || t - a[i - 1] > 100) : [], wrath = has('Unsealed Wrath') > 0 || !x.t && x.stints.filter(v => v.swap).length >= 6;
+    const l = wrath ? x.stints.filter(v => HURTS.test(v.k)).map(v => ({ ...v, n: white.filter(t => t > v.a && t <= v.b).length })) : [], count = {}; for (const v of l) count[v.k] = (count[v.k] || 0) + v.n;
+    const main = Object.keys(count).sort((a, b) => count[b] - count[a])[0] || null, swaps = l.filter(v => v.k === main && v.swap), side = l.filter(v => v.k !== main);
+    const extra = l.filter(v => v.k === main).map(v => ({ t: v.a, n: Math.max(0, v.n - COPIES) })).filter(v => v.n), dealt = main ? sum(hits.filter(e => e.k === main).map(e => e.amt)) / Math.max(1, sum(l.filter(v => v.k === main).map(v => v.n))) : 0;
+    const crusader = sum(x.stints.filter(v => v.k === 'Seal of the Crusader').map(v => v.b - v.a)), veng = has('Vengeance') || x.bandsOf('Vengeance').length ? { up: C.length(x.bandsOf('Vengeance')), of: end } : null;
+    const opt = k => n(k).length ? use(k) : null, shock = has('Holy Shock') || n('Holy Shock').length ? use('Holy Shock') : null;
+    return { ...x, s, melee: s?.up || null, strike: use('Holy Strike'), cons: use('Consecration'), exo: opt('Exorcism'), shock, how, len, favor: has('Divine Favor') ? use('Divine Favor') : null, wrath, main, swaps, side, extra, dealt, crusader, veng,
+      copies: swaps.length ? { up: sum(swaps.map(v => Math.min(COPIES, v.n))), of: swaps.length } : null };
+  }
+  const retRows = pack([
+    JUDGE,
+    row('use', 'strike', 'Holy Strikes', 'Used, out of the most that would fit. It costs about 20 mana, so press it whenever it\'s ready.', more('Press Holy Strike more often', fits)),
+    row('use', 'shock', 'Holy Shocks', 'Used, out of the most that would fit.', more('Press Holy Shock more often', fits)),
+    row('use', 'cons', 'Consecrations', 'Used, out of the most that would fit. It\'s your dearest spell, so mana sets the limit.', more('Use Consecration more often', fits)),
+    row('use', 'exo', 'Exorcisms', 'Used, out of the most that would fit. It only works on Undead and Demons.', more('Press Exorcism more often', fits)),
+    row('use', 'how', 'Hammers of Wrath under 20% health', 'Used, out of the most that would fit while the boss was that low.', more('Throw Hammer of Wrath more often', fits)),
+    row('up', 'copies', 'Seal copies stored before each swap', 'Unsealed Wrath stores one copy a swing, up to 3. Swap when you have all 3.', { off: (m, r) => m < r.lo - .15, title: 'Store all 3 copies before you swap seals', say: (m, r) => `They swap with ${f1(r.med)}. You swap with ${f1(m)}.` }, f1),
+    row('up', 'seal', 'A seal up', 'Any seal. It lasts 30 seconds, and Judgement no longer uses it up.', more('Keep a seal up', time)),
+    row('up', 'melee', 'Time in reach', 'Worked out from the space between your swings.', more('Stay in reach', time)),
+    row('up', 'veng', 'Vengeance up', 'Up to 15% more damage, from crits.'),
+    KEEP, LOW
+  ]);
+  function retTips(p, sh, x) {
+    if (!x) return []; const { tell, each, done } = teller(x);
+    const lack = (u, k, title, text, slack) => { const m = missed(u, slack); if (m > 0) tell(x.pay(k) ? each(m * x.pay(k)) : null, title, `You ${used(u.n)} and about ${u.room} would fit. ${text}`); };
+    lack(x.judge, 'Judgement', 'Press Judgement the moment it\'s ready', 'It isn\'t on the global cooldown and it keeps your seal, so nothing is worth waiting for.');
+    lack(x.strike, 'Holy Strike', 'Press Holy Strike the moment it\'s ready', 'It costs next to no mana.');
+    lack(x.shock, 'Holy Shock', 'Press Holy Shock whenever it\'s ready', 'Your talents are built around it.', .85);
+    if (x.how) lack(x.how, 'Hammer of Wrath', 'Throw Hammer of Wrath under 20% health', `The boss was that low for ${secs(x.len)}. ${x.has('Champion of the Light') === 5 ? 'It\'s instant for you.' : 'Start it right after a swing, because a cast restarts your swing.'}`, .8);
+    lack(x.exo, 'Exorcism', 'Press Exorcism more often', 'It works on Undead and Demons only, so this counts if the boss is one.', .8);
+    if (x.last != null && x.last > .3) lack(x.cons, 'Consecration', 'Use your spare mana on Consecration', `You finished with ${pct(x.last)} mana. Spend it while the boss stays put.`, .8);
+    if (x.seal.up / x.seal.of < .95) { const d = sum(x.hits.filter(e => HURTS.test(e.k)).map(e => e.amt)) / Math.max(1, x.seal.up); tell(each((x.end - x.seal.up) * d), 'Keep a seal up', `You had none for ${secs(x.end - x.seal.up)}. Every swing without one loses its Holy damage.`); }
+    if (x.wrath && x.t) {
+      if (x.swaps.length < 2 && x.end > 40000) tell(null, 'Swap seals to use Unsealed Wrath', 'You have the talent but hardly ever changed seals. Swing three times under one seal, then cast another: the next swing sets off all three stored copies.');
+      else {
+        const wasted = sum(x.extra.map(v => v.n)), thin = x.swaps.filter(v => v.n < COPIES), slow = x.side.filter(v => v.n > 1);
+        if (wasted > 2) tell(each(wasted * x.dealt), 'Swap seals after the third swing', `${plural(wasted, 'swing')} stored nothing, because three copies of ${x.main} were already waiting. Cast the other seal as soon as the third swing lands.`, x.extra.map(v => v.t));
+        if (thin.length > 2 && thin.length > x.swaps.length * .3) tell(null, 'Don\'t swap seals too soon', `${thin.length} of ${x.swaps.length} swaps came before you had three copies. Each swap costs a global cooldown and mana, so get the most from it.`, thin.map(v => v.b));
+        if (slow.length > 2 && x.main === 'Seal of Command') tell(null, `Go back to ${x.main} after one swing`, `${plural(slow.length, 'time')} you stayed on the other seal for two swings or more. One is enough to set off the copies.`, slow.map(v => v.a));
+      }
+    } else earlyTip(x, tell);
+    if (x.s && x.s.lost / x.end > .08) { const hit = avg(x.hits.filter(e => e.k === 'Melee' && !e.miss).map(e => e.amt)) + sum(x.hits.filter(e => HURTS.test(e.k)).map(e => e.amt)) / Math.max(1, x.s.at.length); tell(each(x.s.lost / x.s.every * hit), 'Stay in reach', `About ${plural(Math.round(x.s.lost / x.s.every), 'swing')} went missing over ${secs(x.s.lost)}. Some of that may be the fight's mechanics. The longest was ${secs(Math.max(...x.s.out.map(o => o[1]), 0))}.`, x.s.out.sort((a, b) => b[1] - a[1]).slice(0, 5).map(o => o[0]).sort((a, b) => a - b)); }
+    if (x.crusader > 12000) tell(null, 'Get off Seal of the Crusader sooner', `You had it on for ${secs(x.crusader)}. Judge it once for the debuff, then switch to a damage seal.`);
+    if (x.favor && x.end > 45000 && !x.favor.n) tell(null, 'Use Divine Favor with Holy Shock', 'You have the talent and never pressed it. It makes the next Holy Shock a sure crit.');
+    markTip(x, tell, 'Yours'); manaTip(x, tell); return done();
+  }
+  const retLog = x => x.wrath && x.swaps.length
+    ? { title: 'Every seal', head: ['Time', 'Seal', 'Swings', 'Note'], rows: x.stints.map(v => { const n = x.s ? x.s.at.filter(t => t > v.a && t <= v.b).length : 0, m = v.k === x.main; return [clock(v.a), v.k, String(n), { t: m && n > COPIES ? `${plural(n - COPIES, 'swing')} stored nothing` : m && v.swap && n < COPIES ? 'Swapped before three copies' : !m && HURTS.test(v.k) && n > 1 ? 'One swing is enough here' : v.ran ? 'Ran out' : '', bad: m ? n > COPIES || v.swap && n < COPIES : v.ran }]; }), note: `Aim for three swings under ${x.main}, then one under the other seal.` }
+    : { title: 'Every seal', head: ['Time', 'Seal', 'Lasted', 'Note'], rows: x.stints.map(v => [clock(v.a), v.k, secs(v.b - v.a), { t: v.ran ? 'Ran out' : '', bad: v.ran }]), note: '' };
+
+  /* ======== Protection ======== */
+  const TAKEN = { 0: 'miss', 7: 'dodge', 8: 'parry', 4: 'block', 5: 'block', 2: 'crit', 15: 'crush' }, SPAN = 5000;
+  function prot(p) {
+    const x = common(p); if (!x) return null; const { has, end, hits, n, use, bandsOf } = x, taken = (p.taken || []).filter(e => e.t <= end), melee = taken.filter(e => e.melee), kinds = {};
+    for (const e of melee) { const k = e.blk > 0 && e.hit !== 2 ? 'block' : TAKEN[e.hit] || 'hit'; kinds[k] = (kinds[k] || 0) + 1; }
+    const shieldUp = bandsOf('Holy Shield'), shield = has('Holy Shield') || n('Holy Shield').length ? use('Holy Shield') : null, burnt = shieldUp.filter(([a, b]) => b - a < 9500 && b < end - 200).map(([a, b]) => b - a);
+    const fury = p.pull.length || Object.keys(p.buffs).length ? { up: x.atPull('Righteous Fury') ? end : C.length(bandsOf('Righteous Fury')), of: end } : null;
+    const lay = k => C.length(C.clip(C.union(n(k).map(c => [c.t, c.t + (k === 'Consecration' ? 8000 : 6000)])), 0, end));
+    const max = med(taken.map(e => e.max).filter(Boolean)), walls = ['Templar\'s Bulwark', 'Lay on Hands', 'Divine Shield', 'Divine Protection'].map(k => ({ k, at: n(k).map(c => c.t) }));
+    // The worst five seconds, and whether anything was up to soften them.
+    const danger = []; if (max) {
+      const pain = taken.filter(e => e.amt > 0).map((e, i, a) => { let s = 0, j = i; const by = {}; for (; j < a.length && a[j].t < e.t + SPAN; j++) { s += a[j].amt - a[j].abs; by[a[j].key] = (by[a[j].key] || 0) + a[j].amt; } return { t: e.t, took: s / max, by: Object.entries(by).sort((u, v) => v[1] - u[1])[0][0], hp: Math.min(...a.slice(i, j).map(v => v.hp ?? 1)), n: j - i }; }).sort((a, b) => b.took - a.took);
+      for (const d of pain) if (danger.length < 8 && (d.took > .5 || d.hp < .35) && !danger.some(o => Math.abs(o.t - d.t) < SPAN)) danger.push({ ...d, shield: shieldUp.some(([a, b]) => d.t >= a - 100 && d.t <= b), wall: walls.find(w => w.at.some(t => t > d.t - 8000 && t < d.t + SPAN))?.k || null, ready: has('Templar\'s Bulwark') > 0 && !walls[0].at.some(t => t <= d.t && t > d.t - cooldown('Templar\'s Bulwark', p)) });
+    }
+    const soaked = p.heals ? sum(p.heals.filter(e => e.shield && base(e.key) === 'Seal of Fury').map(e => e.amt)) : null, total = sum(taken.map(e => e.amt));
+    // Threat: Righteous Fury adds 80% to everything and 90% more on Holy damage. Holy Shield and Iron Creed add their own share.
+    const on = !fury || fury.up > end * .5, threat = sum(hits.map(e => e.amt * (on ? 1.8 : 1) * (e.k === 'Melee' ? 1 : on ? 1.9 : 1) * (e.k === 'Holy Shield' ? 1.2 : e.k === 'Holy Strike' ? 1 + .1 * has('Iron Creed') : 1)));
+    const avoided = (kinds.miss || 0) + (kinds.dodge || 0) + (kinds.parry || 0), of = melee.length;
+    return { ...x, s: swings(x), fury, sf: { up: x.sealed(/^Seal of Fury$/), of: end }, shield, shieldTime: shield ? { up: C.length(shieldUp), of: end } : null, burnt, cons: use('Consecration'), consTime: { up: lay('Consecration'), of: end }, strike: use('Holy Strike'), creed: has('Iron Creed') ? { up: lay('Holy Strike'), of: end } : null,
+      swift: has('Swift Judgement') || n('Swift Judgement').length ? use('Swift Judgement') : null, kinds, avoid: of ? { up: avoided, of } : null, block: of ? { up: kinds.block || 0, of } : null, crit: of ? { up: kinds.crit || 0, of } : null, danger: danger.sort((a, b) => a.t - b.t), walls, max, known: !!p.taken,
+      took: p.taken ? { up: total, of: end / 1000 } : null, soaked, soak: soaked != null && total ? { up: soaked, of: total } : null, tps: { up: threat, of: end / 1000 } };
+  }
+  const protRows = pack([
+    row('up', 'tps', 'Threat a second', 'An estimate from your damage, Righteous Fury and your talents. Threat from healing is left out.', { off: (m, r) => m < r.lo * .95, title: 'Make more threat', say: (m, r) => `They make about ${f0(r.med)} a second. You make ${f0(m)}.` }, f0),
+    row('up', 'took', 'Damage taken a second', 'Before what your shields absorbed. Who was tanking matters most here.', null, f0),
+    row('up', 'fury', 'Righteous Fury up', 'Nearly all your threat depends on it, and with the talent you take 12% less damage.'),
+    row('up', 'sf', 'Seal of Fury up', 'With a shield, you absorb as much as it deals.', more('Keep Seal of Fury up', time)),
+    row('use', 'shield', 'Holy Shields', 'Used, out of the most that would fit. 30% more block chance, for 10 seconds or 4 blocks.', more('Press Holy Shield more often', fits)),
+    row('up', 'shieldTime', 'Holy Shield running', 'It ends early once 4 blocks have used it up.', more('Keep Holy Shield running', time)),
+    row('use', 'strike', 'Holy Strikes', 'Used, out of the most that would fit. 6 second cooldown with Shieldsworn, otherwise 10.', more('Press Holy Strike more often', fits)),
+    row('up', 'creed', 'Iron Creed up', 'Each Holy Strike lowers your damage taken by up to 6% for 6 seconds.', more('Keep Iron Creed up', time)),
+    row('up', 'consTime', 'Consecration on the ground', 'Your best threat on several enemies. Mana sets the limit.', more('Keep Consecration down', time)),
+    JUDGE,
+    row('use', 'swift', 'Swift Judgements', 'A second Judgement every minute, free and off the global cooldown.', more('Press Swift Judgement more often', fits)),
+    row('up', 'avoid', 'Boss swings avoided', 'Missed, dodged or parried. Mostly gear and Defense.'),
+    row('up', 'block', 'Boss swings blocked', 'Redoubt and Holy Shield raise this.'),
+    row('up', 'crit', 'Boss swings that crit you', 'More Defense brings this down.'),
+    row('up', 'soak', 'Soaked by Seal of Fury', 'Out of all the damage aimed at you.'),
+    KEEP, LOW
+  ]);
+  function protTips(p, sh, x) {
+    if (!x) return []; const { tell, each, done } = teller(x), first = [];
+    if (x.fury && x.fury.up / x.fury.of < .9) first.push(['Turn on Righteous Fury', `It was up ${pct(x.fury.up / x.fury.of)} of the time. It almost doubles your threat and then adds 90% more on Holy damage.${x.has('Improved Righteous Fury') ? ` With your talent it also cuts damage taken by ${4 * x.has('Improved Righteous Fury')}%.` : ''} It lasts 30 minutes, so cast it before the pull.`]);
+    const bare = x.danger.filter(d => d.took > .5 && !d.shield && x.shield), late = x.danger.filter(d => d.took > .6 && d.ready && !d.wall);
+    if (late.length) first.push(['Save yourself with Templar\'s Bulwark', `It was ready on ${plural(late.length, 'occasion')} when you lost over 60% of your health in 5 seconds. It absorbs your whole health bar for 8 seconds and isn't on the global cooldown.`, late.map(d => d.t)]);
+    if (bare.length) first.push(['Have Holy Shield up for the big hits', `${bare.length} of your worst moments came with it down. Press it just before you expect to be hit hard.`, bare.map(d => d.t)]);
+    const lack = (u, k, title, text, slack) => { const m = missed(u, slack); if (m > 0) tell(x.pay(k) ? each(m * x.pay(k)) : null, title, `You ${used(u.n)} and about ${u.room} would fit. ${text}`); };
+    lack(x.shield, 'Holy Shield', 'Press Holy Shield whenever it\'s ready', `It blocks more hits and strikes back at each one.${x.burnt.length > 2 ? ` Its 4 blocks were used up after ${secs(avg(x.burnt))} on average, so you were often without it.` : ''}`, .85);
+    lack(x.strike, 'Holy Strike', 'Press Holy Strike whenever it\'s ready', x.has('Iron Creed') ? `It costs next to no mana and lowers your damage taken by ${2 * x.has('Iron Creed')}% for 6 seconds.` : 'It costs next to no mana.');
+    lack(x.judge, 'Judgement', 'Press Judgement the moment it\'s ready', 'It isn\'t on the global cooldown. Remember that under Seal of Fury it taunts, so hold it if another tank should have the boss.', .85);
+    lack(x.swift, 'Judgement', 'Press Swift Judgement every minute', 'It\'s free and has its own cooldown.');
+    if (x.last != null && x.last > .3) lack(x.cons, 'Consecration', 'Use your spare mana on Consecration', `You finished with ${pct(x.last)} mana.`, .8);
+    if (x.sf.up / x.sf.of < .85) tell(null, 'Keep Seal of Fury up', `It was up ${pct(x.sf.up / x.sf.of)} of the time. With a shield, every swing under it also absorbs damage for you.`);
+    earlyTip(x, tell); if (x.avoid && x.kinds.crit > 2) tell(null, 'Get more Defense', `The boss crit you ${x.kinds.crit} times in ${x.avoid.of} swings. Enough Defense stops that.`);
+    markTip(x, tell, 'Yours'); manaTip(x, tell); return [...first.map(([title, text, at]) => ({ dps: null, title, text, ...(at ? { at } : {}) })), ...done()];
+  }
+  const protLog = x => ({ title: 'Your most dangerous moments', head: ['Time', 'Lost in 5 seconds', 'Lowest health', 'Mostly from', 'What helped'], note: !x.known ? 'This log was read without damage taken.' : x.danger.length ? 'Whenever you lost half your health within 5 seconds or fell below 35%. Damage that was absorbed isn\'t counted.' : 'You never lost half your health within 5 seconds or fell below 35%.',
+    rows: x.danger.map(d => [clock(d.t), { t: pct(d.took), bad: d.took > .6 }, d.hp < 1 ? pct(d.hp) : '–', d.by, { t: [d.shield ? 'Holy Shield' : '', d.wall || ''].filter(Boolean).join(' and ') || (d.ready && d.took > .6 ? 'Nothing. Templar\'s Bulwark was ready' : 'Nothing'), bad: !d.shield && !d.wall }]) });
+
+  /* ======== Holy ======== */
+  const HEALING = {
+    'Flash of Light': { tip: 'Small, quick and cheap. Your Oath of Light adds up to 350 to each one, which about doubles it.', secs: 1.5 },
+    'Holy Light': { tip: 'Your big heal. 2.5 sec cast, a second less for 15 sec after a Holy Shock or Flash of Light crit. Oath adds up to 600.', secs: 2.5 },
+    'Holy Shock': { tip: 'Instant. 10 sec cooldown, but none when it uses up a Light\'s Vigil. Oath adds up to 600.', secs: 1.5 },
+    'Light\'s Vigil': { tip: 'Costs over 1,000 mana. Your next Holy Shock on that ally heals their whole party for about 700 each.', secs: 1.5 },
+    'Lay on Hands': { tip: 'Heals for your whole health bar and drains your mana. 20 min cooldown.', secs: 1.5 }
+  };
+  function holy(p) {
+    const x = common(p); if (!x) return null; const { has, end, own, n, use, bandsOf } = x, all = (p.heals || []).filter(e => !e.pet && e.t <= end).map(e => ({ ...e, k: base(e.key), raw: e.amt + e.over })), casts = k => n(k);
+    const spells = {}; for (const e of all) { const s = spells[e.k] ||= { n: 0, eff: 0, raw: 0, crit: 0 }; s.n++; s.eff += e.amt; s.raw += e.raw; if (e.crit) s.crit++; }
+    const eff = sum(all.map(e => e.amt)), raw = sum(all.map(e => e.raw)), spent = sum(own.filter(c => c.cost > 0).map(c => c.cost));
+
+    // Light's Vigil pays only if a Holy Shock on the same ally follows. That Holy Shock starts no cooldown.
+    const vig = casts('Light\'s Vigil'), shocks = casts('Holy Shock'), free = new Set(), lostVigil = [];
+    vig.forEach((c, i) => { const until = Math.min(c.t + 30000, vig[i + 1]?.t ?? Infinity), h = shocks.find(s => s.t > c.t && s.t <= until && (c.tid == null || s.tid === c.tid) && !free.has(s)); if (h) free.add(h); else if (c.t < end - LATE) lostVigil.push(c.t); });
+    const shock = { n: shocks.length - free.size, room: x.room(10000) };
+
+    const inf = bandsOf('Infusion of Light'), big = casts('Holy Light'), quick = big.filter(c => inf.some(([a, b]) => c.begin >= a - 100 && c.begin <= b)), infusion = big.length >= 3 && (inf.length || has('Infusion of Light')) ? { up: quick.length, of: big.length } : null;
+    const favor = has('Divine Favor') || n('Divine Favor').length ? use('Divine Favor') : null, onFlash = n('Divine Favor').filter(c => own.find(o => o.t > c.t && /^(Flash of Light|Holy Light|Holy Shock)$/.test(o.k))?.k === 'Flash of Light').map(c => c.t);
+
+    // Who carries your Oath: from the auras at the pull, or a cast during the fight, or the one ally whose Flash of Light is far bigger.
+    const got = {}; for (const e of all) if (HEALS.test(e.k)) { const g = got[e.tid] ||= { id: e.tid, name: e.target, n: 0, raw: 0, eff: 0, flash: [] }; g.n += e.k === 'Light\'s Vigil' ? 0 : 1; g.raw += e.raw; g.eff += e.amt; if (e.k === 'Flash of Light' && !e.crit) g.flash.push(e.raw); }
+    const people = Object.values(got).sort((a, b) => b.eff - a.eff), cast = n('Oath of Light').pop(), given = p.given.find(g => base(g.key) === 'Oath of Light'), fl = people.filter(g => g.flash.length >= 3).map(g => ({ g, v: med(g.flash) })).sort((a, b) => b.v - a.v), guess = fl.length > 1 && fl[0].v > fl[1].v * 1.25 ? fl[0].g : null;
+    const oath = cast?.tid ? { id: cast.tid, name: cast.target } : given ? { id: given.to, name: given.name } : guess ? { id: guess.id, name: guess.name, guess: true } : null, directed = sum(people.map(g => g.n)), most = [...people].sort((a, b) => b.n - a.n)[0] || null, sure = !!(p.given.length || cast);
+
+    // Pauses while people were getting hurt.
+    const list = p.hurt ? R.timeline(p).on.filter(c => c.begin <= end) : [], rate = p.hurt ? sum(p.hurt) / Math.max(1, p.dur / 1000) : 0, idle = []; let at = 0;
+    if (p.hurt) for (const c of [...list, { begin: end, end }]) { const len = Math.min(c.begin, end) - at; if (len >= 1500 && at < end - 3000) { const s = sum(p.hurt.slice(Math.max(0, Math.floor(at / 1000) - 1), Math.ceil((at + len) / 1000))); if (s >= rate * .5 * (len / 1000 + 1)) idle.push({ t: at, len, took: s }); } at = Math.max(at, c.end); }
+    const doing = t => { const c = own.filter(c => c.begin <= t).pop(); return !c || t - Math.max(c.t, c.begin) > 2000 ? 'Nothing' : `${c.k}${c.target ? ' on ' + c.target : ''}`; };
+    const fallen = (p.fallen || []).filter(f => f.t <= end).map(f => ({ ...f, doing: doing(f.t) })), stopped = (p.stopped || []).filter(c => /^(Flash of Light|Holy Light)/.test(c.key) && c.begin <= end).length;
+    return { ...x, spells, eff, raw, over: raw ? { up: raw - eff, of: raw } : null, per: spent ? { up: eff, of: spent } : null, shock, vigil: vig.length ? { n: free.size, room: vig.length } : null, lostVigil, infusion, slow: big.filter(c => !quick.includes(c)).map(c => c.begin), favor, onFlash, oath, sure, people, most, onOath: oath && directed ? { up: got[oath.id]?.n || 0, of: directed } : null,
+      idle, wait: p.hurt ? { up: sum(idle.map(i => i.len)), of: end } : null, fallen, lay: n('Lay on Hands').length, stops: { up: stopped, of: end / 60000 }, left: x.last != null ? { up: x.last, of: 1 } : null, healed: all.length > 0 };
+  }
+  const holyRows = pack([
+    row('up', 'over', 'Overhealing', 'Healing nobody needed. Some is normal, because boss damage is hard to time. Stopping a cast costs nothing.', less('Overheal less')),
+    row('up', 'per', 'Healing for each point of mana', 'Only healing that was needed, with every spell you cast counted.', { off: (m, r) => m < r.lo * .95, title: 'Get more healing from your mana', say: (m, r) => `They get ${f1(r.med)} for each point. You get ${f1(m)}.` }, f1),
+    row('use', 'shock', 'Holy Shocks', 'Used, out of the most that would fit. The free ones after a Light\'s Vigil aren\'t counted here.', more('Press Holy Shock more often', fits)),
+    row('use', 'vigil', 'Light\'s Vigils that paid off', 'A vigil does nothing until you Holy Shock the same ally within 30 seconds.'),
+    row('up', 'infusion', 'Holy Lights sped up by Infusion of Light', 'A Holy Shock or Flash of Light crit makes Holy Light a second faster for 15 seconds.', more('Cast Holy Light after a crit', ' of them')),
+    row('use', 'favor', 'Divine Favors', 'Used, out of the most that would fit. A sure crit, best spent on Holy Light or Holy Shock.', more('Press Divine Favor more often', fits)),
+    row('up', 'onOath', 'Heals on your Oath of Light target', 'Out of all the heals you aimed. Flash of Light and Holy Light do far more on them for the same mana.'),
+    row('up', 'wait', 'Not casting while the raid was hurt', 'Pauses of 1.5 seconds or more, while the raid was taking at least half its usual damage.', less('Keep casting while the raid is hurt', time)),
+    row('up', 'stops', 'Heals you stopped, a minute', 'Not a mistake. Stopping a heal nobody needs saves its mana.', null, f1),
+    row('up', 'left', 'Mana left at the end', 'A lot left over means you could have used bigger heals.'),
+    KEEP, LOW
+  ]);
+  function holyTips(p, sh, x) {
+    if (!x) return []; const out = [], tell = (dps, title, text, at) => out.push({ dps: null, title, text, ...(at?.length ? { at } : {}) });
+    if (!x.healed) tell(0, 'No healing in this log', p.heals ? 'The log shows no heals from you in this fight.' : 'This comparison was saved without healing. Load the two logs again to see it.');
+    if (x.fallen.length && !x.lay && x.end > 30000) tell(0, 'Remember Lay on Hands', `${plural(x.fallen.length, 'player')} died and you never used it. It heals someone for your whole health bar, instantly.`, x.fallen.map(f => f.t));
+    if (x.idle.length && x.wait.up / x.wait.of > .06) tell(0, 'Keep casting while the raid is hurt', `You cast nothing for ${secs(x.wait.up)} in all while damage was coming in. Start a heal early and stop it if it isn't needed.`, [...x.idle].sort((a, b) => b.len - a.len).slice(0, 5).map(i => i.t).sort((a, b) => a - b));
+    if (x.shock.n / x.shock.room < .5 && (x.has('Holy Shock') || x.shock.n)) tell(0, 'Press Holy Shock more often', `You ${used(x.shock.n)} on cooldown and about ${x.shock.room} would fit. It's instant, and a crit speeds up your next Holy Lights.`);
+    if (x.lostVigil.length) tell(0, 'Follow Light\'s Vigil with Holy Shock', `${plural(x.lostVigil.length, 'vigil')} ran out unused. Each one costs over 1,000 mana and does nothing until you Holy Shock that ally.`, x.lostVigil);
+    if (x.slow.length > 2 && x.infusion && x.infusion.up / x.infusion.of < .6) tell(0, 'Cast Holy Light after a crit', `${x.slow.length} of ${x.infusion.of} Holy Lights took the full cast time. Use Holy Shock first when it's ready: if it crits, Holy Light is a second faster for 15 seconds.`, x.slow);
+    const top = x.most; if (x.has('Oath of Light') && x.sure && !x.oath) tell(0, 'Swear your Oath of Light', 'Nobody carried it. It adds up to 350 to every Flash of Light and 600 to Holy Light and Holy Shock on one ally, for an hour. It\'s free.');
+    else if (x.oath && top && top.id !== x.oath.id && x.onOath && top.n > x.onOath.up * 1.4) tell(0, `Swear your Oath to ${top.name}`, `They got ${pct(top.n / x.onOath.of)} of your heals. ${x.oath.name}, who ${x.oath.guess ? 'seems to have had' : 'had'} your Oath, got ${pct(x.onOath.up / x.onOath.of)}.`);
+    for (const [k, s] of Object.entries(x.spells)) if (/^(Flash of Light|Holy Light)$/.test(k) && s.n >= 5 && 1 - s.eff / s.raw > .5) tell(0, `Stop more ${k} casts before they land`, `${pct(1 - s.eff / s.raw)} of its healing was wasted.${k === 'Holy Light' ? ' When someone is only a little hurt, Flash of Light costs a fifth as much.' : ''}`);
+    if (x.favor && x.end > 45000 && x.favor.n < Math.max(1, Math.floor(x.favor.room * .75))) tell(0, 'Press Divine Favor more often', `You ${used(x.favor.n)} and ${x.favor.room} would fit. Its sure crit also returns most of the heal's mana with Illumination.`);
+    if (x.onFlash.length) tell(0, 'Save Divine Favor for a big heal', `${plural(x.onFlash.length, 'Divine Favor')} went into a Flash of Light. Use Holy Light or Holy Shock next.`, x.onFlash);
+    if (x.left && x.left.up > .35 && x.end > 60000 && x.fallen.length) tell(0, 'Use more of your mana', `You finished with ${pct(x.left.up)}, and people died. That was enough for more Holy Lights or a Light's Vigil.`);
+    if (x.raid < 1 && x.end > 40000) tell(0, 'Judge Light or Wisdom on the boss', 'Nobody kept a judgement up for long. It gives everyone hitting the boss health or mana, lasts 40 seconds and is off the global cooldown.');
+    manaTip(x, tell); return out;
+  }
+  const holyLogs = x => [
+    { title: 'Who you healed', head: ['Player', 'Share of your healing', 'Overhealing'], note: x.oath ? `${x.oath.name} ${x.oath.guess ? 'seems to have carried' : 'carried'} your Oath of Light.` : '', rows: x.people.slice(0, 10).map(g => [g.name + (g.id === x.oath?.id ? ' (Oath of Light)' : ''), pct(g.eff / Math.max(1, sum(x.people.map(q => q.eff)))), pct(1 - g.eff / Math.max(1, g.raw))]) },
+    ...(x.fallen.length ? [{ title: 'When someone died', head: ['Time', 'Who', 'Damage in their last 5 seconds', 'What you were doing'], note: 'Many deaths can\'t be healed. Look for the ones that built up slowly.', rows: x.fallen.slice(0, 15).map(f => [clock(f.t), f.name, f.took ? `${f0(f.took)}${f.max ? `, ${pct(f.took / f.max)} of their health` : ''} in ${plural(f.hits, 'hit')}` : '–', { t: f.doing, bad: f.doing === 'Nothing' }]) }] : [])
+  ];
+  function holySheet(p) {
+    if (!p.heals) return null; const out = {}, eff = {};
+    for (const [k, s] of Object.entries(HEALING)) {
+      const c = p.casts.filter(v => !v.pet && base(v.key) === k), h = p.heals.filter(e => !e.pet && base(e.key) === k), good = sum(h.map(e => e.amt)), over = sum(h.map(e => e.over)), pay = priceOf(p, k), busy = c.length ? avg(c.map(v => Math.max(1500, v.t - v.begin))) / 1000 : null;
+      out[k] = { casts: c.length, hit: med(h.filter(e => !e.crit).map(e => e.amt + e.over)), crit: h.length ? h.filter(e => e.crit).length / h.length : null, over: good + over ? over / (good + over) : null, each: c.length ? good / c.length : null, mana: pay, perMana: c.length && pay ? good / c.length / pay : null, perSec: busy ? good / c.length / busy : null };
+    }
+    return { rows: out, talents: talents(p.tree) };
+  }
+
+  const SPECS = {
+    Retribution: { ...shared, ...sheets, ...retRows, id: 'Paladin Retribution', role: 'dps', tab: 'Seals and strikes', play: ret, advice: retTips, log: retLog,
+      intro: 'Retribution has only a few buttons, so what matters is that none of them ever sits ready, that you\'re always swinging, and that a seal is always up. Pauses with nothing ready are part of the rotation. This covers the whole fight.' },
+    Protection: { ...shared, ...sheets, ...protRows, id: 'Paladin Protection', role: 'tank', tab: 'Tanking', play: prot, advice: protTips, log: protLog,
+      intro: 'A tank has two jobs: hold the boss and stay alive. Threat comes from Holy damage under Righteous Fury. Staying alive comes from Holy Shield, Seal of Fury, Holy Strike and having something ready for the worst moments. This covers the whole fight.' },
+    Holy: { ...shared, ...holyRows, id: 'Paladin Holy', role: 'heal', heal: true, tab: 'Healing', cost: 'Mana', SPELLS: HEALING, play: holy, advice: holyTips, log: x => holyLogs(x)[0], logs: holyLogs, sheet: holySheet,
+      intro: 'A healer can\'t be judged by the healing number alone, because it depends on who got hurt and who else was healing. This looks at what was yours to control: wasted healing, mana, cooldowns, and whether you were casting when people were hurt. It covers the whole fight.',
+      footnote: 'A normal heal is before overhealing and without crits. The rest counts only healing that was needed. Mana is what the log says each cast cost, with your talents taken off and Illumination\'s refunds left out.' }
+  };
+  return { SPECS, specOf, of: p => SPECS[specOf(p)] };
+})();
+if (typeof module !== 'undefined') module.exports = Paladin;
+
 /* classes.js: which class has its own review. A class's checks are only used when both players are that class. No page code.
-   Each module gives: cls, tab (its tab's name), T, FOR, textOf, talents(tree), SPELLS, cost (Mana or Energy), sheet(p), play(p), add([plays]), rows, slim(play), intro, log(play), advice(p, sheet, play). */
+   Each module gives: id (defaults to cls), cls, tab (its tab's name), T, FOR, textOf, talents(tree), SPELLS, cost (Mana or Energy), sheet(p), play(p), add([plays]), rows, slim(play), intro, log(play), advice(p, sheet, play). */
 const Classes = (() => {
-  const ALL = {}, H = typeof Hunter !== 'undefined' ? Hunter : require('./hunter.js'), R = typeof Rogue !== 'undefined' ? Rogue : require('./rogue.js');
-  for (const m of [H, R]) ALL[m.cls] = m;
-  const of = p => ALL[p?.cls] || null;
-  return { ALL, of, both: (p, q) => p && q && p.cls === q.cls ? of(p) : null };
+  const ALL = {}, H = typeof Hunter !== 'undefined' ? Hunter : require('./hunter.js'), R = typeof Rogue !== 'undefined' ? Rogue : require('./rogue.js'), P = typeof Paladin !== 'undefined' ? Paladin : require('./paladin.js');
+  for (const m of [H, R, ...Object.values(P.SPECS)]) ALL[m.id || m.cls] = m;
+  // Paladins have one review per spec, because a healer, a tank and a damage dealer have nothing in common to judge.
+  const of = p => p?.cls === 'Paladin' ? P.of(p) : ALL[p?.cls] || null;
+  return { ALL, of, both: (p, q) => { const m = p && q && p.cls === q.cls ? of(p) : null; return m && m === of(q) ? m : null; } };
 })();
 if (typeof module !== 'undefined') module.exports = Classes;
 
@@ -1508,35 +1938,35 @@ if (typeof module !== 'undefined') module.exports = Classes;
 const Whole = (() => {
   const C = typeof Core !== 'undefined' ? Core : require('./core.js'), R = typeof Rotation !== 'undefined' ? Rotation : require('./rotation.js'), CL = typeof Classes !== 'undefined' ? Classes : require('./classes.js');
   const DROP = new Set(['fight', 'isAoE', 'versatility', 'avoidance', 'itemLevel', 'mapID', 'facing', 'spellPower', 'armor', 'absorb']);   // nothing here uses these
-  const slim = l => l && l.map(e => { const o = {}; for (const k in e) if (!DROP.has(k)) o[k] = e[k]; return o; });
+  const slim = (l, keep) => l && l.map(e => { const o = {}; for (const k in e) if (!DROP.has(k) || k === keep && e[k]) o[k] = e[k]; return o; });
 
   // Both players' data for one fight, with what they share stored once. unpack turns it back into two ordinary logs.
   function pack([a, b]) {
-    const both = (x, y, id) => [...new Map([...x, ...y].map(e => [e[id], e])).values()], side = r => ({ playerId: r.playerId, spec: r.spec, details: r.details, buffs: r.buffs, info: r.info, casts: slim(r.casts), damage: slim(r.damage), taken: slim(r.taken) });
+    const both = (x, y, id) => [...new Map([...x, ...y].map(e => [e[id], e])).values()], side = r => ({ playerId: r.playerId, spec: r.spec, details: r.details, buffs: r.buffs, info: r.info, casts: slim(r.casts, 'spellPower'), damage: slim(r.damage), taken: slim(r.taken), ...(r.heals ? { heals: slim(r.heals), hurt: r.hurt, given: r.given, fallen: r.fallen } : {}) });
     return { report: { ...a.report, masterData: { abilities: both(a.report.masterData.abilities, b.report.masterData.abilities, 'gameID'), actors: both(a.report.masterData.actors, b.report.masterData.actors, 'id') } }, fight: a.fight, deaths: a.deaths, debuffs: slim(a.debuffs), foes: slim(a.foes), sides: [side(a), side(b)] };
   }
   const unpack = ({ sides, ...shared }) => sides.map(s => ({ ...shared, ...s }));
 
   const CAUSES = ['use', 'size', 'crit', 'land'];
   function summary(items) {
-    const rows = [], tot = { use: 0, size: 0, crit: 0, land: 0 }, ab = {}, hab = [new Map(), new Map()], crits = [{ n: 0, c: 0 }, { n: 0, c: 0 }], failed = [], wv = [[], []], tips = new Map(); let mod = null, span = 0, idle = [0, 0], dmg = [0, 0];
+    const rows = [], tot = { use: 0, size: 0, crit: 0, land: 0 }, ab = {}, hab = [new Map(), new Map()], crits = [{ n: 0, c: 0 }, { n: 0, c: 0 }], failed = [], wv = [[], []], tips = new Map(); let mod = null, by = null, over = [0, 0], span = 0, idle = [0, 0], dmg = [0, 0];
     for (const it of items) {
-      let P, Q, a, b, ex, rot; try { [P, Q] = unpack(it).map(C.normalize); a = C.measure(P, 0, P.dur); b = C.measure(Q, 0, Q.dur); ex = C.explain(a, b); rot = R.both(P, Q); } catch (e) { failed.push(it.fight?.name || 'a fight'); continue; }
+      let P, Q, a, b, ex, rot; try { [P, Q] = unpack(it).map(C.normalize); by ||= C.byOf(P, Q); a = C.measure(P, 0, P.dur, by); b = C.measure(Q, 0, Q.dur, by); ex = C.explain(a, b); rot = R.both(P, Q); } catch (e) { failed.push(it.fight?.name || 'a fight'); continue; }
       const s = P.dur / 1000, died = [P, Q].map(p => p.deaths[0] ?? null); rows.push({ id: P.fightId, boss: P.boss, kill: P.kill, dur: P.dur, you: a.dps, them: b.dps, crit: [a.crit, b.crit], died });
-      const H = CL.both(P, Q); if (H) mod = H; if (H) [P, Q].forEach((p, i) => { const w = H.play(p); wv[i].push(w); if (i) return; for (const t of H.advice(p, H.sheet(p), w)) { const id = t.title.replace(/ for .*/, ''), o = tips.get(id); if (o) { o.n++; o.total += (t.dps || 0) * s; o.scored ||= t.dps != null; } else tips.set(id, { title: id, n: 1, total: (t.dps || 0) * s, scored: t.dps != null }); } });
+      const H = CL.both(P, Q); if (H) mod ||= H; if (H && H === mod) [P, Q].forEach((p, i) => { const w = H.play(p); wv[i].push(w); if (i) return; for (const t of H.advice(p, H.sheet(p), w)) { const id = t.title.replace(/ for .*/, ''), o = tips.get(id); if (o) { o.n++; o.total += (t.dps || 0) * s; o.scored ||= t.dps != null; } else tips.set(id, { title: id, n: 1, total: (t.dps || 0) * s, scored: t.dps != null }); } });
       span += s; for (const k of CAUSES) tot[k] += ex.tot[k] * s;
       for (const r of ex.rows) { const x = ab[r.key] ||= { key: r.key, gap: 0, you: 0, them: 0, use: 0, size: 0, crit: 0, land: 0 }; for (const k of ['gap', 'you', 'them', ...CAUSES]) x[k] += r[k] * s; }
       [[a, rot.a, P], [b, rot.b, Q]].forEach(([m, r, p], i) => {
-        crits[i].n += m.critN; crits[i].c += (m.crit || 0) * m.critN; idle[i] += m.idleShare * s; dmg[i] += m.dps * s;
+        crits[i].n += m.critN; crits[i].c += (m.crit || 0) * m.critN; idle[i] += m.idleShare * s; dmg[i] += m.dps * s; over[i] += m.over * s;
         for (const h of R.habits(R.totals(r, 0, p.dur).list)) { const o = hab[i].get(h.id); if (!o) hab[i].set(h.id, { ...h, fights: 1 }); else { o.cost += h.cost; o.n += h.n; o.total += h.total; o.missedAll += h.missedAll; o.lostAll += h.lostAll; o.buildsAll += h.buildsAll; o.ran += h.ran; o.could += h.could; o.fights++; } }
       });
     }
     if (!span) return { rows, failed, span: 0 };
     for (const k of CAUSES) tot[k] /= span; for (const x of Object.values(ab)) for (const k of ['gap', 'you', 'them', ...CAUSES]) x[k] /= span;
     const [x, y] = crits.map(c => ({ critN: c.n, crit: c.n ? c.c / c.n : 0 })), list = m => [...m.values()].map(h => ({ ...h, dps: h.cost / span })).sort((p, q) => q.cost - p.cost);
-    return { rows, failed, span, tot, dps: dmg.map(d => d / span), idle: idle.map(v => v / span), crit: [x, y], luck: C.critLuck(x, y), abilities: Object.values(ab).sort((p, q) => p.gap - q.gap), habits: hab.map(list), cls: mod?.cls || null, play: wv.map(l => mod ? mod.add(l) : null), tips: [...tips.values()].map(t => ({ ...t, dps: t.scored ? t.total / span : null })).sort((p, q) => (q.dps ?? -1) - (p.dps ?? -1) || q.n - p.n) };
+    return { rows, failed, span, by, over: over.map(v => v / span), tot, dps: dmg.map(d => d / span), idle: idle.map(v => v / span), crit: [x, y], luck: C.critLuck(x, y), abilities: Object.values(ab).sort((p, q) => p.gap - q.gap), habits: hab.map(list), cls: mod?.cls || null, mod: mod ? mod.id || mod.cls : null, play: wv.map(l => mod ? mod.add(l) : null), tips: [...tips.values()].map(t => ({ ...t, dps: t.scored ? t.total / span : null })).sort((p, q) => (q.dps ?? -1) - (p.dps ?? -1) || q.n - p.n) };
   }
-  const trim = r => ({ ...r, casts: slim(r.casts), damage: slim(r.damage), debuffs: slim(r.debuffs) });
+  const trim = r => ({ ...r, casts: slim(r.casts, 'spellPower'), damage: slim(r.damage), debuffs: slim(r.debuffs), ...(r.taken ? { taken: slim(r.taken) } : {}), ...(r.heals ? { heals: slim(r.heals) } : {}) });
   return { pack, unpack, trim, summary };
 })();
 if (typeof module !== 'undefined') module.exports = Whole;
@@ -1862,7 +2292,7 @@ const Api = (() => {
       fights(killType: Encounters) { id name encounterID difficulty size kill startTime endTime fightPercentage inProgress
         phaseTransitions { id startTime } enemyNPCs { id gameID instanceCount } }
       masterData { abilities { gameID name icon type } actors { id gameID name type subType petOwner } } } } }`,
-    Roster: `query Roster($code: String!, $fight: Int!) { reportData { report(code: $code) { table(dataType: DamageDone, fightIDs: [$fight]) } } }`,
+    Roster: `query Roster($code: String!, $fight: Int!) { reportData { report(code: $code) { table(dataType: DamageDone, fightIDs: [$fight]) healing: table(dataType: Healing, fightIDs: [$fight]) } } }`,
     Player: `query Player($code: String!, $fight: Int!, $player: Int!) { reportData { report(code: $code) {
       details: playerDetails(fightIDs: [$fight], includeCombatantInfo: true)
       buffs: table(dataType: Buffs, fightIDs: [$fight], sourceID: $player)
@@ -1880,12 +2310,14 @@ const Api = (() => {
       masterData { abilities { gameID name icon type } actors { id gameID name type subType petOwner } } } } }`,
     Peek: `query Peek($code: String!, $fight: Int!) { rateLimitData { limitPerHour pointsSpentThisHour pointsResetIn } reportData { report(code: $code) {
       details: playerDetails(fightIDs: [$fight], includeCombatantInfo: true) } } }`,
-    Top: `query Top($code: String!, $fight: Int!, $player: Int!) { rateLimitData { limitPerHour pointsSpentThisHour pointsResetIn } reportData { report(code: $code) {
+    Top: `query Top($code: String!, $fight: Int!, $player: Int!, $heal: Boolean!, $tank: Boolean!) { rateLimitData { limitPerHour pointsSpentThisHour pointsResetIn } reportData { report(code: $code) {
       details: playerDetails(fightIDs: [$fight], includeCombatantInfo: true)
       buffs: table(dataType: Buffs, fightIDs: [$fight], sourceID: $player)
       info: events(dataType: CombatantInfo, fightIDs: [$fight], sourceID: $player, limit: 100) { data }
       casts: events(dataType: Casts, fightIDs: [$fight], sourceID: $player, limit: 10000) { data nextPageTimestamp }
-      damage: events(dataType: DamageDone, fightIDs: [$fight], sourceID: $player, limit: 10000) { data nextPageTimestamp } } } }`
+      damage: events(dataType: DamageDone, fightIDs: [$fight], sourceID: $player, limit: 10000) { data nextPageTimestamp }
+      heals: events(dataType: Healing, fightIDs: [$fight], sourceID: $player, limit: 10000) @include(if: $heal) { data nextPageTimestamp }
+      taken: events(dataType: DamageTaken, fightIDs: [$fight], targetID: $player, includeResources: true, limit: 10000) @include(if: $tank) { data } } } }`
   };
   let allowance = null;                                   // what Warcraft Logs last said about this hour's points
   const left = () => { if (!allowance) return null; const resetMs = allowance.until - Date.now(); return resetMs <= 0 ? null : { frac: 1 - allowance.spent / allowance.limit, resetMs, ...allowance }; };
@@ -1949,31 +2381,47 @@ const Api = (() => {
   async function roster(code, fight, rep) {
     const r = await get('Roster', { code, fight: fight.id }), sec = (fight.endTime - fight.startTime) / 1000;
     const known = new Map(rep.masterData.actors.map(a => [a.id, a]));
-    return (r.table?.data?.entries || []).filter(e => known.get(e.id)?.type === 'Player')
-      .map(e => ({ id: e.id, name: e.name, cls: e.type, spec: (e.icon || '').split('-')[1] || '', dps: e.total / sec })).sort((a, b) => b.dps - a.dps);
+    const l = x => (x?.data?.entries || []).filter(e => known.get(e.id)?.type === 'Player'), all = new Map(), heal = new Map(l(r.healing).map(e => [e.id, e.total / sec]));
+    for (const e of [...l(r.table), ...l(r.healing).map(e => ({ ...e, total: 0 }))]) if (!all.has(e.id)) {              // a healer who hit nothing is only in the second list
+      const spec = (e.icon || '').split('-')[1] || ''; all.set(e.id, { id: e.id, name: e.name, cls: e.type, spec, dps: e.total / sec, hps: heal.get(e.id) || 0, role: Core.roleOf(e.type, spec) });
+    }
+    return [...all.values()].sort((a, b) => b.dps - a.dps);
   }
-  // lite: leave out what the enemies and the rest of the raid did.
+  // What the whole raid went through, kept small: damage taken each second, and what the dead took in their last 5 seconds.
+  function raidPain(l, fight, deaths, me) {
+    const hurt = Array(Math.ceil((fight.endTime - fight.startTime) / 1000) + 1).fill(0), amt = e => (e.amount || 0) + (e.absorbed || 0);
+    for (const e of l) { const s = Math.floor((e.timestamp - fight.startTime) / 1000); if (s >= 0 && s < hurt.length) hurt[s] += amt(e); }
+    const fallen = deaths.filter(d => d.targetID !== me && (!d.type || d.type === 'death')).slice(0, 40).map(d => { const last = l.filter(e => e.targetID === d.targetID && e.timestamp <= d.timestamp + 50 && e.timestamp > d.timestamp - 5000); return { t: d.timestamp, id: d.targetID, took: last.reduce((s, e) => s + amt(e), 0), max: Math.max(0, ...last.map(e => e.resourceActor === 2 ? e.maxHitPoints || 0 : 0)), hits: last.length }; });
+    return { hurt, fallen };
+  }
+  // lite: leave out what the enemies and the rest of the raid did, unless it's a healer's or a tank's log.
   async function player(code, rep, fight, who, lite) {
-    const none = Promise.resolve(null), [p, casts, damage, debuffs, foes, taken] = await Promise.all([
+    // Paladins of every kind heal or absorb. Other classes' healing is only read for healers.
+    const role = Core.roleOf(who.cls, who.spec), heals = role === 'heal' || who.cls === 'Paladin', none = Promise.resolve(null); let raid = null;
+    const [p, casts, damage, debuffs, foes, taken, heal, info] = await Promise.all([
       get('Player', { code, fight: fight.id, player: who.id }),
       events(code, fight, 'Casts', { player: who.id, res: true }),
       events(code, fight, 'DamageDone', { player: who.id, res: true }),
       events(code, fight, 'Debuffs', { side: 'Enemies' }),
       // What was going on around you. The comparison still works without these two.
       lite ? none : events(code, fight, 'Casts', { side: 'Enemies', res: true }).catch(() => null),
-      lite ? none : events(code, fight, 'DamageTaken', { side: 'Friendlies', res: true }).then(l => l.filter(e => e.targetID === who.id)).catch(() => null)
+      lite && role === 'dps' ? none : events(code, fight, 'DamageTaken', { side: 'Friendlies', res: true }).then(l => { raid = l; return l.filter(e => e.targetID === who.id); }).catch(() => null),
+      heals ? events(code, fight, 'Healing', { player: who.id, res: true }).catch(() => null) : none,
+      role === 'heal' ? events(code, fight, 'CombatantInfo', {}).catch(() => null) : none                       // to see who carries this healer's buffs
     ]);
+    const extra = !heals ? {} : { heals: heal, ...(role === 'heal' && raid ? raidPain(raid, fight, p.deaths?.data || [], who.id) : {}), given: (info || []).filter(e => e.sourceID !== who.id).flatMap(e => (e.auras || []).filter(a => a.source === who.id).map(a => ({ to: e.sourceID, ability: a.ability, key: a.name }))) }; raid = null;
     // Keep only the names this player's events need, so a saved comparison stays small.
     const ab = new Set(), ac = new Set([who.id, ...(fight.enemyNPCs || []).map(n => n.id)]);
     const bosses = new Set(rep.masterData.actors.filter(a => a.subType === 'Boss').map(a => a.id));
     const deb = debuffs.filter(e => !bosses.size || bosses.has(e.targetID) || !(fight.enemyNPCs || []).some(n => bosses.has(n.id)));
-    for (const e of [...casts, ...damage, ...deb, ...(foes || []), ...(taken || [])]) { ab.add(e.abilityGameID); ac.add(e.sourceID); ac.add(e.targetID); }
+    for (const g of extra.given || []) { ab.add(g.ability); ac.add(g.to); } for (const f of extra.fallen || []) ac.add(f.id);
+    for (const e of [...casts, ...damage, ...deb, ...(foes || []), ...(taken || []), ...(extra.heals || [])]) { ab.add(e.abilityGameID); ac.add(e.sourceID); ac.add(e.targetID); }
     for (const a of p.info?.data?.[0]?.auras || []) ab.add(a.ability);
     return {
       report: { code: rep.code, title: rep.title, startTime: rep.startTime, phases: rep.phases,
         masterData: { abilities: rep.masterData.abilities.filter(a => ab.has(a.gameID)), actors: rep.masterData.actors.filter(a => ac.has(a.id)) } },
       fight, playerId: who.id, spec: who.spec, details: Core.findDetails(p.details, who.id), buffs: p.buffs, info: p.info?.data || [], deaths: p.deaths?.data || [],
-      casts, damage, debuffs: deb, foes, taken
+      casts, damage, debuffs: deb, foes, taken, ...extra
     };
   }
   /* ---- baselines ---- */
@@ -1993,7 +2441,7 @@ const Api = (() => {
   // Everything one ranked player did, for the file Claude studies.
   async function topFull(e, job) {
     const rep = await report(e.code), fight = rep.fights.find(f => f.id === e.fight); if (!fight) throw new Error('That fight is missing.');
-    const l = (await roster(e.code, fight, rep)).filter(x => x.cls === job.cls), who = l.filter(x => x.name === e.name), same = who.length ? who : l.filter(x => Math.abs(x.dps - e.amount) < e.amount * .02); if (same.length !== 1) throw new Error('Couldn\'t tell which player this is.');
+    const l = (await roster(e.code, fight, rep)).filter(x => x.cls === job.cls), who = l.filter(x => x.name === e.name), num = x => job.metric === 'hps' ? x.hps : x.dps, same = who.length ? who : l.filter(x => Math.abs(num(x) - e.amount) < e.amount * .02); if (same.length !== 1) throw new Error('Couldn\'t tell which player this is.');
     try { return await player(e.code, rep, fight, { ...same[0], spec: job.spec }, true); } finally { forget(e.code, fight.id); cache.delete('Report' + JSON.stringify({ code: e.code })); }
   }
   async function topLog(e, job) {
@@ -2001,12 +2449,12 @@ const Api = (() => {
     let who = rep.masterData.actors.filter(a => a.type === 'Player' && a.name === e.name);
     if (who.length !== 1) {                                 // hidden or shared name: find the player with the ranked spec and number
       const sec = (fight.endTime - fight.startTime) / 1000, t = await ask('Roster', { code: e.code, fight: e.fight });
-      who = (t.table?.data?.entries || []).filter(x => x.type === job.cls && Math.abs(x.total / sec - e.amount) < e.amount * .02);
+      who = ((job.metric === 'hps' ? t.healing : t.table)?.data?.entries || []).filter(x => x.type === job.cls && Math.abs(x.total / sec - e.amount) < e.amount * .02);
       if (who.length !== 1) throw new Error('Couldn\'t tell which player this is.');
     }
-    const d = await ask('Top', { code: e.code, fight: e.fight, player: who[0].id });
-    if (d.casts?.nextPageTimestamp || d.damage?.nextPageTimestamp || !d.casts?.data?.length) throw new Error('Incomplete log.');
-    const p = Core.normalize({ report: rep, fight, playerId: who[0].id, spec: job.spec, details: Core.findDetails(d.details, who[0].id), buffs: d.buffs, info: d.info?.data || [], deaths: [], casts: d.casts.data, damage: d.damage?.data || [], debuffs: [] });
+    const role = Core.roleOf(job.cls, job.spec), d = await ask('Top', { code: e.code, fight: e.fight, player: who[0].id, heal: role === 'heal' || job.cls === 'Paladin', tank: role === 'tank' });
+    if (d.casts?.nextPageTimestamp || d.damage?.nextPageTimestamp || d.heals?.nextPageTimestamp || !d.casts?.data?.length) throw new Error('Incomplete log.');
+    const p = Core.normalize({ report: rep, fight, playerId: who[0].id, spec: job.spec, details: Core.findDetails(d.details, who[0].id), buffs: d.buffs, info: d.info?.data || [], deaths: [], casts: d.casts.data, damage: d.damage?.data || [], debuffs: [], ...(d.heals ? { heals: d.heals.data || [] } : {}), ...(d.taken?.data?.length ? { taken: d.taken.data.filter(x => x.targetID === who[0].id) } : {}) });
     return { sum: Base.summarize(p, e.amount), icons: p.icons };
   }
   const peek = async (code, fight, who) => Match.read((await get('Peek', { code, fight })).details, who);
@@ -2125,7 +2573,7 @@ function showPlayers(i, old) {
   const you = S.roster[0].find(p => p.id == $('p-0').value);
   if (!i) pick ||= list.find(p => p.name === name);
   else if (you) { const ok = p => p.cls === you.cls && !(S.reps[0].code === S.reps[1].code && p.id === you.id); if (!pick || (!links[1].source && pick.cls !== you.cls)) pick = list.find(p => ok(p) && p.spec === you.spec) || list.find(ok) || pick; }
-  fill($('p-' + i), list.map(p => [p.id, `${p.name}, ${p.spec} ${p.cls}, ${f0(p.dps)} DPS`]), (pick || list[0])?.id);
+  fill($('p-' + i), list.map(p => [p.id, `${p.name}, ${p.spec} ${p.cls}, ${rateOf(p)}`]), (pick || list[0])?.id);
   if (!i) note(); canAll();
 }
 // Every boss needs both of you in the same report.
@@ -2155,9 +2603,15 @@ function show(raw) {
 }
 
 /* ---------- results ---------- */
+// Healers are compared by healing and everyone else by damage, so the page needs both sets of words.
+const TALK = {
+  dmg: { rate: 'DPS', noun: 'damage', Noun: 'Damage', one: 'hit', causes: [['use', 'Number of attacks'], ['size', 'Size of each hit'], ['crit', 'Crit'], ['land', 'Misses and dodges']], heads: ['Attacks', 'Hit size', 'Crit', 'Misses'] },
+  heal: { rate: 'HPS', noun: 'healing', Noun: 'Healing', one: 'heal', causes: [['use', 'Number of heals'], ['size', 'Size of each heal'], ['crit', 'Crit'], ['land', 'Overhealing']], heads: ['Heals', 'Heal size', 'Crit', 'Overhealing'] }
+};
+const say2 = () => TALK[S.by || 'dmg'], rateOf = p => p.role === 'heal' ? `${f0(p.hps || 0)} HPS` : `${f0(p.dps)} DPS`;
 const TABS = [['rotation', 'Rotation'], ['summary', 'What to change'], ['damage', 'Damage and crit'], ['casts', 'Casts and timing'], ['buffs', 'Buffs and debuffs'], ['gear', 'Gear and stats']];
 // A class with its own review gets two more tabs, right after Rotation, but only when both players are that class.
-const mod = () => Classes.both(S.P, S.Q), tabsNow = () => { const m = mod(); return m ? [TABS[0], ['play', m.tab], ['spells', 'Spells and talents'], ...TABS.slice(1)] : TABS; };
+const mod = () => Classes.both(S.P, S.Q), tabsNow = () => { const m = mod(); const l = S.by === 'heal' ? TABS.map(t => t[0] === 'damage' ? ['damage', 'Healing and crit'] : t) : TABS; return m ? [l[0], ['play', m.tab], ['spells', 'Spells and talents'], ...l.slice(1)] : l; };
 function windows() {
   const { P, Q, win } = S;
   if (win[0] === 'p') { const get = p => { const x = p.phases.find(z => 'p' + z.id === win); return [x.a, x.b]; }; return [get(P), get(Q)]; }
@@ -2171,9 +2625,9 @@ function setupLine(P, Q) {
 }
 function draw() {
   const { P, Q } = S, [w, v] = windows();
-  S.a = Core.measure(P, ...w); S.b = Core.measure(Q, ...v); S.ex = Core.explain(S.a, S.b); S.ad = Core.advise(P, Q, S.a, S.b, S.ex);
+  S.by = Core.byOf(P, Q); S.a = Core.measure(P, ...w, S.by); S.b = Core.measure(Q, ...v, S.by); S.ex = Core.explain(S.a, S.b); S.ad = Core.advise(P, Q, S.a, S.b, S.ex);
   const g = S.a.dps - S.b.dps;
-  $('head').textContent = Math.abs(g) < 1 ? `You and ${Q.name} did the same damage` : g < 0 ? `${Q.name} did ${f0(-g)} more DPS than you` : `You did ${f0(g)} more DPS than ${Q.name}`;
+  $('head').textContent = Math.abs(g) < 1 ? `You and ${Q.name} did the same ${say2().noun}` : g < 0 ? `${Q.name} did ${f0(-g)} more ${say2().rate} than you` : `You did ${f0(g)} more ${say2().rate} than ${Q.name}`;
   const line = p => `${esc(p.name)}, ${esc(p.spec)} ${esc(p.cls)}, ${p.kill ? 'kill' : 'wipe'} in ${clock(p.dur)}`;
   $('who').innerHTML = `<strong>${esc(P.boss)}</strong><span class="y">${line(P)}</span><span class="t">${line(Q)}</span>${setupLine(P, Q)}${/^SAMPLE/.test(P.code) ? '<span class="soft">Sample data with invented players</span>' : ''}`;
   if (!tabsNow().some(t => t[0] === S.tab)) S.tab = 'rotation';
@@ -2195,6 +2649,7 @@ function slip(x, many) {
   if (x.kind === 'zone') { const k = names(x.keys), w = x.keys.length > 1 ? 'were' : 'was';
     if (x.how === 'early') return many ? ['Went in before your shots were used', `${plus(x.n, 'time')}. A shot sat ready for ${sec(x.total)} in all while you couldn't fire. Use every shot first, then go in.`] : [`Went in too soon for ${k}`, `${x.keys.length > 1 ? 'They were' : 'It was'} ready before you could swing, and waited ${sec(x.len)}. Shoot first, then go in.`];
     return many ? ['Shots came back before you were in range', `${plus(x.n, 'time')}, ${sec(x.total)} in all. Start walking out about a second before a shot is ready.`] : [`${k} ${w} ready before you were back in range`, `${x.keys.length > 1 ? 'They' : 'It'} waited ${sec(x.len)}. Start walking out about a second sooner.`]; }
+  if (x.kind === 'gap' && 'hurt' in x) return many ? ['Pauses while the raid was hurt', `${plus(x.n, 'pause')} adding up to ${sec(x.total)}. Start a heal early, and stop it if nobody needs it.`] : [`Nothing cast for ${sec(x.len)}`, `${x.hurt ? `The raid took ${f0(x.hurt)} damage around then. ` : ''}${x.up.length ? `${names(x.up)} ${x.up.length > 1 ? 'were' : 'was'} ready.` : ''}`];
   if (x.kind === 'gap') return many ? x.lowMana ? ['Gaps while nearly out of mana', `${plus(x.n, 'gap')} adding up to ${sec(x.total)}, with under 10% mana. The fix is mana: potions, gear, buffs and cheaper spells, rather than pressing faster.`] : ['Gaps of a second or more', `${plus(x.n, 'gap')} adding up to ${sec(x.total)}. That's room for about ${plus(x.missedAll, 'more cast')}.`]
     : [`Nothing cast for ${sec(x.len)}`, (x.stopped ? `You started ${x.stopped} and it never finished. ` : '') + (x.lowMana ? 'You were almost out of mana.' : x.up.length ? `${names(x.up)} ${x.up.length > 1 ? 'were' : 'was'} ready.` : x.swing ? 'All your shots were on cooldown and Raptor Strike was ready, so this was a good time to go in.' : 'None of your main cooldowns were ready.')];
   if (x.kind === 'small') return ['Short pauses between casts', `${plus(x.n, 'pause')} under a second, ${sec(x.total / x.n)} on average and ${sec(x.total)} in total. Press the next spell before the current one ends.`];
@@ -2230,73 +2685,76 @@ const VIEWS = {
   rotation() {
     const { Q } = S, { r, a, b } = rotation(), A = S.a, same = S.P.cls === Q.cls, dps = (t, m) => t.cost / m.span * 1000, cost = n => n >= 1 ? '~' + f0(n) : '';
     const stat = (n, x, y) => `<div><span class="soft">${n}</span><strong>${x}</strong><span class="t">${y}</span></div>`, idle = t => sec(t.list.filter(x => x.kind === 'gap' || x.kind === 'small').reduce((s, x) => s + x.len, 0));
-    const hab = Rotation.habits(a.list), theirs = new Map(Rotation.habits(b.list).map(h => [h.id, h])), one = a.list.filter(x => x.kind !== 'small').sort((x, y) => S.sort === 'time' ? x.t - y.t : y.cost - x.cost), shown = S.more ? one : one.slice(0, 12);
+    const hab = Rotation.habits(a.list), theirs = new Map(Rotation.habits(b.list).map(h => [h.id, h])), one = a.list.filter(x => x.kind !== 'small').sort((x, y) => S.sort === 'time' ? x.t - y.t : y.cost - x.cost || (r.a.heal ? y.len - x.len : 0)), shown = S.more ? one : one.slice(0, 12);
     const use = [...new Set([...r.a.use, ...r.b.use].map(x => x.key))].map(k => [k, r.a.use.find(x => x.key === k), r.b.use.find(x => x.key === k)]).sort((x, y) => (y[1] ? y[1].v * (y[1].most - y[1].n) : 1e9) - (x[1] ? x[1].v * (x[1].most - x[1].n) : 1e9));
     const cell = (u, f) => u ? f(u) : '–';
-    return `<div class="big">${stat('Damage left behind', r.a.energy && !r.a.pool ? '–' : `~${f0(dps(a, A))} DPS`, r.b.energy && !r.b.pool ? '–' : `~${f0(dps(b, S.b))} DPS`)}${r.a.pool && r.b.pool ? ['Builders you had energy for', 'Time at full energy', 'Energy that never came in'].map((n, i) => { const v = t => { const l = t.list.filter(x => x.kind === 'cap'), all = k => l.reduce((p, x) => p + x[k], 0); return ['~' + f0(t.missed), sec(all('len')), '~' + f0(all('lost'))][i]; }; return stat(n, v(a), v(b)); }).join('') : `${stat('Casts you had time for', '~' + f0(a.missed), '~' + f0(b.missed))}${stat('Time with nothing cast', idle(a), idle(b))}${stat('Weaker spell first', r.a.energy ? '–' : a.n('choice'), r.b.energy ? '–' : b.n('choice'))}`}</div>
+    const top = r.a.heal || r.b.heal ? `<div class="big">${[['Pauses while the raid was hurt', t => t.list.filter(v => v.kind === 'gap').length], ['Time in those pauses', idle], ['Casts that would have fit', t => '~' + f0(t.missed)]].map(([n, f]) => stat(n, r.a.heal ? f(a) : '–', r.b.heal ? f(b) : '–')).join('')}</div>` : null;
+    return `${top ?? `<div class="big">${stat('Damage left behind', r.a.energy && !r.a.pool ? '–' : `~${f0(dps(a, A))} DPS`, r.b.energy && !r.b.pool ? '–' : `~${f0(dps(b, S.b))} DPS`)}${r.a.pool && r.b.pool ? ['Builders you had energy for', 'Time at full energy', 'Energy that never came in'].map((n, i) => { const v = t => { const l = t.list.filter(x => x.kind === 'cap'), all = k => l.reduce((p, x) => p + x[k], 0); return ['~' + f0(t.missed), sec(all('len')), '~' + f0(all('lost'))][i]; }; return stat(n, v(a), v(b)); }).join('') : `${stat('Casts you had time for', '~' + f0(a.missed), '~' + f0(b.missed))}${stat(r.a.filler ? 'Time with nothing cast' : 'Idle with something ready', idle(a), idle(b))}${stat('Weaker spell first', r.a.energy ? '–' : a.n('choice'), r.b.energy ? '–' : b.n('choice'))}`}</div>`}
+    ${r.a.heal ? '<p>A healer who isn\'t casting is only a problem while people are getting hurt, so only those pauses count here. Which spell to use depends on who needs it, so LogDuel doesn\'t judge that. The Healing tab looks at waste, mana and cooldowns.</p>' : !r.a.filler && !r.a.energy ? `<p>${esc(S.P.spec)} ${esc(S.P.cls)} has no spell to fill every pause with, so waiting while everything is on cooldown isn\'t counted against you.</p>` : ''}
     ${r.a.woven > 1000 ? `<p>You were out of shooting range for another ${clock(r.a.woven)} of the fight with nothing cast, mostly to weave. That isn\'t counted as a gap, because you can\'t cast in the dead zone. Shots left ready meanwhile are.</p>` : ''}
     ${r.a.pool ? `<p>Waiting for energy isn\'t counted against you, only time at full energy. The ${esc(mod()?.tab || 'class')} tab judges what you spent it on.</p>` : r.a.energy ? `<p>${esc(S.P.cls)} casts depend on ${S.P.cls === 'Warrior' ? 'rage' : 'energy'}, which LogDuel can't follow yet. It shows your gaps, but doesn't price them or judge which spell you chose, because you may have been waiting on purpose.</p>` : ''}
-    <h2>Habits to fix first</h2>${hab.length ? `<p class="soft">Each figure is roughly how much damage it cost you over ${S.win === 'full' ? 'the fight' : 'this part of the fight'}. The biggest is first.</p><ul class="todo">${hab.slice(0, 8).map(h => { const [t, d] = slip(h, true), o = theirs.get(h.id); return `<li><b>${esc(t)}</b>${cost(h.cost) ? `<em>${cost(h.cost)} damage</em>` : ''}<span>${esc(d)} ${same ? `<span class="t">${o ? `${h.kind === 'gap' || h.kind === 'small' ? sec(o.total) : times(o.n)}` : 'never'}</span>` : ''}</span></li>`; }).join('')}</ul>` : '<p>No clear mistakes in this part of the fight.</p>'}
-    ${one.length ? `<h2>Moment by moment</h2><div class="seg"><button data-sort="cost" aria-pressed="${S.sort !== 'time'}">Costliest first</button><button data-sort="time" aria-pressed="${S.sort === 'time'}">In fight order</button></div><ul class="todo moments">${shown.map(x => { const [t, d] = slip(x); return `<li><b><time>${clock(x.t - A.a)}</time> ${esc(t)}</b>${cost(x.cost) ? `<em>${cost(x.cost)}</em>` : ''}<span>${esc(d)} ${around(x)}</span><button data-at="${Math.round(x.t - A.a)}" aria-label="Show ${clock(x.t - A.a)} on the timeline">Show me</button></li>`; }).join('')}</ul>${one.length > 12 ? `<button class="btn plain" data-more="1">${S.more ? 'Show fewer' : `Show all ${one.length}`}</button>` : ''}` : ''}
+    <h2>Habits to fix first</h2>${hab.length ? (r.a.heal ? '' : `<p class="soft">Each figure is roughly how much damage it cost you over ${S.win === 'full' ? 'the fight' : 'this part of the fight'}. The biggest is first.</p>`) + `<ul class="todo">${hab.slice(0, 8).map(h => { const [t, d] = slip(h, true), o = theirs.get(h.id); return `<li><b>${esc(t)}</b>${cost(h.cost) ? `<em>${cost(h.cost)} damage</em>` : ''}<span>${esc(d)} ${same ? `<span class="t">${o ? `${h.kind === 'gap' || h.kind === 'small' ? sec(o.total) : times(o.n)}` : 'never'}</span>` : ''}</span></li>`; }).join('')}</ul>` : '<p>No clear mistakes in this part of the fight.</p>'}
+    ${one.length ? `<h2>Moment by moment</h2><div class="seg"><button data-sort="cost" aria-pressed="${S.sort !== 'time'}">${r.a.heal ? 'Longest' : 'Costliest'} first</button><button data-sort="time" aria-pressed="${S.sort === 'time'}">In fight order</button></div><ul class="todo moments">${shown.map(x => { const [t, d] = slip(x); return `<li><b><time>${clock(x.t - A.a)}</time> ${esc(t)}</b>${cost(x.cost) ? `<em>${cost(x.cost)}</em>` : ''}<span>${esc(d)} ${around(x)}</span><button data-at="${Math.round(x.t - A.a)}" aria-label="Show ${clock(x.t - A.a)} on the timeline">Show me</button></li>`; }).join('')}</ul>${one.length > 12 ? `<button class="btn plain" data-more="1">${S.more ? 'Show fewer' : `Show all ${one.length}`}</button>` : ''}` : ''}
     ${use.length ? `<h2>Cooldowns over the whole fight</h2><p class="soft">Room for is the most casts that would fit if you pressed it the moment it was ready every time. No one reaches that for everything.</p><p><span class="y">You</span> &nbsp; <span class="t">${esc(Q.name)}</span></p><div class="scroll"><table><thead><tr><th>Ability</th><th>Casts</th><th>Room for</th><th>Sat unused</th><th>Cooldown</th></tr></thead><tbody>${use.map(([k, x, y]) => `<tr><td><span class="ab">${icon(k)}<span>${esc(k)}${(x || y).situational ? '<br><small class="soft">Only sometimes usable</small>' : ''}</span></span></td><td>${two(cell(x, u => u.n), cell(y, u => u.n))}</td><td>${two(cell(x, u => u.most), cell(y, u => u.most))}</td><td>${two(cell(x, u => sec(u.idle)), cell(y, u => sec(u.idle)))}</td><td>~${sec((x || y).cd)}</td></tr>`).join('')}</tbody></table></div>` : ''}
     ${conditions()}
-    <h2>How far to trust this</h2><p>These are estimates. Damage uses your own average for each spell in this fight, and cooldowns are read from how closely casts follow each other. The notes on movement, enemy casts and damage taken show what was going on, but LogDuel can't tell whether a mechanic forced you to stop, so some of these weren't your fault.</p>
+    <h2>How far to trust this</h2><p>These are estimates. ${r.a.heal ? 'Pauses are checked against the damage the whole raid took each second.' : 'Damage uses your own average for each spell in this fight, and cooldowns are read from how closely casts follow each other.'} The notes on movement, enemy casts and damage taken show what was going on, but LogDuel can't tell whether a mechanic forced you to stop, so some of these weren't your fault.</p>
     <p class="soft">Not judged: abilities that need a proc or a dodge, spells with too few casts to work out a cooldown${r.a.quiet ? `, ${plus(r.a.quiet, 'cast')} that did no damage` : ''}${r.a.away ? `, and ${sec(r.a.away)} when you seemed to be away from the boss` : ''}.</p>`;
   },
   summary() {
     const { a, b, ex, ad, P, Q } = S, m = Math.max(1, ...Object.values(ex.tot).map(Math.abs)), luck = Core.critLuck(a, b);
-    const F = [['use', 'Number of attacks'], ['size', 'Size of each hit'], ['crit', 'Crit'], ['land', 'Misses and dodges']];
+    const U = say2(), F = U.causes, heal = S.by === 'heal';
     const stat = (n, x, y) => `<div><span class="soft">${n}</span><strong>${x}</strong><span class="t">${y}</span></div>`;
-    return `<div class="big">${stat('Your DPS', f0(a.dps), f0(b.dps))}${stat('Casts a minute', f1(a.castsPerMin), f1(b.castsPerMin))}${stat('Crit rate, direct hits', pct(a.crit), pct(b.crit))}${stat('Time not casting', '~' + pct(a.idleShare), '~' + pct(b.idleShare))}</div>
+    return `<div class="big">${stat('Your ' + U.rate, f0(a.dps), f0(b.dps))}${heal ? stat('Overhealing', pct(a.over), pct(b.over)) : ''}${stat('Casts a minute', f1(a.castsPerMin), f1(b.castsPerMin))}${stat(heal ? 'Crit rate' : 'Crit rate, direct hits', pct(a.crit), pct(b.crit))}${stat('Time not casting', '~' + pct(a.idleShare), '~' + pct(b.idleShare))}</div>
     ${ad.notes.map(n => `<p class="soft">${esc(n.text)}</p>`).join('')}
-    <div class="cols"><div><h2>What to change first</h2>${ad.todo.length ? `<p class="soft">The ones with a DPS figure come first, biggest first.</p><ul class="todo">${ad.todo.map(t => `<li><b>${esc(t.title)}</b>${t.impact ? `<em>${signed(t.impact)} DPS</em>` : ''}<span>${esc(t.text)}</span><button data-tab="${t.tab}" ${t.key ? `data-key="${esc(t.key)}"` : ''}>Show me</button></li>`).join('')}</ul>` : '<p>Nothing stands out in this part of the fight.</p>'}
-    ${ad.good.length ? `<h3>What you do better</h3><ul class="todo">${ad.good.map(t => `<li><b>${esc(t.text)}</b></li>`).join('')}</ul>` : ''}</div>
-    <div><h2>Where the gap comes from</h2><p class="soft">These four add up to your ${signed(ex.gap)} DPS difference.</p><div class="why">${F.map(([k, n]) => `<div><span>${n}</span><i><u class="${ex.tot[k] > 0 ? 'up' : ''}" style="width:${Math.abs(ex.tot[k]) / m * 50}%"></u></i><span class="${sgn(ex.tot[k])}">${signed(ex.tot[k])}</span></div>`).join('')}</div>
-    <p class="small soft">Attack count reflects your button presses, haste and uptime. Hit size reflects gear, buffs, talents and spell rank. ${luck ? 'The crit difference is small enough to be luck.' : 'The crit difference is bigger than luck usually gives.'}</p>
-    <h2>Damage over the fight</h2><p><span class="y">You</span> &nbsp; <span class="t">${esc(Q.name)}</span></p><div class="chart" id="chart"></div></div></div>`;
+    <div class="cols"><div><h2>${heal ? 'What was different' : 'What to change first'}</h2>${ad.todo.length ? `<p class="soft">The ones with ${heal ? 'an' : 'a'} ${U.rate} figure come first, biggest first.</p><ul class="todo">${ad.todo.map(t => `<li><b>${esc(t.title)}</b>${t.impact ? `<em>${signed(t.impact)} ${U.rate}</em>` : ''}<span>${esc(t.text)}</span><button data-tab="${t.tab}" ${t.key ? `data-key="${esc(t.key)}"` : ''}>Show me</button></li>`).join('')}</ul>` : '<p>Nothing stands out in this part of the fight.</p>'}
+    ${ad.good.length ? `<h3>${heal ? 'Where you healed more' : 'What you do better'}</h3><ul class="todo">${ad.good.map(t => `<li><b>${esc(t.text)}</b></li>`).join('')}</ul>` : ''}</div>
+    <div><h2>Where the gap comes from</h2><p class="soft">These four add up to your ${signed(ex.gap)} ${U.rate} difference.</p><div class="why">${F.map(([k, n]) => `<div><span>${n}</span><i><u class="${ex.tot[k] > 0 ? 'up' : ''}" style="width:${Math.abs(ex.tot[k]) / m * 50}%"></u></i><span class="${sgn(ex.tot[k])}">${signed(ex.tot[k])}</span></div>`).join('')}</div>
+    <p class="small soft">${heal ? 'The number of heals reflects your button presses and how much healing was needed. Heal size reflects gear, talents and spell rank.' : 'Attack count reflects your button presses, haste and uptime. Hit size reflects gear, buffs, talents and spell rank.'} ${luck ? 'The crit difference is small enough to be luck.' : 'The crit difference is bigger than luck usually gives.'}</p>
+    <h2>${U.Noun} over the fight</h2><p><span class="y">You</span> &nbsp; <span class="t">${esc(Q.name)}</span></p><div class="chart" id="chart"></div></div></div>`;
   },
   damage() {
-    const { a, b, ex, Q } = S, m = Math.max(1, ...ex.rows.map(r => Math.abs(r.gap))), tg = [...new Set([...Object.keys(a.targets), ...Object.keys(b.targets)])], no = '–';
-    const e = { landed: 0, attempts: 0, misses: 0, avg: 0, max: 0, crit: null };
-    return `<h2>Damage by ability</h2><p class="soft">Sorted by where you lose the most to ${esc(Q.name)}. Different ranks of a spell are counted together. The total crit rate leaves out damage-over-time ticks.</p><p><span class="y">You</span> &nbsp; <span class="t">${esc(Q.name)}</span></p>
-    <div class="scroll"><table><thead><tr><th>Ability</th><th>DPS</th><th>Gap</th><th>Hits a minute</th><th>Average hit</th><th>Crit</th><th>Missed</th><th>Biggest hit</th></tr></thead><tbody>${ex.rows.map(r => { const x = a.abilities[r.key] || e, y = b.abilities[r.key] || e, mi = z => z.attempts ? pct(z.misses / z.attempts) : no, n = z => z ? f0(z) : no, c = z => z.crit == null ? no : pct(z.crit);
+    const { a, b, ex, Q } = S, U = say2(), heal = S.by === 'heal', m = Math.max(1, ...ex.rows.map(r => Math.abs(r.gap))), tg = [...new Set([...Object.keys(a.targets), ...Object.keys(b.targets)])], no = '–';
+    const e = { landed: 0, attempts: 0, misses: 0, dmg: 0, over: 0, avg: 0, max: 0, crit: null };
+    return `<h2>${U.Noun} by ability</h2><p class="soft">Sorted by where you lose the most to ${esc(Q.name)}. Different ranks of a spell are counted together. The total crit rate leaves out damage-over-time ticks.</p><p><span class="y">You</span> &nbsp; <span class="t">${esc(Q.name)}</span></p>
+    <div class="scroll"><table><thead><tr><th>Ability</th><th>${U.rate}</th><th>Gap</th><th>${heal ? 'Heals' : 'Hits'} a minute</th><th>Average ${U.one}</th><th>Crit</th><th>${heal ? 'Overhealing' : 'Missed'}</th><th>Biggest ${U.one}</th></tr></thead><tbody>${ex.rows.map(r => { const x = a.abilities[r.key] || e, y = b.abilities[r.key] || e, mi = z => !z.attempts ? no : heal ? pct(z.over / Math.max(1, z.dmg + z.over)) : pct(z.misses / z.attempts), n = z => z ? f0(z) : no, c = z => z.crit == null ? no : pct(z.crit);
       return `<tr><td><span class="ab">${icon(r.key)}${esc(r.key)}</span></td><td>${two(f0(r.you), f0(r.them))}</td><td class="${sgn(r.gap)}">${signed(r.gap)}</td><td>${two(f1(x.attempts / a.min), f1(y.attempts / b.min))}</td><td>${two(n(x.avg), n(y.avg))}</td><td>${two(c(x), c(y))}</td><td>${two(mi(x), mi(y))}</td><td>${two(n(x.max), n(y.max))}</td></tr>`; }).join('')}
     <tr><td><b>Total</b></td><td>${two(f0(a.dps), f0(b.dps))}</td><td class="${sgn(ex.gap)}">${signed(ex.gap)}</td><td></td><td></td><td>${two(pct(a.crit), pct(b.crit))}</td><td></td><td></td></tr></tbody></table></div>
-    <h2>Why each ability differs</h2><p class="soft">DPS you gain or lose from each cause.</p><div class="scroll"><table><thead><tr><th>Ability</th><th>Attacks</th><th>Hit size</th><th>Crit</th><th>Misses</th><th>Total</th></tr></thead><tbody>${ex.rows.map(r => `<tr><td><b>${esc(r.key)}</b></td>${['use', 'size', 'crit', 'land', 'gap'].map(k => `<td class="${sgn(r[k])}">${signed(r[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
-    <h2>Damage by target</h2><table><thead><tr><th>Target</th><th><span class="y">You</span></th><th><span class="t">${esc(Q.name)}</span></th></tr></thead><tbody>${tg.sort((x, y) => (b.targets[y] || 0) - (b.targets[x] || 0)).map(t => `<tr><td>${esc(t)}</td><td>${pct((a.targets[t] || 0) / (a.total || 1))}</td><td>${pct((b.targets[t] || 0) / (b.total || 1))}</td></tr>`).join('')}</tbody></table>`;
+    <h2>Why each ability differs</h2><p class="soft">${U.rate} you gain or lose from each cause.</p><div class="scroll"><table><thead><tr><th>Ability</th>${U.heads.map(h => `<th>${h}</th>`).join('')}<th>Total</th></tr></thead><tbody>${ex.rows.map(r => `<tr><td><b>${esc(r.key)}</b></td>${['use', 'size', 'crit', 'land', 'gap'].map(k => `<td class="${sgn(r[k])}">${signed(r[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+    <h2>${U.Noun} by target</h2><table><thead><tr><th>Target</th><th><span class="y">You</span></th><th><span class="t">${esc(Q.name)}</span></th></tr></thead><tbody>${tg.sort((x, y) => (b.targets[y] || 0) - (b.targets[x] || 0)).map(t => `<tr><td>${esc(t)}</td><td>${pct((a.targets[t] || 0) / (a.total || 1))}</td><td>${pct((b.targets[t] || 0) / (b.total || 1))}</td></tr>`).join('')}</tbody></table>`;
   },
   casts() {
     const { a, b, Q } = S, seg = [['time', 'Timeline'], ['order', 'Order, step by step'], ['ability', 'By ability']];
     return `<div class="seg">${seg.map(([k, n]) => `<button data-view="${k}" aria-pressed="${S.view === k}">${n}</button>`).join('')}</div>${CASTS[S.view]()}
-    ${S.view === 'ability' ? '' : `<h2>Longest gaps between casts</h2><p class="soft">${Core.onEnergy(S.P) ? 'Many of these are waiting for energy, which is fine. The Rotation tab shows when your energy was full.' : `An estimate that assumes a 1.5 second global cooldown. ${S.P.cls === 'Hunter' ? 'Time out of shooting range to weave is left out. ' : ''}Movement and boss mechanics can cause these too.`}</p><div class="pair">${[[a, 'y', 'You'], [b, 't', Q.name]].map(([m, c, n]) => `<div><b class="${c}">${esc(n)}</b><p>${m.holes.slice(0, 5).map(h => `${f1((h[1] - h[0]) / 1000)} s at ${clock(h[0])}`).join('<br>') || 'None over 1.5 seconds'}</p></div>`).join('')}</div>`}`;
+    ${S.view === 'ability' ? '' : `<h2>Longest gaps between casts</h2><p class="soft">${S.P.role === 'heal' ? 'Pausing is fine when nobody is hurt. The Rotation tab lists only the pauses while the raid was taking damage.' : Core.onEnergy(S.P) ? 'Many of these are waiting for energy, which is fine. The Rotation tab shows when your energy was full.' : `An estimate that assumes a 1.5 second global cooldown. ${S.P.cls === 'Hunter' ? 'Time out of shooting range to weave is left out. ' : ''}Movement and boss mechanics can cause these too.`}</p><div class="pair">${[[a, 'y', 'You'], [b, 't', Q.name]].map(([m, c, n]) => `<div><b class="${c}">${esc(n)}</b><p>${m.holes.slice(0, 5).map(h => `${f1((h[1] - h[0]) / 1000)} s at ${clock(h[0])}`).join('<br>') || 'None over 1.5 seconds'}</p></div>`).join('')}</div>`}`;
   },
   play() {
     const { P, Q } = S, m = mod(), x = m.play(P), y = m.play(Q), tips = m.advice(P, m.sheet(P), x).map(t => ({ ...t, text: t.text + (t.at?.length ? ` First at ${t.at.slice(0, 5).map(v => clock(v)).join(', ')}.` : '') })), todo = tips.length ? `<h2>What to change</h2>${tipList(tips)}` : '';
     if (!x) return `<h2>${esc(m.tab)}</h2><p>${esc(m.only)}</p>${todo}`;
-    const l = m.log(x), cell = c => typeof c === 'object' ? `<td class="${c.bad ? 'neg' : ''}">${esc(c.t)}</td>` : `<td>${esc(c)}</td>`;
+    const logs = m.logs ? m.logs(x) : [m.log(x)], cell = c => typeof c === 'object' ? `<td class="${c.bad ? 'neg' : ''}">${esc(c.t)}</td>` : `<td>${esc(c)}</td>`;
     return `<h2>${esc(m.tab)}</h2><p class="soft">${esc(m.intro)}</p>${playTable(m, [m.add([x]), m.add([y])], Q.name)}${todo}
-    <h2>${esc(l.title)}</h2>${l.note ? `<p class="soft">${esc(l.note)}</p>` : ''}<div class="scroll"><table><thead><tr>${l.head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${l.rows.map(r => `<tr>${r.map(cell).join('')}</tr>`).join('')}</tbody></table></div>${P.cls === 'Hunter' ? coachPart([P], 'coach-one') : ''}`;
+    ${logs.map(l => `<h2>${esc(l.title)}</h2>${l.note ? `<p class="soft">${esc(l.note)}</p>` : ''}${l.rows.length ? `<div class="scroll"><table><thead><tr>${l.head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${l.rows.map(r => `<tr>${r.map(cell).join('')}</tr>`).join('')}</tbody></table></div>` : ''}`).join('')}${P.cls === 'Hunter' ? coachPart([P], 'coach-one') : ''}`;
   },
   spells() {
     const { P, Q } = S, m = mod(), x = m.sheet(P), y = m.sheet(Q), t = [m.talents(P.tree), m.talents(Q.tree)], n = v => v == null ? '–' : f0(v), d = v => v == null ? '–' : f1(v);
     const rows = x ? Object.keys(m.SPELLS).filter(k => x.rows[k].casts || y?.rows[k].casts) : [];
-    const all = [...m.T.values()].filter(v => t[0]?.has(v.name) || t[1]?.has(v.name)), KIND = { damage: 'Damage', cooldown: 'Cooldown', mana: 'Mana', energy: 'Energy', points: 'Combo points', pet: 'Pet only' };
+    const all = [...m.T.values()].filter(v => t[0]?.has(v.name) || t[1]?.has(v.name)), KIND = { damage: 'Damage', cooldown: 'Cooldown', mana: 'Mana', energy: 'Energy', points: 'Combo points', pet: 'Pet only', healing: 'Healing', both: 'Damage and healing', crit: 'Crit', defense: 'Survival' };
+    const healing = m.heal && x ? `<h2>What each heal does</h2><p class="soft">${esc(m.footnote)}</p><p><span class="y">You</span> &nbsp; <span class="t">${esc(Q.name)}</span></p><div class="scroll"><table class="spells"><thead><tr><th>Spell</th><th>Casts</th><th>Normal heal</th><th>Crit</th><th>Overhealing</th><th>Mana paid</th><th>Healing per mana</th><th>Healing per second of casting</th></tr></thead><tbody>${rows.map(k => { const a = x.rows[k], b = y?.rows[k] || {}, p = v => v == null ? '–' : pct(v); return `<tr><td><b>${esc(k)}</b><br><small class="soft">${esc(m.SPELLS[k].tip)}</small></td><td>${two(a.casts, b.casts ?? '–')}</td><td>${two(n(a.hit), n(b.hit))}</td><td>${two(p(a.crit), p(b.crit))}</td><td>${two(p(a.over), p(b.over))}</td><td>${two(n(a.mana), n(b.mana))}</td><td>${two(d(a.perMana), d(b.perMana))}</td><td>${two(n(a.perSec), n(b.perSec))}</td></tr>`; }).join('')}</tbody></table></div>` : null;
     const lost = [...new Set([t[0], t[1]].flatMap(v => (v?.unknown || []).map(u => u[0])))];
-    return `<h2>What each spell should hit for</h2>${x ? `<p class="soft">A normal hit before armor, worked out from the tooltip, ${esc(m.sheetNote(x))}, next to what the log shows. A real hit well below the estimate usually means ${esc(m.sheetHint)}.</p><p><span class="y">You</span> &nbsp; <span class="t">${esc(Q.name)}</span></p>
+    return `${healing || `<h2>What each spell should hit for</h2>${x ? `<p class="soft">A normal hit before armor, worked out from the tooltip, ${esc(m.sheetNote(x))}, next to what the log shows. A real hit well below the estimate usually means ${esc(m.sheetHint)}.</p><p><span class="y">You</span> &nbsp; <span class="t">${esc(Q.name)}</span></p>
     <div class="scroll"><table class="spells"><thead><tr><th>Spell</th><th>Before talents</th><th>Talents</th><th>Should hit</th><th>Did hit</th><th>Damage a cast</th><th>${m.cost} paid</th><th>Damage per ${m.cost.toLowerCase()}</th></tr></thead><tbody>${rows.map(k => { const a = x.rows[k], b = y?.rows[k] || {}; return `<tr><td><b>${esc(k)}</b><br><small class="soft">${esc(m.SPELLS[k].tip)}</small></td><td>${two(n(a.base), n(b.base))}</td><td>${two('×' + a.mult.toFixed(2), b.mult ? '×' + b.mult.toFixed(2) : '–')}</td><td>${two(n(a.should), n(b.should))}</td><td>${two(n(a.did), n(b.did))}</td><td>${two(n(a.each), n(b.each))}</td><td>${two(n(a.mana), n(b.mana))}</td><td>${two(d(a.perMana), d(b.perMana))}</td></tr>`; }).join('')}</tbody></table></div>
-    <p class="soft small">${esc(m.footnote)}</p>` : /^SAMPLE/.test(P.code) ? '<p>The sample is made up, so there are no real spell numbers to check. Compare a real log to see them here.</p>' : '<p>This log doesn\'t hold the attack power and weapon needed to work this out.</p>'}
+    <p class="soft small">${esc(m.footnote)}</p>` : /^SAMPLE/.test(P.code) ? '<p>The sample is made up, so there are no real spell numbers to check. Compare a real log to see them here.</p>' : '<p>This log doesn\'t hold the attack power and weapon needed to work this out.</p>'}`}
     <h2>Talents</h2>${t[0] ? `<p class="soft">Rows in bold differ between you and ${esc(Q.name)}.</p><div class="scroll"><table class="spells"><thead><tr><th>Talent</th><th>Points</th><th>Helps</th></tr></thead><tbody>${all.map(v => { const a = t[0].has(v.name), b = t[1]?.has(v.name) ?? 0, f = m.FOR[v.name]; return `<tr><td>${a !== b ? `<b>${esc(v.name)}</b>` : esc(v.name)}<br><small class="soft">${esc(v.tree)}. ${esc(m.textOf(v.name, a || b))}</small></td><td>${two(`${a}/${v.max}`, t[1] ? `${b}/${v.max}` : '–')}</td><td>${KIND[f] || 'Not raid damage'}</td></tr>`; }).join('')}</tbody></table></div>${lost.length ? `<p class="soft">${lost.length > 1 ? `${lost.length} talents in these logs aren't` : 'One talent in these logs isn\'t'} in LogDuel's list, so ${lost.length > 1 ? 'they\'re' : 'it\'s'} left out here.</p>` : ''}` : '<p>This log doesn\'t include talents.</p>'}`;
   },
   buffs() {
     const { a, b, Q } = S, E = { up: 0, count: 0, bands: [], share: null };
     const strip = (x, y, k = 'bands') => `<div class="strip">${[[x, a], [y, b]].map(([z, m]) => `<i>${(z[k] || []).map(([s, e]) => `<b style="left:${(s - m.a) / m.span * 100}%;width:${Math.max(.3, (e - s) / m.span * 100)}%"></b>`).join('')}</i>`).join('')}</div>`;
     const up = v => v.pullOnly ? 'At pull' : pct(v.up), rows = [...new Set([...Object.keys(a.buffs), ...Object.keys(b.buffs)])].map(n => [n, a.buffs[n] || E, b.buffs[n] || E]).filter(r => r[1].up || r[2].up || r[1].pull || r[2].pull).sort((x, y) => (y[2].up - y[1].up) - (x[2].up - x[1].up));
-    const head = l => `<div class="bf hd"><b>${l}</b><div class="strip">When it was up</div><span class="y" style="justify-self:end">You</span><span class="t" style="justify-self:end">Them</span><span class="bd">Damage during</span></div>`;
+    const head = l => `<div class="bf hd"><b>${l}</b><div class="strip">When it was up</div><span class="y" style="justify-self:end">You</span><span class="t" style="justify-self:end">Them</span><span class="bd">${say2().Noun} during</span></div>`;
     const ds = [...new Set([...Object.keys(a.debuffs), ...Object.keys(b.debuffs)])], Z = { own: 0, all: 0 };
     const own = ds.filter(n => a.debuffs[n]?.own || b.debuffs[n]?.own), raid = ds.filter(n => !own.includes(n));
     const deb = (n, k) => { const x = a.debuffs[n] || Z, y = b.debuffs[n] || Z; return `<div class="bf"><span class="ab" style="text-align:left">${icon(n)}${esc(n)}</span>${strip(x, y, k + 'Bands')}<span>${pct(x[k])}</span><span class="${y[k] - x[k] > .1 ? 'neg' : ''}">${pct(y[k])}</span><span class="bd"></span></div>`; };
-    return `<h2>Buffs</h2><p class="soft">Sorted by what ${esc(Q.name)} had and you didn't. Damage during is the share of all damage dealt while a short buff was up.</p>${head('Buff')}${rows.map(([n, x, y]) => `<div class="bf"><span class="ab" style="text-align:left">${icon(n)}${esc(n)}</span>${strip(x, y)}<span>${up(x)}</span><span class="${y.up - x.up > .1 ? 'neg' : ''}">${up(y)}</span><span class="bd">${x.share != null || y.share != null ? `${x.share != null ? pct(x.share) : '–'} / ${y.share != null ? pct(y.share) : '–'}` : ''}</span></div>`).join('') || '<p>No buffs were recorded.</p>'}
-    <h2>Your own debuffs on the boss</h2>${own.length ? head('Debuff').replace('Damage during', '') + own.map(n => deb(n, 'own')).join('') : '<p>Neither of you kept a debuff on the boss.</p>'}
+    return `<h2>Buffs</h2><p class="soft">Sorted by what ${esc(Q.name)} had and you didn't. ${say2().Noun} during is the share of all your ${say2().noun} done while a short buff was up.</p>${head('Buff')}${rows.map(([n, x, y]) => `<div class="bf"><span class="ab" style="text-align:left">${icon(n)}${esc(n)}</span>${strip(x, y)}<span>${up(x)}</span><span class="${y.up - x.up > .1 ? 'neg' : ''}">${up(y)}</span><span class="bd">${x.share != null || y.share != null ? `${x.share != null ? pct(x.share) : '–'} / ${y.share != null ? pct(y.share) : '–'}` : ''}</span></div>`).join('') || '<p>No buffs were recorded.</p>'}
+    <h2>Your own debuffs on the boss</h2>${own.length ? head('Debuff').replace(/(Damage|Healing) during/, '') + own.map(n => deb(n, 'own')).join('') : '<p>Neither of you kept a debuff on the boss.</p>'}
     ${raid.length ? `<h2>Debuffs from the rest of the raid</h2><p class="soft">These raise your damage but aren't yours to cast.</p>${raid.sort((x, y) => (b.debuffs[y]?.all || 0) - (a.debuffs[y]?.all || 0) - (b.debuffs[x]?.all || 0) + (a.debuffs[x]?.all || 0)).map(n => deb(n, 'all')).join('')}` : ''}`;
   },
   gear() {
@@ -2345,7 +2803,7 @@ function chart() {
   const path = m => { let d = `M${x(0)} ${y(0)}`, last = 0; for (const [t, v] of m.cumulative) { const X = x(t - m.a); if (X - last > 1.5) { d += `L${X.toFixed(1)} ${y(v).toFixed(1)}`; last = X; } } return d + `L${x(m.span)} ${y(m.total)}`; };
   const short = v => v >= 1e6 ? (v / 1e6).toFixed(1) + 'm' : Math.round(v / 1e3) + 'k', raw = top / 3, mag = 10 ** Math.floor(Math.log10(raw)), st = [1, 2, 5, 10].map(k => k * mag).find(k => k >= raw), ys = []; for (let v = 0; v <= top; v += st) ys.push(v);
   const xs = [], xst = end > 240000 ? 60000 : end > 60000 ? 30000 : 10000; for (let t = 0; t <= end; t += xst) xs.push(t);
-  el.innerHTML = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Total damage over time for both players">${ys.map(v => `<line x1="${L}" x2="${w - 8}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${short(v)}</text>`).join('')}${xs.map(t => `<text x="${x(t)}" y="${h - 5}" text-anchor="middle">${clock(t)}</text>`).join('')}<path d="${path(b)}" fill="none" stroke="var(--them)" stroke-width="2"/><path d="${path(a)}" fill="none" stroke="var(--you)" stroke-width="2"/><line id="cx" y1="8" y2="${h - B}" stroke="var(--soft)" visibility="hidden"/></svg>`;
+  el.innerHTML = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Total ${say2().noun} over time for both players">${ys.map(v => `<line x1="${L}" x2="${w - 8}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${short(v)}</text>`).join('')}${xs.map(t => `<text x="${x(t)}" y="${h - 5}" text-anchor="middle">${clock(t)}</text>`).join('')}<path d="${path(b)}" fill="none" stroke="var(--them)" stroke-width="2"/><path d="${path(a)}" fill="none" stroke="var(--you)" stroke-width="2"/><line id="cx" y1="8" y2="${h - B}" stroke="var(--soft)" visibility="hidden"/></svg>`;
   const at = (m, t) => { let v = 0; for (const [s, c] of m.cumulative) { if (s - m.a > t) break; v = c; } return v; };
   el.onpointermove = e => { const r = el.getBoundingClientRect(), t = Math.max(0, Math.min(end, (e.clientX - r.left - L) / (w - L - 8) * end)), c = $('cx'); c.setAttribute('x1', x(t)); c.setAttribute('x2', x(t)); c.setAttribute('visibility', 'visible'); pop(`${clock(t)}\nYou ${f0(at(a, t))}\n${Q.name} ${f0(at(b, t))}`, e); };
   el.onpointerleave = () => { hide(); $('cx')?.setAttribute('visibility', 'hidden'); };
@@ -2430,16 +2888,16 @@ function progress() {
 function drawWhole() {
   screen('whole'); progress(); const [me, them] = W.names; $('wh').textContent = 'Every boss you share'; $('ww').innerHTML = `<span class="y">${esc(me)}</span><span class="t">${esc(them)}</span>`;
   if (W.on) { $('wv').innerHTML = ''; return; } const s = Whole.summary(W.items); if (!s.span) { $('wv').innerHTML = '<p>No boss pulls with both of you have been read yet.</p>'; return; }
-  const F = [['use', 'Number of attacks'], ['size', 'Size of each hit'], ['crit', 'Crit'], ['land', 'Misses and dodges']], m = Math.max(1, ...F.map(([k]) => Math.abs(s.tot[k]))), gap = s.dps[0] - s.dps[1], theirs = new Map(s.habits[1].map(h => [h.id, h])), stat = (n, x, y) => `<div><span class="soft">${n}</span><strong>${x}</strong><span class="t">${y}</span></div>`;
-  $('wh').textContent = Math.abs(gap) < 1 ? `You and ${them} did the same damage` : `${gap < 0 ? them : 'You'} did ${f0(Math.abs(gap))} more DPS over ${plus(s.rows.length, 'pull')}`;
-  $('wv').innerHTML = `<div class="big">${stat('DPS', f0(s.dps[0]), f0(s.dps[1]))}${stat('Crit rate, direct hits', pct(s.crit[0].crit), pct(s.crit[1].crit))}${stat('Time not casting', '~' + pct(s.idle[0]), '~' + pct(s.idle[1]))}${stat('Pulls you won', s.rows.filter(r => r.you > r.them).length, s.rows.filter(r => r.you < r.them).length)}</div>
-    <h2>Where the gap comes from</h2><p class="soft">These add up to your ${signed(gap)} DPS difference over all of these pulls.</p><div class="why">${F.map(([k, n]) => `<div><span>${n}</span><i><u class="${s.tot[k] > 0 ? 'up' : ''}" style="width:${Math.abs(s.tot[k]) / m * 50}%"></u></i><span class="${sgn(s.tot[k])}">${signed(s.tot[k])}</span></div>`).join('')}</div>
+  const U = TALK[s.by || 'dmg'], heal = s.by === 'heal', cm = s.mod && Classes.ALL[s.mod], F = U.causes, m = Math.max(1, ...F.map(([k]) => Math.abs(s.tot[k]))), gap = s.dps[0] - s.dps[1], theirs = new Map(s.habits[1].map(h => [h.id, h])), stat = (n, x, y) => `<div><span class="soft">${n}</span><strong>${x}</strong><span class="t">${y}</span></div>`;
+  $('wh').textContent = Math.abs(gap) < 1 ? `You and ${them} did the same ${U.noun}` : `${gap < 0 ? them : 'You'} did ${f0(Math.abs(gap))} more ${U.rate} over ${plus(s.rows.length, 'pull')}`;
+  $('wv').innerHTML = `<div class="big">${stat(U.rate, f0(s.dps[0]), f0(s.dps[1]))}${heal ? stat('Overhealing', pct(s.over[0]), pct(s.over[1])) : ''}${stat('Crit rate, direct hits', pct(s.crit[0].crit), pct(s.crit[1].crit))}${stat('Time not casting', '~' + pct(s.idle[0]), '~' + pct(s.idle[1]))}${heal ? '' : stat('Pulls you won', s.rows.filter(r => r.you > r.them).length, s.rows.filter(r => r.you < r.them).length)}</div>${heal ? '<p class="soft">Healing depends on who got hurt and who else was healing, so more isn\'t better by itself.</p>' : ''}
+    <h2>Where the gap comes from</h2><p class="soft">These add up to your ${signed(gap)} ${U.rate} difference over all of these pulls.</p><div class="why">${F.map(([k, n]) => `<div><span>${n}</span><i><u class="${s.tot[k] > 0 ? 'up' : ''}" style="width:${Math.abs(s.tot[k]) / m * 50}%"></u></i><span class="${sgn(s.tot[k])}">${signed(s.tot[k])}</span></div>`).join('')}</div>
     <p class="soft">${s.luck ? 'Over this many hits, the crit difference is still small enough to be luck.' : 'The crit difference is bigger than luck usually gives.'} You had ${f0(s.crit[0].critN)} direct hits and ${esc(them)} had ${f0(s.crit[1].critN)}.</p>
-    <h2>Habits that cost you most</h2><ul class="todo">${s.habits[0].slice(0, 8).map(h => { const o = theirs.get(h.id), [t, d] = slip(h, true); return `<li><b>${esc(t)}</b><em>~${f0(h.dps)} DPS</em><span>${esc(d)} In ${h.fights} of ${plus(s.rows.length, 'pull')}. <span class="t">~${f0(o?.dps || 0)} DPS</span></span></li>`; }).join('')}</ul>
-    ${s.cls && s.play[0] ? `<h2>${esc(Classes.ALL[s.cls].tab)}</h2>${playTable(Classes.ALL[s.cls], s.play, them)}` : ''}${s.tips.length ? `<h2>${esc(s.cls)} checks</h2>${tipList(s.tips.map(t => ({ ...t, text: `On ${t.n} of ${plus(s.rows.length, 'pull')}.` })))}` : ''}
+    <h2>${heal ? 'Pauses' : 'Habits that cost you most'}</h2><ul class="todo">${s.habits[0].slice(0, 8).map(h => { const o = theirs.get(h.id), [t, d] = slip(h, true); return `<li><b>${esc(t)}</b>${heal ? '' : `<em>~${f0(h.dps)} DPS</em>`}<span>${esc(d)} In ${h.fights} of ${plus(s.rows.length, 'pull')}. <span class="t">${heal ? sec(o?.total || 0) : `~${f0(o?.dps || 0)} DPS`}</span></span></li>`; }).join('')}</ul>
+    ${cm && s.play[0] ? `<h2>${esc(cm.tab)}</h2>${playTable(cm, s.play, them)}` : ''}${s.tips.length ? `<h2>${esc(s.cls)} checks</h2>${tipList(s.tips.map(t => ({ ...t, text: `On ${t.n} of ${plus(s.rows.length, 'pull')}.` })))}` : ''}
     ${s.cls === 'Hunter' ? coachPart(W.items.flatMap(it => { try { return [Core.normalize(Whole.unpack(it)[0])]; } catch { return []; } }), 'coach-all') : ''}
-    <h2>By ability</h2><p class="soft">DPS you gain or lose from each cause.</p><div class="scroll"><table><thead><tr><th>Ability</th><th>DPS</th><th>Gap</th><th>Attacks</th><th>Hit size</th><th>Crit</th><th>Misses</th></tr></thead><tbody>${s.abilities.filter(x => Math.max(x.you, x.them) >= 1).map(x => `<tr><td><b>${esc(x.key)}</b></td><td>${two(f0(x.you), f0(x.them))}</td>${['gap', 'use', 'size', 'crit', 'land'].map(k => `<td class="${sgn(x[k])}">${signed(x[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
-    <h2>Pull by pull</h2><div class="scroll"><table><thead><tr><th>Boss</th><th>Length</th><th>DPS</th><th>Gap</th><th>Crit</th></tr></thead><tbody>${s.rows.map(r => `<tr><td><b>${esc(r.boss)}</b><br><small class="soft">${r.kill ? 'Kill' : 'Wipe'}${r.died[0] != null ? `, you died at ${clock(r.died[0])}` : ''}${r.died[1] != null ? `, ${esc(them)} died at ${clock(r.died[1])}` : ''}</small></td><td>${clock(r.dur)}</td><td>${two(f0(r.you), f0(r.them))}</td><td class="${sgn(r.you - r.them)}">${signed(r.you - r.them)}</td><td>${two(r.crit[0] == null ? '–' : pct(r.crit[0]), r.crit[1] == null ? '–' : pct(r.crit[1]))}</td></tr>`).join('')}</tbody></table></div>${s.failed.length ? `<p class="soft">Couldn't make sense of ${esc(names(s.failed))}. The saved file still includes ${s.failed.length > 1 ? 'them' : 'it'}.</p>` : ''}`;
+    <h2>By ability</h2><p class="soft">${U.rate} you gain or lose from each cause.</p><div class="scroll"><table><thead><tr><th>Ability</th><th>${U.rate}</th><th>Gap</th>${U.heads.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${s.abilities.filter(x => Math.max(x.you, x.them) >= 1).map(x => `<tr><td><b>${esc(x.key)}</b></td><td>${two(f0(x.you), f0(x.them))}</td>${['gap', 'use', 'size', 'crit', 'land'].map(k => `<td class="${sgn(x[k])}">${signed(x[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+    <h2>Pull by pull</h2><div class="scroll"><table><thead><tr><th>Boss</th><th>Length</th><th>${U.rate}</th><th>Gap</th><th>Crit</th></tr></thead><tbody>${s.rows.map(r => `<tr><td><b>${esc(r.boss)}</b><br><small class="soft">${r.kill ? 'Kill' : 'Wipe'}${r.died[0] != null ? `, you died at ${clock(r.died[0])}` : ''}${r.died[1] != null ? `, ${esc(them)} died at ${clock(r.died[1])}` : ''}</small></td><td>${clock(r.dur)}</td><td>${two(f0(r.you), f0(r.them))}</td><td class="${sgn(r.you - r.them)}">${signed(r.you - r.them)}</td><td>${two(r.crit[0] == null ? '–' : pct(r.crit[0]), r.crit[1] == null ? '–' : pct(r.crit[1]))}</td></tr>`).join('')}</tbody></table></div>${s.failed.length ? `<p class="soft">Couldn't make sense of ${esc(names(s.failed))}. The saved file still includes ${s.failed.length > 1 ? 'them' : 'it'}.</p>` : ''}`;
 }
 $('b-all').onclick = () => readAll(false);
 $('whole').addEventListener('click', e => { const b = e.target.closest('[data-w]'); if (!b) return; if (b.dataset.w === 'stop') { W.stop = true; b.disabled = true; b.textContent = 'Stopping…'; } else if (b.dataset.w === 'more') readAll(true);
@@ -2532,8 +2990,8 @@ function basePlay(a, me) {
 const BV = {
   goals(b, a, me) {
     const st = (n, g, y) => `<div><span class="soft">${n}</span><strong>${g}</strong>${y != null ? `<span class="y">${y}</span>` : ''}</div>`, g = me && Base.goals(me, a);
-    return `<div class="big">${st('Goal DPS'.replace('DPS', b.metric.toUpperCase()), f0(a.amt.med), me && b.metric === 'dps' ? f0(me.amt) : null)}${st('Casts a minute', f1(a.cpm.med), me && f1(me.cpm))}${st('Crit rate, direct hits', pct(a.crit.med), me && pct(me.crit))}${st('Time not casting', '~' + pct(a.idle.med), me && '~' + pct(me.idle))}</div>
-    ${me ? `<div class="cols"><div><h2>What to work on</h2><p class="soft">Judged against the middle half of these ${a.n} players. DPS figures show how much more they get from that ability, not a promise: casting one thing more means casting another less.</p>${g.todo.length ? `<ul class="todo">${g.todo.map(t => `<li><b>${esc(t.title)}</b>${t.impact >= 1 ? `<em>${f0(t.impact)} DPS</em>` : ''}<span>${esc(t.text)}</span><button data-bt="${t.tab}">Show me</button></li>`).join('')}</ul>` : '<p>You\'re inside the usual range on everything measured here.</p>'}</div>
+    return `<div class="big">${st('Goal DPS'.replace('DPS', b.metric.toUpperCase()), f0(a.amt.med), me && (b.metric === 'hps') === (me.role === 'heal') ? f0(me.amt) : null)}${st('Casts a minute', f1(a.cpm.med), me && f1(me.cpm))}${st('Crit rate, direct hits', pct(a.crit.med), me && pct(me.crit))}${st('Time not casting', '~' + pct(a.idle.med), me && '~' + pct(me.idle))}</div>
+    ${me ? `<div class="cols"><div><h2>What to work on</h2><p class="soft">Judged against the middle half of these ${a.n} players. ${b.metric.toUpperCase()} figures show how much more they get from that ability, not a promise: casting one thing more means casting another less.</p>${g.todo.length ? `<ul class="todo">${g.todo.map(t => `<li><b>${esc(t.title)}</b>${t.impact >= 1 ? `<em>${f0(t.impact)} ${b.metric.toUpperCase()}</em>` : ''}<span>${esc(t.text)}</span><button data-bt="${t.tab}">Show me</button></li>`).join('')}</ul>` : '<p>You\'re inside the usual range on everything measured here.</p>'}</div>
     <div>${opening(b, me)}${g.ok.length ? `<h2>Already on target</h2><ul class="todo">${g.ok.map(t => `<li><b>${esc(t)}</b></li>`).join('')}</ul>` : ''}</div></div>` : noLog + opening(b, null) + abTable(a, null)}`;
   },
   when(b, a, me) {
@@ -2589,11 +3047,11 @@ async function setupBuilder() {
 // Full logs of the best players of one class, saved to a file Claude can study.
 const STUDY = 6;
 async function saveStudy() {
-  const w = B.world, boss = w.bosses.find(b => String(b.id) === $('sb').value), cls = w.classes.find(c => c.slug === $('sc').value), specs = (cls.specs || []).filter(s => Base.metricFor(cls.slug, s.slug) === 'dps'), items = [], tell = t => { const e = $('st'); if (e) e.textContent = t; };
+  const w = B.world, boss = w.bosses.find(b => String(b.id) === $('sb').value), cls = w.classes.find(c => c.slug === $('sc').value), specs = (cls.specs || []).filter(s => cls.slug === 'Paladin' || Base.metricFor(cls.slug, s.slug) === 'dps'), items = [], tell = t => { const e = $('st'); if (e) e.textContent = t; };
   $('sgo').disabled = true; let skipped = 0, why = '';
   try {
     for (const s of specs) {
-      const job = { boss: boss.id, cls: cls.slug, spec: s.slug, metric: 'dps' }, { rankings } = await Api.ranks(job, 1); let n = 0;
+      const job = { boss: boss.id, cls: cls.slug, spec: s.slug, metric: Base.metricFor(cls.slug, s.slug) }, { rankings } = await Api.ranks(job, 1); let n = 0;
       for (const e of rankings) { if (n >= STUDY) break; tell(`Reading ${s.name} ${n + 1} of ${STUDY}. ${plus(items.length, 'log')} so far.`); try { items.push({ spec: s.slug, amount: e.amount, raw: Whole.trim(await Api.topFull(e, job)) }); n++; } catch (x) { if (x.limited || x.signIn || x.offline) throw x; skipped++; } }
     }
   } catch (x) { why = x.message; }
@@ -2643,22 +3101,23 @@ function openFinder(from) {
   if (F.on) F.stop = true;
   F.me = { ...from, dur: from.fight.endTime - from.fight.startTime }; F.st = null; F.note = ''; screen('find'); drawFinder(); scrollTo(0, 0);
 }
+const unit = m => Base.metricFor(m.cls, m.spec).toUpperCase();
 function drawFinder() {
   const m = F.me, st = F.st, o = optNow(), i = m.info;
-  $('fw').innerHTML = `<strong>${esc(m.fight.name)}</strong><span class="y">${esc(m.name)}, ${esc(nice(m.spec))} ${esc(nice(m.cls))}, ${f0(m.dps)} DPS, ${m.fight.kill ? 'kill' : 'wipe'} in ${clock(m.dur)}</span>${/^SAMPLE/.test(m.code) ? '<span class="soft">Sample data with invented players</span>' : ''}`;
+  $('fw').innerHTML = `<strong>${esc(m.fight.name)}</strong><span class="y">${esc(m.name)}, ${esc(nice(m.spec))} ${esc(nice(m.cls))}, ${f0(m.dps)} ${unit(m)}, ${m.fight.kill ? 'kill' : 'wipe'} in ${clock(m.dur)}</span>${/^SAMPLE/.test(m.code) ? '<span class="soft">Sample data with invented players</span>' : ''}`;
   $('f-help').textContent = [o.hands && i?.hands ? `Uses ${Core.HANDS[i.hands]}, like you.` : '', i && !i.tree && o.talents !== '' ? 'Your log doesn\'t list talents, so that setting is ignored.' : '', o.time ? `Kills between ${clock(m.dur * (1 - o.time))} and ${clock(m.dur * (1 + o.time))}.` : '', o.comp ? `At least ${pct(Match.LIMITS.comp[o.comp])} the same classes and specs as your raid.` : '', o.gear === 'close' ? 'Item level within 1.5 of yours, and at least a third of the same items.' : o.gear ? 'Item level within 3 of yours.' : '', m.fight.kill ? '' : 'Your pull was a wipe, so its length is not a kill time. Choosing Any may work better.'].filter(Boolean).join(' ');
   $('f-go').textContent = F.on ? 'Stop' : 'Find players'; if (!st) { $('fr').innerHTML = F.on ? '<p>Reading your fight…</p>' : ''; return; }
   const row = (r, k) => { const dt = (r.dur - m.dur) / 1000, g = r.gear, df = r.diff.slice(0, 3).map(x => `${Math.abs(x.d)} ${x.d > 0 ? 'more' : 'fewer'} ${nice(x.cls)}${Math.abs(x.d) > 1 ? 's' : ''}`).join(', ');
-    return `<div class="hit"><div><b>${esc(r.name)}</b><span>${f0(r.amount)} DPS, ${signed(r.amount - m.dps)} on you</span></div><div><strong>${points(r.setup.gap)}</strong><span>${r.setup.theirs ? `Uses ${Core.HANDS[r.setup.theirs]}${r.setup.hands === false ? ', unlike you' : ''}` : 'No weapon in this log'}</span></div><div><strong>${clock(r.dur)}</strong><span>${Math.abs(dt) < 1 ? 'Same kill time' : `${f0(Math.abs(dt))} s ${dt < 0 ? 'faster' : 'slower'}`}</span></div><div><strong>${pct(r.comp)} same team</strong><span>${esc(df) || 'Same classes'}</span></div><div>${g ? `<strong>${g.same} of ${g.of} items the same</strong><span>${g.ilvl == null ? '' : Math.abs(g.ilvl) < .05 ? 'Same item level' : `Item level ${f1(Math.abs(g.ilvl))} ${g.ilvl > 0 ? 'higher' : 'lower'}`}${g.weapons ? ', same weapons' : g.other.length ? `, uses ${esc(g.other.join(' and '))}` : ''}</span>` : '<span>No gear in this log</span>'}</div><button class="btn" data-vs="${k}">Compare</button></div>`; };
+    return `<div class="hit"><div><b>${esc(r.name)}</b><span>${f0(r.amount)} ${unit(m)}, ${signed(r.amount - m.dps)} on you</span></div><div><strong>${points(r.setup.gap)}</strong><span>${r.setup.theirs ? `Uses ${Core.HANDS[r.setup.theirs]}${r.setup.hands === false ? ', unlike you' : ''}` : 'No weapon in this log'}</span></div><div><strong>${clock(r.dur)}</strong><span>${Math.abs(dt) < 1 ? 'Same kill time' : `${f0(Math.abs(dt))} s ${dt < 0 ? 'faster' : 'slower'}`}</span></div><div><strong>${pct(r.comp)} same team</strong><span>${esc(df) || 'Same classes'}</span></div><div>${g ? `<strong>${g.same} of ${g.of} items the same</strong><span>${g.ilvl == null ? '' : Math.abs(g.ilvl) < .05 ? 'Same item level' : `Item level ${f1(Math.abs(g.ilvl))} ${g.ilvl > 0 ? 'higher' : 'lower'}`}${g.weapons ? ', same weapons' : g.other.length ? `, uses ${esc(g.other.join(' and '))}` : ''}</span>` : '<span>No gear in this log</span>'}</div><button class="btn" data-vs="${k}">Compare</button></div>`; };
   const looked = `Checked ${f0(st.ranked)} ranked players. ${f0(st.inTime)} had a kill time in range, and ${f0(st.opened)} of those logs were opened${st.skipped ? ` (${st.skipped} private or unreadable)` : ''}.`;
-  $('fr').innerHTML = `${F.note ? `<p class="job">${esc(F.note)}</p>` : ''}${st.hits.length ? `<h2>${st.hits.length} match${st.hits.length > 1 ? 'es' : ''}, highest DPS first</h2>` : F.on ? '<h2>Looking…</h2>' : '<h2>No one fits all of that</h2>'}<p class="soft">${looked}</p>${st.hits.map((r, k) => row(r, 'h' + k)).join('')}
+  $('fr').innerHTML = `${F.note ? `<p class="job">${esc(F.note)}</p>` : ''}${st.hits.length ? `<h2>${st.hits.length} match${st.hits.length > 1 ? 'es' : ''}, highest ${unit(m)} first</h2>` : F.on ? '<h2>Looking…</h2>' : '<h2>No one fits all of that</h2>'}<p class="soft">${looked}</p>${st.hits.map((r, k) => row(r, 'h' + k)).join('')}
     ${!F.on && st.hits.length < 3 && st.near.length ? `<h2>Closest ones outside your limits</h2>${st.near.map((r, k) => row(r, 'n' + k)).join('')}` : ''}
     ${!F.on && !st.done ? '<div class="go"><button class="btn plain" id="f-more">Keep looking</button></div>' : ''}${!F.on && st.done && !st.hits.length ? '<p>That\'s everyone in the rankings. Try a wider kill time, or loosen one of the other settings.</p>' : ''}`;
 }
 async function find(again) {
   if (F.on) { F.stop = true; return; }
   const m = F.me, opt = again ? F.opt : optNow(); F.opt = opt; F.on = true; F.stop = false; F.note = ''; if (!again) F.st = null; drawFinder();
-  const st = F.st || Match.fresh(), mine = () => F.me === m, job = { boss: m.fight.encounterID, cls: m.cls, spec: m.spec, metric: 'dps', sample: /^SAMPLE/.test(m.code) };
+  const st = F.st || Match.fresh(), mine = () => F.me === m, job = { boss: m.fight.encounterID, cls: m.cls, spec: m.spec, metric: unit(m).toLowerCase(), sample: /^SAMPLE/.test(m.code) };
   try {
     m.info ||= await Api.peek(m.code, m.fight.id, m); if (!m.info) throw new Error('Couldn\'t read your team and gear from this log.');
     F.st = st; await Match.search(st, m, opt, { ranks: p => Api.ranks(job, p), peek: e => Api.peek(e.code, e.fight, { name: e.name, cls: m.cls, spec: m.spec }), stopped: () => F.stop || !mine(), tick: () => { if (mine()) drawFinder(); } });
@@ -2669,12 +3128,12 @@ async function versusOne(r, btn) {
   const m = F.me; F.stop = true; btn.disabled = true; btn.textContent = 'Loading…'; say('');
   try {
     const rep = await Api.report(r.code), f = rep.fights.find(x => x.id === r.fight); if (!f) throw new Error('That fight is missing from their log.');
-    const [a, b] = await Promise.all([m.raw || Api.report(m.code).then(x => Api.player(m.code, x, m.fight, { id: m.id, spec: m.spec })), Api.player(r.code, rep, f, { id: r.id, spec: m.spec })]);
+    const [a, b] = await Promise.all([m.raw || Api.report(m.code).then(x => Api.player(m.code, x, m.fight, { id: m.id, cls: m.cls, spec: m.spec })), Api.player(r.code, rep, f, { id: r.id, cls: m.cls, spec: m.spec })]);
     m.raw = a; show([a, b]);
     if (S.reps[0] && links[0].code === m.code) { $('u-1').value = /^SAMPLE/.test(r.code) ? r.code : `${Api.HOST}/reports/${r.code}?fight=${r.fight}&source=${r.id}`; loadLog(1, { code: r.code, fight: r.fight, source: r.id }); }
   } catch (e) { say(e.message); if (e.signIn) drawAuth(); btn.disabled = false; btn.textContent = 'Compare'; }
 }
-$('b-find').onclick = () => { const w = S.roster[0].find(p => p.id == $('p-0').value); openFinder({ code: links[0].code, fight: fightOf(0), id: w.id, name: w.name, cls: w.cls, spec: w.spec, dps: w.dps }); };
+$('b-find').onclick = () => { const w = S.roster[0].find(p => p.id == $('p-0').value); openFinder({ code: links[0].code, fight: fightOf(0), id: w.id, name: w.name, cls: w.cls, spec: w.spec, dps: Core.roleOf(w.cls, w.spec) === 'heal' ? w.hps : w.dps }); };
 $('b-like').onclick = () => { const r = S.raw[0]; openFinder({ code: links[0] && S.reps[0]?.code === r.report.code ? links[0].code : r.report.code, fight: r.fight, id: r.playerId, name: S.P.name, cls: S.P.cls, spec: r.spec || S.P.spec, dps: Core.measure(S.P, 0, S.P.dur).dps, raw: r }); };
 $('f-go').onclick = () => find(false);
 for (const x of ['f-tal', 'f-hands', 'f-time', 'f-comp', 'f-gear']) $(x).onchange = () => { if (F.on) F.stop = true; drawFinder(); };

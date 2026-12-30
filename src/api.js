@@ -106,7 +106,7 @@ const Api = (() => {
       fights(killType: Encounters) { id name encounterID difficulty size kill startTime endTime fightPercentage inProgress
         phaseTransitions { id startTime } enemyNPCs { id gameID instanceCount } }
       masterData { abilities { gameID name icon type } actors { id gameID name type subType petOwner } } } } }`,
-    Roster: `query Roster($code: String!, $fight: Int!) { reportData { report(code: $code) { table(dataType: DamageDone, fightIDs: [$fight]) } } }`,
+    Roster: `query Roster($code: String!, $fight: Int!) { reportData { report(code: $code) { table(dataType: DamageDone, fightIDs: [$fight]) healing: table(dataType: Healing, fightIDs: [$fight]) } } }`,
     Player: `query Player($code: String!, $fight: Int!, $player: Int!) { reportData { report(code: $code) {
       details: playerDetails(fightIDs: [$fight], includeCombatantInfo: true)
       buffs: table(dataType: Buffs, fightIDs: [$fight], sourceID: $player)
@@ -124,12 +124,14 @@ const Api = (() => {
       masterData { abilities { gameID name icon type } actors { id gameID name type subType petOwner } } } } }`,
     Peek: `query Peek($code: String!, $fight: Int!) { rateLimitData { limitPerHour pointsSpentThisHour pointsResetIn } reportData { report(code: $code) {
       details: playerDetails(fightIDs: [$fight], includeCombatantInfo: true) } } }`,
-    Top: `query Top($code: String!, $fight: Int!, $player: Int!) { rateLimitData { limitPerHour pointsSpentThisHour pointsResetIn } reportData { report(code: $code) {
+    Top: `query Top($code: String!, $fight: Int!, $player: Int!, $heal: Boolean!, $tank: Boolean!) { rateLimitData { limitPerHour pointsSpentThisHour pointsResetIn } reportData { report(code: $code) {
       details: playerDetails(fightIDs: [$fight], includeCombatantInfo: true)
       buffs: table(dataType: Buffs, fightIDs: [$fight], sourceID: $player)
       info: events(dataType: CombatantInfo, fightIDs: [$fight], sourceID: $player, limit: 100) { data }
       casts: events(dataType: Casts, fightIDs: [$fight], sourceID: $player, limit: 10000) { data nextPageTimestamp }
-      damage: events(dataType: DamageDone, fightIDs: [$fight], sourceID: $player, limit: 10000) { data nextPageTimestamp } } } }`
+      damage: events(dataType: DamageDone, fightIDs: [$fight], sourceID: $player, limit: 10000) { data nextPageTimestamp }
+      heals: events(dataType: Healing, fightIDs: [$fight], sourceID: $player, limit: 10000) @include(if: $heal) { data nextPageTimestamp }
+      taken: events(dataType: DamageTaken, fightIDs: [$fight], targetID: $player, includeResources: true, limit: 10000) @include(if: $tank) { data } } } }`
   };
   let allowance = null;                                   // what Warcraft Logs last said about this hour's points
   const left = () => { if (!allowance) return null; const resetMs = allowance.until - Date.now(); return resetMs <= 0 ? null : { frac: 1 - allowance.spent / allowance.limit, resetMs, ...allowance }; };
@@ -193,31 +195,47 @@ const Api = (() => {
   async function roster(code, fight, rep) {
     const r = await get('Roster', { code, fight: fight.id }), sec = (fight.endTime - fight.startTime) / 1000;
     const known = new Map(rep.masterData.actors.map(a => [a.id, a]));
-    return (r.table?.data?.entries || []).filter(e => known.get(e.id)?.type === 'Player')
-      .map(e => ({ id: e.id, name: e.name, cls: e.type, spec: (e.icon || '').split('-')[1] || '', dps: e.total / sec })).sort((a, b) => b.dps - a.dps);
+    const l = x => (x?.data?.entries || []).filter(e => known.get(e.id)?.type === 'Player'), all = new Map(), heal = new Map(l(r.healing).map(e => [e.id, e.total / sec]));
+    for (const e of [...l(r.table), ...l(r.healing).map(e => ({ ...e, total: 0 }))]) if (!all.has(e.id)) {              // a healer who hit nothing is only in the second list
+      const spec = (e.icon || '').split('-')[1] || ''; all.set(e.id, { id: e.id, name: e.name, cls: e.type, spec, dps: e.total / sec, hps: heal.get(e.id) || 0, role: Core.roleOf(e.type, spec) });
+    }
+    return [...all.values()].sort((a, b) => b.dps - a.dps);
   }
-  // lite: leave out what the enemies and the rest of the raid did.
+  // What the whole raid went through, kept small: damage taken each second, and what the dead took in their last 5 seconds.
+  function raidPain(l, fight, deaths, me) {
+    const hurt = Array(Math.ceil((fight.endTime - fight.startTime) / 1000) + 1).fill(0), amt = e => (e.amount || 0) + (e.absorbed || 0);
+    for (const e of l) { const s = Math.floor((e.timestamp - fight.startTime) / 1000); if (s >= 0 && s < hurt.length) hurt[s] += amt(e); }
+    const fallen = deaths.filter(d => d.targetID !== me && (!d.type || d.type === 'death')).slice(0, 40).map(d => { const last = l.filter(e => e.targetID === d.targetID && e.timestamp <= d.timestamp + 50 && e.timestamp > d.timestamp - 5000); return { t: d.timestamp, id: d.targetID, took: last.reduce((s, e) => s + amt(e), 0), max: Math.max(0, ...last.map(e => e.resourceActor === 2 ? e.maxHitPoints || 0 : 0)), hits: last.length }; });
+    return { hurt, fallen };
+  }
+  // lite: leave out what the enemies and the rest of the raid did, unless it's a healer's or a tank's log.
   async function player(code, rep, fight, who, lite) {
-    const none = Promise.resolve(null), [p, casts, damage, debuffs, foes, taken] = await Promise.all([
+    // Paladins of every kind heal or absorb. Other classes' healing is only read for healers.
+    const role = Core.roleOf(who.cls, who.spec), heals = role === 'heal' || who.cls === 'Paladin', none = Promise.resolve(null); let raid = null;
+    const [p, casts, damage, debuffs, foes, taken, heal, info] = await Promise.all([
       get('Player', { code, fight: fight.id, player: who.id }),
       events(code, fight, 'Casts', { player: who.id, res: true }),
       events(code, fight, 'DamageDone', { player: who.id, res: true }),
       events(code, fight, 'Debuffs', { side: 'Enemies' }),
       // What was going on around you. The comparison still works without these two.
       lite ? none : events(code, fight, 'Casts', { side: 'Enemies', res: true }).catch(() => null),
-      lite ? none : events(code, fight, 'DamageTaken', { side: 'Friendlies', res: true }).then(l => l.filter(e => e.targetID === who.id)).catch(() => null)
+      lite && role === 'dps' ? none : events(code, fight, 'DamageTaken', { side: 'Friendlies', res: true }).then(l => { raid = l; return l.filter(e => e.targetID === who.id); }).catch(() => null),
+      heals ? events(code, fight, 'Healing', { player: who.id, res: true }).catch(() => null) : none,
+      role === 'heal' ? events(code, fight, 'CombatantInfo', {}).catch(() => null) : none                       // to see who carries this healer's buffs
     ]);
+    const extra = !heals ? {} : { heals: heal, ...(role === 'heal' && raid ? raidPain(raid, fight, p.deaths?.data || [], who.id) : {}), given: (info || []).filter(e => e.sourceID !== who.id).flatMap(e => (e.auras || []).filter(a => a.source === who.id).map(a => ({ to: e.sourceID, ability: a.ability, key: a.name }))) }; raid = null;
     // Keep only the names this player's events need, so a saved comparison stays small.
     const ab = new Set(), ac = new Set([who.id, ...(fight.enemyNPCs || []).map(n => n.id)]);
     const bosses = new Set(rep.masterData.actors.filter(a => a.subType === 'Boss').map(a => a.id));
     const deb = debuffs.filter(e => !bosses.size || bosses.has(e.targetID) || !(fight.enemyNPCs || []).some(n => bosses.has(n.id)));
-    for (const e of [...casts, ...damage, ...deb, ...(foes || []), ...(taken || [])]) { ab.add(e.abilityGameID); ac.add(e.sourceID); ac.add(e.targetID); }
+    for (const g of extra.given || []) { ab.add(g.ability); ac.add(g.to); } for (const f of extra.fallen || []) ac.add(f.id);
+    for (const e of [...casts, ...damage, ...deb, ...(foes || []), ...(taken || []), ...(extra.heals || [])]) { ab.add(e.abilityGameID); ac.add(e.sourceID); ac.add(e.targetID); }
     for (const a of p.info?.data?.[0]?.auras || []) ab.add(a.ability);
     return {
       report: { code: rep.code, title: rep.title, startTime: rep.startTime, phases: rep.phases,
         masterData: { abilities: rep.masterData.abilities.filter(a => ab.has(a.gameID)), actors: rep.masterData.actors.filter(a => ac.has(a.id)) } },
       fight, playerId: who.id, spec: who.spec, details: Core.findDetails(p.details, who.id), buffs: p.buffs, info: p.info?.data || [], deaths: p.deaths?.data || [],
-      casts, damage, debuffs: deb, foes, taken
+      casts, damage, debuffs: deb, foes, taken, ...extra
     };
   }
   /* ---- baselines ---- */
@@ -237,7 +255,7 @@ const Api = (() => {
   // Everything one ranked player did, for the file Claude studies.
   async function topFull(e, job) {
     const rep = await report(e.code), fight = rep.fights.find(f => f.id === e.fight); if (!fight) throw new Error('That fight is missing.');
-    const l = (await roster(e.code, fight, rep)).filter(x => x.cls === job.cls), who = l.filter(x => x.name === e.name), same = who.length ? who : l.filter(x => Math.abs(x.dps - e.amount) < e.amount * .02); if (same.length !== 1) throw new Error('Couldn\'t tell which player this is.');
+    const l = (await roster(e.code, fight, rep)).filter(x => x.cls === job.cls), who = l.filter(x => x.name === e.name), num = x => job.metric === 'hps' ? x.hps : x.dps, same = who.length ? who : l.filter(x => Math.abs(num(x) - e.amount) < e.amount * .02); if (same.length !== 1) throw new Error('Couldn\'t tell which player this is.');
     try { return await player(e.code, rep, fight, { ...same[0], spec: job.spec }, true); } finally { forget(e.code, fight.id); cache.delete('Report' + JSON.stringify({ code: e.code })); }
   }
   async function topLog(e, job) {
@@ -245,12 +263,12 @@ const Api = (() => {
     let who = rep.masterData.actors.filter(a => a.type === 'Player' && a.name === e.name);
     if (who.length !== 1) {                                 // hidden or shared name: find the player with the ranked spec and number
       const sec = (fight.endTime - fight.startTime) / 1000, t = await ask('Roster', { code: e.code, fight: e.fight });
-      who = (t.table?.data?.entries || []).filter(x => x.type === job.cls && Math.abs(x.total / sec - e.amount) < e.amount * .02);
+      who = ((job.metric === 'hps' ? t.healing : t.table)?.data?.entries || []).filter(x => x.type === job.cls && Math.abs(x.total / sec - e.amount) < e.amount * .02);
       if (who.length !== 1) throw new Error('Couldn\'t tell which player this is.');
     }
-    const d = await ask('Top', { code: e.code, fight: e.fight, player: who[0].id });
-    if (d.casts?.nextPageTimestamp || d.damage?.nextPageTimestamp || !d.casts?.data?.length) throw new Error('Incomplete log.');
-    const p = Core.normalize({ report: rep, fight, playerId: who[0].id, spec: job.spec, details: Core.findDetails(d.details, who[0].id), buffs: d.buffs, info: d.info?.data || [], deaths: [], casts: d.casts.data, damage: d.damage?.data || [], debuffs: [] });
+    const role = Core.roleOf(job.cls, job.spec), d = await ask('Top', { code: e.code, fight: e.fight, player: who[0].id, heal: role === 'heal' || job.cls === 'Paladin', tank: role === 'tank' });
+    if (d.casts?.nextPageTimestamp || d.damage?.nextPageTimestamp || d.heals?.nextPageTimestamp || !d.casts?.data?.length) throw new Error('Incomplete log.');
+    const p = Core.normalize({ report: rep, fight, playerId: who[0].id, spec: job.spec, details: Core.findDetails(d.details, who[0].id), buffs: d.buffs, info: d.info?.data || [], deaths: [], casts: d.casts.data, damage: d.damage?.data || [], debuffs: [], ...(d.heals ? { heals: d.heals.data || [] } : {}), ...(d.taken?.data?.length ? { taken: d.taken.data.filter(x => x.targetID === who[0].id) } : {}) });
     return { sum: Base.summarize(p, e.amount), icons: p.icons };
   }
   const peek = async (code, fight, who) => Match.read((await get('Peek', { code, fight })).details, who);
