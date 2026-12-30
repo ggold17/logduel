@@ -85,6 +85,7 @@ Sources: wowsims/forever (sim/rogue, its rotation in ui/specs/rogue/dps/apls and
   - Combo points sit on a target. Changing target loses them, which isn't the same as wasting them past five. Ruthlessness adds points the log doesn't show, so a count is only a minimum.
   - Death Mark stores 12% x Coup de Grace x points of physical damage on the target over 6 seconds, bleeds twice, Windfury Totem never, matching payouts to within a point. It has a cap: (156 + 245 x points + 0.04 x attack power x points) x (1 + crit) x Coup de Grace x 1.5. A third of the real marks reached it. A mark on a target that leaves pays 1.
   - Hits: Hemorrhage, Garrote, Rupture, Ghostly Strike and poisons within about 5%. unmitigatedAmount leaves out Hemorrhage's 40% on bleeds. Poisons carry a Roman numeral in their name. Ability names in these logs have no rank, so tell ranks apart by spell ID.
+  - Both logs ran on for 9 seconds after the last enemy was beaten. Core.over finds that, and the class reviews stop there. Compare two players' DPS over the time both were really fighting, never over a window that runs past one of them.
   - Not seen yet: Slice and Dice, Adrenaline Rush, Mutilate, Backstab, Combat and Assassination.
 
 ## Roles

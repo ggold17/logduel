@@ -35,7 +35,7 @@ const Paladin = (() => {
 
   /* ---- what all three share ---- */
   function common(p) {
-    const t = talents(p.tree), has = n => t?.has(n) || 0, end = Math.min(p.dur, p.deaths[0] ?? Infinity);
+    const t = talents(p.tree), has = n => t?.has(n) || 0, end = Math.min(C.over(p), p.deaths[0] ?? Infinity);
     const own = p.casts.filter(c => !c.pet && !c.auto && c.t <= end).map(c => ({ ...c, k: base(c.key) })).sort((x, y) => x.t - y.t); if (own.length < 5 || end < 15000) return null;
     const hits = p.dmg.filter(e => !e.pet && e.t <= end).map(e => ({ ...e, k: base(e.key) })), n = k => own.filter(c => c.k === k), room = cd => Math.floor(end / cd) + 1, use = k => ({ n: n(k).length, room: room(cooldown(k, p)) });
     const bandsOf = k => C.clip(C.union(Object.entries(p.buffs).filter(([x, b]) => base(x) === k && !b.pullOnly).flatMap(([, b]) => b.bands)), 0, end), atPull = k => p.pull.some(x => base(x) === k);

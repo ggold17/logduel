@@ -226,6 +226,12 @@ const Core = (() => {
     const W = typeof Weapons !== 'undefined' ? Weapons : require('./weapons.js'), dual = p.hands === 'dual' || p.hands == null && p.cls === 'Rogue', form = p.cls === 'Druid';      // a Druid's forms have their own speed
     const l = (dual ? [15, 16] : [15]).map(i => W[p.gear?.[i]?.id]?.[2]).filter(Boolean); return { dual, ms: form ? null : l.length ? Math.min(...l) * 1000 + TOLERANCE : dual ? 2900 + TOLERANCE : null };
   }
+  /* When the fighting stopped. A log can run on for several seconds after the last enemy is beaten. If you did nothing and no enemy cast anything in that
+     time, nobody was fighting, so it isn't held against you. Needs the enemies' casts, because without them it could just as well be you standing still. */
+  function over(p) {
+    if (!p.foes?.length) return p.dur; let last = 0; for (const l of [p.foes, p.dmg.filter(e => !e.tick && !e.pet), p.casts.filter(c => !c.pet), (p.heals || []).filter(e => !e.tick)]) for (const e of l) if (e.t > last) last = e.t;
+    return p.dur - last > 4000 ? last + 500 : p.dur;
+  }
   const onEnergy = p => gcdOf(p) === 1000;               // these players wait for energy, so a pause between casts isn't a mistake by itself
   function measure(p, a, b, by = byOf(p)) {
     const GCD = gcdOf(p);
@@ -406,6 +412,6 @@ const Core = (() => {
     return { todo, good, notes, ilvl: [la, lb] };
   }
 
-  return { roleOf, byOf, swingLimit, gcdOf, onEnergy, SETUP, HANDS, treeOf, talentGap, handsOf, sameSetup, SLOTS, base, isOffGcd, parseUrl, sharedEncounters, bestAttempt, findDetails, normalize, measure, explain, critLuck, align, advise, union, length, clip, median, clock, f0, f1, pct };
+  return { roleOf, byOf, swingLimit, over, gcdOf, onEnergy, SETUP, HANDS, treeOf, talentGap, handsOf, sameSetup, SLOTS, base, isOffGcd, parseUrl, sharedEncounters, bestAttempt, findDetails, normalize, measure, explain, critLuck, align, advise, union, length, clip, median, clock, f0, f1, pct };
 })();
 if (typeof module !== 'undefined') module.exports = Core;

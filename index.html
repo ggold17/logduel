@@ -113,7 +113,7 @@ table{border-collapse:collapse;width:100%}th{font-weight:600;color:var(--soft);f
   <p class="soft small" id="f-help"></p><div id="fr" aria-live="polite"></div>
 </div>
 </section>
-<p class="small soft wrap" id="ver">Version 598dbe2</p>
+<p class="small soft wrap" id="ver">Version 4aa47f4</p>
 </main>
 <div id="pop" hidden></div>
 <script>
@@ -345,6 +345,12 @@ const Core = (() => {
     const W = typeof Weapons !== 'undefined' ? Weapons : require('./weapons.js'), dual = p.hands === 'dual' || p.hands == null && p.cls === 'Rogue', form = p.cls === 'Druid';      // a Druid's forms have their own speed
     const l = (dual ? [15, 16] : [15]).map(i => W[p.gear?.[i]?.id]?.[2]).filter(Boolean); return { dual, ms: form ? null : l.length ? Math.min(...l) * 1000 + TOLERANCE : dual ? 2900 + TOLERANCE : null };
   }
+  /* When the fighting stopped. A log can run on for several seconds after the last enemy is beaten. If you did nothing and no enemy cast anything in that
+     time, nobody was fighting, so it isn't held against you. Needs the enemies' casts, because without them it could just as well be you standing still. */
+  function over(p) {
+    if (!p.foes?.length) return p.dur; let last = 0; for (const l of [p.foes, p.dmg.filter(e => !e.tick && !e.pet), p.casts.filter(c => !c.pet), (p.heals || []).filter(e => !e.tick)]) for (const e of l) if (e.t > last) last = e.t;
+    return p.dur - last > 4000 ? last + 500 : p.dur;
+  }
   const onEnergy = p => gcdOf(p) === 1000;               // these players wait for energy, so a pause between casts isn't a mistake by itself
   function measure(p, a, b, by = byOf(p)) {
     const GCD = gcdOf(p);
@@ -525,7 +531,7 @@ const Core = (() => {
     return { todo, good, notes, ilvl: [la, lb] };
   }
 
-  return { roleOf, byOf, swingLimit, gcdOf, onEnergy, SETUP, HANDS, treeOf, talentGap, handsOf, sameSetup, SLOTS, base, isOffGcd, parseUrl, sharedEncounters, bestAttempt, findDetails, normalize, measure, explain, critLuck, align, advise, union, length, clip, median, clock, f0, f1, pct };
+  return { roleOf, byOf, swingLimit, over, gcdOf, onEnergy, SETUP, HANDS, treeOf, talentGap, handsOf, sameSetup, SLOTS, base, isOffGcd, parseUrl, sharedEncounters, bestAttempt, findDetails, normalize, measure, explain, critLuck, align, advise, union, length, clip, median, clock, f0, f1, pct };
 })();
 if (typeof module !== 'undefined') module.exports = Core;
 
@@ -1335,7 +1341,7 @@ const HunterStyles = (() => {
   }
 
   function common(p) {
-    const t = H.talents(p.tree), has = n => t?.has(n) || 0, end = Math.min(p.dur, p.deaths[0] ?? Infinity), cd = k => H.cooldown(k, p);
+    const t = H.talents(p.tree), has = n => t?.has(n) || 0, end = Math.min(C.over(p), p.deaths[0] ?? Infinity), cd = k => H.cooldown(k, p);
     const all = p.casts.filter(c => !c.pet && c.t <= end).map(c => ({ ...c, k: base(c.key) })), own = all.filter(c => !c.auto); if (own.length < 5 || end < 15000) return null;
     const hits = p.dmg.filter(e => !e.pet && e.t <= end).map(e => ({ ...e, k: base(e.key) })), pets = p.dmg.filter(e => e.pet && e.t <= end), n = k => own.filter(c => c.k === k), use = (k, ms) => ({ n: n(k).length, room: Math.floor(end / ms) + 1 });
     const pay = f => { const l = own.filter(c => f.test(c.k)).length; return l ? sum(hits.filter(e => f.test(e.k)).map(e => e.amt)) / l : 0; };
@@ -1563,7 +1569,7 @@ const Rogue = (() => {
   const share = (a, b) => b ? a / b : null, MIN_LEFT = 8000;
   function play(p) {
     if (p.cls !== 'Rogue') return null;
-    const t = talents(p.tree), has = n => t?.has(n) || 0, end = Math.min(p.dur, p.deaths[0] ?? Infinity), cost = costOf(p);
+    const t = talents(p.tree), has = n => t?.has(n) || 0, end = Math.min(C.over(p), p.deaths[0] ?? Infinity), cost = costOf(p);
     const L = ledger(p), own = p.casts.filter(c => !c.pet && !c.auto && c.t <= end).map(c => ({ ...c, k: base(c.key), led: L.get(c) })).sort((x, y) => x.t - y.t); if (own.length < 5 || end < 15000) return null;
     const hits = p.dmg.filter(e => !e.pet && e.t <= end).map(e => ({ ...e, k: base(e.key) })), by = {}; for (const e of hits) (by[e.k] ||= []).push(e);
     const n = k => own.filter(c => c.k === k), count = Object.fromEntries(BUILD.map(k => [k, n(k).length])), style = BUILD.reduce((a, k) => count[k] > count[a] ? k : a);
@@ -1607,9 +1613,13 @@ const Rogue = (() => {
     const white = (by.Melee || []), inS = white.filter(e => sB.some(([a, b]) => e.t >= a && e.t <= b)), sLost = sUp > 8000 ? (end - sUp) * sum(inS.map(e => e.amt)) / sUp * .3 / 1.3 : 0;
     const ruptures = n('Rupture').length, wantR = t ? !has('Flawless Execution') && (has('Blood Splatter') > 0 || has('Hemorrhage') > 0) : ruptures >= 2, garrotes = n('Garrote').length, wantG = t ? has('Ghostly Strike') > 0 : false;
 
-    // Time a bleed was off that you could have covered: not the opening, the last seconds, the moments after changing target, or while you were out of reach.
+    // Time a bleed was off that you could have covered: not the opening, the last seconds on a target, the moments after changing to a new one, or while you were out of reach.
     const swaps = own.filter(c => c.tid != null && !/Premeditation|Potion/.test(c.k)).filter((c, i, a) => i && a[i - 1].tid !== c.tid).map(c => c.t), away = beat(hits.filter(e => !e.tick && !SPELLS[e.k]?.poison && (e.k === 'Melee' || SPELLS[e.k])).map(e => e.t), end, { floor: 200, slack: 1500, limit: C.swingLimit(p).ms });
-    const lapse = (up, from) => { const not = C.clip(C.union([...up, [0, from], [end - MIN_LEFT, end], ...swaps.map(t => [t - 3000, t + 9000]), ...(away?.out || []).map(([t, len]) => [t, t + len])]), 0, end); return end - C.length(not); };
+    // Whether the target was gone or beaten within seconds: then Eviscerate is the right finisher, because Rupture and Death Mark need time.
+    const leaving = c => swaps.some(t => t > c.t && t < c.t + MIN_LEFT + 2000) || (hits.filter(e => e.hp != null && e.tid === c.tid && e.t <= c.t).pop()?.hp ?? 1) < .12;
+    // A full bar with 4 or 5 points and Death Mark on cooldown: spending them and building again beats waiting.
+    const held = full.filter(x => x.lost >= 15).map(x => ({ t: x.t, lost: x.lost, next: fin.find(f => f.t >= x.t) })).filter(x => x.next?.k === 'Death Mark' && x.next.cp >= 4 && x.next.t - x.t < x.next.t && !own.some(c => c.t > x.t + 200 && c.t < x.next.t - 200 && SPELLS[c.k])).map(x => x.t);
+    const lapse = (up, from) => { const not = C.clip(C.union([...up, [0, from], [end - MIN_LEFT, end], ...swaps.map(t => [t - MIN_LEFT, t + 9000]), ...(away?.out || []).map(([t, len]) => [t, t + len])]), 0, end); return end - C.length(not); };
     const room = cd => Math.floor(end / cd) + 1, shankCd = cooldown('Shank', p), marks = fin.filter(f => f.k === 'Death Mark' && f.ok), pays = marks.filter(f => f.paid >= 100);
     // Only an enemy in front of you can parry.
     const melee = hits.filter(e => !e.tick && !SPELLS[e.k]?.poison && (e.k === 'Melee' || SPELLS[e.k])), parried = melee.filter(e => e.hit === 8);
@@ -1623,7 +1633,7 @@ const Rogue = (() => {
       min: end / 60000, end, style, t: !!t, seen, worth, lost, full, spill, over, fin, own,
       points: fin.filter(f => f.cp != null && f.k !== 'Slice and Dice'), low: fin.filter(f => f.low), early: fin.filter(f => f.early),
       snd: wantS ? { up: sUp, of: end } : null, sLost: wantS ? sLost : 0, rup: wantR || ruptures >= 2 ? { up: C.length(cover('Rupture', 2000)), of: end, want: wantR } : null, gar: wantG || garrotes >= 3 ? { up: C.length(cover('Garrote', 3000)), of: end, want: wantG } : null, ruptures, garrotes,
-      shank: { n: n('Shank').length, room: room(shankCd) }, shankHit: avg(n('Shank').map(c => sum(near(c).map(e => e.amt)))), back: back('Shank') - 5 + (has('Boot Knife') === 5 ? 10 : 0), moved, jumped, lapse: { rup: lapse(cover('Rupture', 2000), 10000), gar: lapse(cover('Garrote', 3000), 4000) }, fatEvis: n('Eviscerate').filter(c => has('Death Mark') && c.cp >= 4 && c.t < end - 10000 && !cover('Rupture', 2000).some(([a, b]) => c.t >= a - 1500 && c.t <= b)).map(c => c.t),
+      shank: { n: n('Shank').length, room: room(shankCd) }, held, evisEach: avg(n('Eviscerate').map(c => sum(near(c).map(e => e.amt)))), shankHit: avg(n('Shank').map(c => sum(near(c).map(e => e.amt)))), back: back('Shank') - 5 + (has('Boot Knife') === 5 ? 10 : 0), moved, jumped, lapse: { rup: lapse(cover('Rupture', 2000), 10000), gar: lapse(cover('Garrote', 3000), 4000) }, fatEvis: n('Eviscerate').filter(c => has('Death Mark') && c.cp >= 4 && c.t < end - 10000 && !leaving(c) && !cover('Rupture', 2000).some(([a, b]) => c.t >= a - 1500 && c.t <= b)).map(c => c.t),
       mark: has('Death Mark') || n('Death Mark').length ? { n: n('Death Mark').length, room: room(10000), paid: pays.length, pay: avg(pays.map(f => f.paid)), duds: marks.filter(f => f.dud), full: pays.filter(f => f.full), waits: marks.slice(1).map((f, i) => ({ t: marks[i].t, len: f.t - marks[i].t })).filter(x => x.len > 13000).sort((a, b) => b.len - a.len) } : null,
       parry: { n: parried.length, of: melee.length }, parryLost: sum(parried.map(e => typical(e.k))), cds,
       ghosts: n('Ghostly Strike').filter(c => !avoided(c) && c.t < end - MIN_LEFT && !after(c, 7300).some(x => /^(Garrote|Ambush)$/.test(x.k))).map(c => c.t),
@@ -1690,7 +1700,8 @@ const Rogue = (() => {
     if (w.mark) {
       const m = Math.floor(w.mark.room * .85) - w.mark.n; if (m > 0) tell(null, 'Use Death Mark every 10 seconds', `You ${used(w.mark.n)} and at most ${w.mark.room} would fit.${w.mark.pay ? ` Each one paid ${f0(w.mark.pay)} on average.` : ''} Have 4 or 5 combo points ready when it comes back.${w.mark.waits.length ? ` The longest wait was ${secs(w.mark.waits[0].len)}, from ${clock(w.mark.waits[0].t)}.` : ''}`);
       if (w.jumped.length) tell(null, 'Death Mark first, then your other finishers', `${plural(w.jumped.length, 'time')} you spent 4 or 5 points on something else while it was ready.`, w.jumped.map(f => f.t));
-      if (w.mark.duds.length) tell(each(w.mark.duds.length * w.mark.pay), 'Don\'t mark a target that\'s about to go', `${w.mark.duds.length} of ${w.mark.n} Death Marks paid nothing. It pays after 6 seconds, so the target has to be alive and in reach until then. Watch for phase changes.`, w.mark.duds.map(f => f.t));
+      if (w.held.length && !has('Flawless Execution')) tell(null, 'Don\'t save points for Death Mark with a full bar', `${plural(w.held.length, 'time')} you waited for it with 4 or 5 points and your energy overflowing. Use those points on Rupture or Eviscerate and build new ones: a full bar buys three Hemorrhages.`, w.held);
+      if (w.mark.duds.length) tell(w.evisEach ? each(w.mark.duds.length * w.evisEach) : null, 'Don\'t mark a target that\'s about to go', `${w.mark.duds.length} of ${w.mark.n} Death Marks paid nothing. It pays after 6 seconds, so the target has to be alive and in reach until then. In a target's last seconds, use Eviscerate instead.`, w.mark.duds.map(f => f.t));
       if (t && w.fatEvis.length && !has('Flawless Execution')) tell(null, 'Rupture before Eviscerate', `${plural(w.fatEvis.length, 'time')} you cast Eviscerate with Rupture off the target. With this build Rupture does more, and Death Mark counts it double. The simulator saves Eviscerate for the last few seconds.`, w.fatEvis);
     }
     if (w.rup?.want && w.lapse.rup > w.end * .08) tell(null, 'Keep Rupture running', `It was off for ${secs(w.lapse.rup)} when you could have had it up, not counting target changes and time out of reach. Put it back on when it ends, with ${has('Death Mark') ? 4 : 3} combo points or more, as long as the target will live.`);
@@ -1820,7 +1831,7 @@ const Paladin = (() => {
 
   /* ---- what all three share ---- */
   function common(p) {
-    const t = talents(p.tree), has = n => t?.has(n) || 0, end = Math.min(p.dur, p.deaths[0] ?? Infinity);
+    const t = talents(p.tree), has = n => t?.has(n) || 0, end = Math.min(C.over(p), p.deaths[0] ?? Infinity);
     const own = p.casts.filter(c => !c.pet && !c.auto && c.t <= end).map(c => ({ ...c, k: base(c.key) })).sort((x, y) => x.t - y.t); if (own.length < 5 || end < 15000) return null;
     const hits = p.dmg.filter(e => !e.pet && e.t <= end).map(e => ({ ...e, k: base(e.key) })), n = k => own.filter(c => c.k === k), room = cd => Math.floor(end / cd) + 1, use = k => ({ n: n(k).length, room: room(cooldown(k, p)) });
     const bandsOf = k => C.clip(C.union(Object.entries(p.buffs).filter(([x, b]) => base(x) === k && !b.pullOnly).flatMap(([, b]) => b.bands)), 0, end), atPull = k => p.pull.some(x => base(x) === k);

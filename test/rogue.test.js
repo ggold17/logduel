@@ -69,3 +69,14 @@ test('bleeds are judged only when you could have kept them up', () => {
 test('hits: bleeds without Hemorrhage\'s bonus, Rupture at your usual points, poisons by any rank', () => {
   const p = sub({ plan: [[RU, 1000, 4], [RU, 22000, 4], [HE, 30000], [HE, 33000], [HE, 36000]], white: 1000 }), s = R.sheet(p); near(s.rows.Rupture.should, (41 + 5.58 * 4 + .03 * 1.175 * s.ap) * 1.3, .01); near(s.rows.Garrote.mult, 1.2, 1e-9); assert.ok(s.rows['Instant Poison'].did > 0, 'Instant Poison VI is found');
 });
+test('the seconds after the last enemy is beaten are not held against you', () => {
+  const raw = F.twoWeapons({ dur: 120000, away: [110000, 125000] }); assert.ok(R.play(C.normalize(raw)).near2.lost > 8000, 'without enemy casts it could be you standing still');
+  const foe = t => ({ type: 'cast', timestamp: 5000 + t, sourceID: 90, abilityGameID: 11294 }); raw.foes = [foe(30000), foe(108000)]; const p = C.normalize(raw), w = R.play(p); assert.ok(C.over(p) < 111500 && C.over(p) > 108000); assert.ok(w.near2.lost < 1500, String(w.near2.lost)); assert.equal(w.shank.room, 14, 'one every 8 seconds until 1:50');
+  raw.foes.push(foe(117500)); assert.equal(C.over(C.normalize(raw)), 120000, 'an enemy was still fighting');
+});
+test('Eviscerate is right when the target is about to go', () => {
+  const plan = [[HE, 1000], [DM, 4000, 5], [HE, 15000], [HE, 18000], [EV, 30000, 5], ...[36, 39, 42, 45, 48].map(s => [HE, s * 1000, null, { on: 91 }])]; assert.deepEqual(R.play(sub({ plan })).fatEvis, [], 'changed target 6 s later'); assert.deepEqual(R.play(sub({ plan: plan.map(([n, t, cp]) => [n, t, cp]) })).fatEvis, [30000], 'still the same target');
+});
+test('waiting for Death Mark with a full bar', () => {
+  const plan = [[HE, 1000], [HE, 2000], [HE, 3000], [DM, 4000, 4], [HE, 9000], [DM, 18900, 4], [HE, 20000], [HE, 24000]], p = sub({ plan }), w = R.play(p); assert.equal(w.held.length, 1); assert.ok(says(p).includes('Don\'t save points for Death Mark with a full bar'));
+});

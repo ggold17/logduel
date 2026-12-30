@@ -28,7 +28,7 @@ function log({ pull = [], boot = 40, id = 5, name = 'Shiv', dur = 60000, plan, w
 function twoWeapons({ mh = 2.6, oh = 1.8, haste = [], away = null, dur = 180000, ids, ...o } = {}) {
   let r = 7; const fast = t => haste.reduce((a, [x, y, f]) => t >= x && t < y ? a * f : a, 1), wobble = () => ((r = r * 16807 % 2147483647) / 2147483647 - .5) * 60, raw = log({ dur, white: 1e9, plan: Array.from({ length: Math.floor(dur / 3100) }, (_, i) => ['Sinister Strike (Rank 8)', 1000 + i * 3000]).filter(c => !away || c[1] < away[0] || c[1] > away[1]), ...o });
   raw.damage = raw.damage.filter(e => e.abilityGameID !== 1 && e.abilityGameID !== 11337); if (ids) [15, 16].forEach((s, i) => { raw.info[0].gear[s] = ids[i] ? { id: ids[i], itemLevel: 63 } : { id: 999999, itemLevel: 63 }; });
-  for (const [speed, amount, from] of [[mh, 300, 300], [oh, 150, 500]]) for (let t = from; t < dur; t += speed * 1000 / fast(t)) { if (away && t >= away[0] && t < away[1]) t = away[1]; raw.damage.push({ type: 'damage', timestamp: 5000 + Math.round(t + wobble()), sourceID: raw.playerId, targetID: 90, abilityGameID: 1, hitType: 1, amount, unmitigatedAmount: amount }); }
+  for (const [speed, amount, from] of [[mh, 300, 300], [oh, 150, 500]]) for (let t = from; t < dur; t += speed * 1000 / fast(t)) { if (away && t >= away[0] && t < away[1]) t = away[1]; if (t < dur) raw.damage.push({ type: 'damage', timestamp: 5000 + Math.round(t + wobble()), sourceID: raw.playerId, targetID: 90, abilityGameID: 1, hitType: 1, amount, unmitigatedAmount: amount }); }
   raw.damage.sort((a, b) => a.timestamp - b.timestamp); return raw;
 }
 // Two whole fights: one that keeps energy moving, one that pauses, clips and finishes early.

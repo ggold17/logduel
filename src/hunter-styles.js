@@ -18,7 +18,7 @@ const HunterStyles = (() => {
   }
 
   function common(p) {
-    const t = H.talents(p.tree), has = n => t?.has(n) || 0, end = Math.min(p.dur, p.deaths[0] ?? Infinity), cd = k => H.cooldown(k, p);
+    const t = H.talents(p.tree), has = n => t?.has(n) || 0, end = Math.min(C.over(p), p.deaths[0] ?? Infinity), cd = k => H.cooldown(k, p);
     const all = p.casts.filter(c => !c.pet && c.t <= end).map(c => ({ ...c, k: base(c.key) })), own = all.filter(c => !c.auto); if (own.length < 5 || end < 15000) return null;
     const hits = p.dmg.filter(e => !e.pet && e.t <= end).map(e => ({ ...e, k: base(e.key) })), pets = p.dmg.filter(e => e.pet && e.t <= end), n = k => own.filter(c => c.k === k), use = (k, ms) => ({ n: n(k).length, room: Math.floor(end / ms) + 1 });
     const pay = f => { const l = own.filter(c => f.test(c.k)).length; return l ? sum(hits.filter(e => f.test(e.k)).map(e => e.amt)) / l : 0; };
