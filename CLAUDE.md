@@ -68,3 +68,10 @@ Sources: wowsims/forever (sim/rogue, its rotation in ui/specs/rogue/dps/apls and
 
 ## The raid sheet
 raid/index.html is a separate page the user asked to have online (/logduel/raid/): a weaving trainer, boss cards, a shopping list and a gear plan. It stands alone, isn't built from src/ and isn't linked from LogDuel. Edit it directly. Keep character names and report links out of it.
+
+## Was the coach right?
+src/coach.js reads the WeaveCoach addon's saved file (WeaveCoachDB.tracks: one line per instruction) and sets it against the log. The user wants to know how closely they follow the addon and where it's right or wrong, so the addon can be corrected from real damage.
+- Each instruction is followed by an 8 second window. Damage is before armor and crits, a sting or trap counts whole when it's cast, and an early sting pays for the ticks it replaced. Windfury is left out. Each fight is compared with itself, by number of targets.
+- A verdict needs six of each and twice the spread luck would give. Moments with no action for 4 seconds are left out, because a mechanic probably caused them.
+- One record goes with one pull (Coach.pair). Both files are called WeaveCoach.lua; the one under the account name is the right one.
+- On the user's 11 kills of 29 December, replayed through the addon, this found that it told them to walk in with Serpent Sting down. That was fixed in 2.1.0.

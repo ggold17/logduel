@@ -31,7 +31,7 @@ header button{min-height:44px;background:none;border:1px solid #ffffff55;border-
 .go{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:18px}#auth{background:var(--field);padding:18px 20px;margin-bottom:24px;border-radius:8px}#auth ol{padding-left:22px;margin:8px 0}#auth li{margin:6px 0}code{background:var(--bg);padding:1px 6px;border-radius:4px;overflow-wrap:anywhere}
 @media(max-width:640px){.pair{grid-template-columns:minmax(0,1fr)}}
 </style>
-<header><div class="wrap"><b>LogDuel</b><button id="b-base">Top 100 baselines</button><button id="b-like" hidden>Find a similar player</button><button id="b-change" hidden>Change logs</button><button id="b-open">Open saved file</button><button id="b-save" hidden>Save comparison</button><button id="b-out" hidden>Sign out</button><input type="file" id="f-open" accept=".json" hidden></div></header>
+<header><div class="wrap"><b>LogDuel</b><button id="b-base">Top 100 baselines</button><button id="b-like" hidden>Find a similar player</button><button id="b-change" hidden>Change logs</button><button id="b-open">Open saved file</button><button id="b-save" hidden>Save comparison</button><button id="b-out" hidden>Sign out</button><input type="file" id="f-open" accept=".json,.lua" hidden></div></header>
 <div id="msg" role="status" hidden><div class="wrap"><p></p></div></div>
 <main>
 <section id="setup"><div class="wrap">
@@ -113,7 +113,7 @@ table{border-collapse:collapse;width:100%}th{font-weight:600;color:var(--soft);f
   <p class="soft small" id="f-help"></p><div id="fr" aria-live="polite"></div>
 </div>
 </section>
-<p class="small soft wrap" id="ver">Version 96507ea</p>
+<p class="small soft wrap" id="ver">Version ca631a2</p>
 </main>
 <div id="pop" hidden></div>
 <script>
@@ -1541,6 +1541,74 @@ const Whole = (() => {
 })();
 if (typeof module !== 'undefined') module.exports = Whole;
 
+/* coach.js: sets the WeaveCoach addon's record of a fight against the real damage in the log.
+   The addon writes one line per instruction: when, what it said, why, what was done, how late, and the state it saw. */
+const Coach = (() => {
+  // The game's saved file is a Lua table written out as text. This reads just that: tables, strings, numbers, true and false.
+  function parse(text) {
+    let i = 0; const out = {};
+    const ws = () => { for (;;) { while (/\s/.test(text[i] || '')) i++; if (text.startsWith('--', i)) { while (i < text.length && text[i] !== '\n') i++; } else return; } };
+    const str = () => { const q = text[i++]; let s = ''; while (i < text.length && text[i] !== q) { if (text[i] === '\\') { const c = text[++i], d = /^\d{1,3}/.exec(text.slice(i, i + 3)); if (d) { s += String.fromCharCode(+d[0]); i += d[0].length; continue; } s += { n: '\n', t: '\t', r: '\r' }[c] ?? c; i++; } else s += text[i++]; } i++; return s; };
+    const value = () => { ws(); const c = text[i]; if (c === '{') return table(); if (c === '"' || c === "'") return str(); const m = /^(true|false|nil|-?[\d.]+(?:e[-+]?\d+)?)/i.exec(text.slice(i, i + 40)); if (!m) throw new Error('This file isn\'t one LogDuel can read.'); i += m[0].length; return m[0] === 'true' ? true : m[0] === 'false' ? false : m[0] === 'nil' ? null : +m[0]; };
+    const table = () => { i++; const o = {}; let n = 1; for (;;) { ws(); if (text[i] === '}') { i++; break; } if (i >= text.length) throw new Error('The file stops halfway.'); let k; if (text[i] === '[') { i++; k = value(); ws(); i++; ws(); i++; } else { const m = /^([A-Za-z_]\w*)\s*=/.exec(text.slice(i, i + 80)); if (m) { k = m[1]; i += m[0].length; } else k = n++; } o[k] = value(); ws(); if (text[i] === ',' || text[i] === ';') i++; } const ks = Object.keys(o); return ks.length && ks.every((k, j) => +k === j + 1) ? ks.map(k => o[k]) : o; };
+    for (;;) { ws(); const m = /^([A-Za-z_]\w*)\s*=/.exec(text.slice(i, i + 80)); if (!m) break; i += m[0].length; out[m[1]] = value(); }
+    return out;
+  }
+  const isFile = t => /^\s*WeaveCoach(Char)?DB\s*=/.test(t);
+  function read(text) { const db = parse(text).WeaveCoachDB; if (!db) throw new Error('That\'s the character file. Open the WeaveCoach.lua in the SavedVariables folder right under your account name.'); const list = Array.isArray(db.tracks) ? db.tracks : Object.values(db.tracks || {}); return list.filter(t => t && t.lines); }
+  const steps = t => t.lines.split(';').map(l => { const [at, step, why, did, late, raptor, big, arcane, sting, auto, targets] = l.split(','); const n = v => v === '' || v == null ? null : v / 100; return { t: at * 10 - (t.pull || 0) * 1000, step, why, did, late: n(late) || 0, raptor: n(raptor), big: n(big), arcane: n(arcane), sting: n(sting), auto: n(auto), targets: +targets || 1, hit: did === step }; });
+  // The same pull: the same boss, about as long, and the same evening when both know the time.
+  const same = (t, p) => t.boss === p.encounterID && Math.abs(t.seconds * 1000 - p.dur) < 12000 && (!t.ended || !p.date || t.ended < 1.7e9 || Math.abs(t.ended * 1000 - p.date - p.dur) < 15 * 60000);
+  // Each record goes with one pull only, the nearest in time and length.
+  function pair(tracks, players) {
+    const all = tracks.flatMap(track => players.filter(p => same(track, p)).map(p => ({ track, p, off: Math.abs(track.seconds * 1000 - p.dur) + (track.ended > 1.7e9 && p.date ? Math.abs(track.ended * 1000 - p.date - p.dur) : 0) + (track.kill === !!p.kill ? 0 : 6e4) }))).sort((a, b) => a.off - b.off), out = [];
+    for (const x of all) if (!out.some(o => o.track === x.track || o.p === x.p)) out.push(x);
+    return out;
+  }
+
+  // What each action was worth, put at the moment it was pressed: before armor and crits, so luck stays out. A sting or
+  // trap counts whole. Windfury is left out, because nobody chooses it.
+  function worth(p) {
+    const out = [], casts = p.casts.filter(c => !c.pet), use = new Set();
+    for (const c of casts) {
+      if (c.key === 'Raptor Strike' || c.auto) continue; const next = casts.find(d => d.key === c.key && d.t > c.t + 100), dot = /Sting|Trap|Volley|Mongoose/.test(c.key);
+      let v = 0; for (const e of p.dmg) if (!e.pet && e.key === c.key && !use.has(e) && e.t >= c.t - 60 && e.t < Math.min(next ? next.t : 1e12, c.t + (dot ? 40000 : 2500))) { v += e.raw || e.amt; use.add(e); }
+      // A sting renewed early throws away what the old one still had to give.
+      if (c.key === 'Serpent Sting') { const old = casts.filter(d => d.key === c.key && d.t < c.t - 100 && d.target === c.target).pop(), left = old ? Math.floor((old.t + 15400 - c.t) / 3000) : 0; if (left > 0) v -= left * v / Math.max(1, p.dmg.filter(e => e.key === c.key && e.tick && e.t > c.t && e.t < c.t + 15500 && (!next || e.t < next.t)).length); }
+      if (v > 0) out.push({ t: c.begin ?? c.t, v, key: c.key });
+    }
+    for (const e of p.dmg) if (!e.pet && !e.tick && /^(Auto Shot|Raptor Strike|Melee)$/.test(e.key)) out.push({ t: e.t, v: e.raw || e.amt, key: e.key });
+    return out.sort((a, b) => a.t - b.t);
+  }
+  const SPAN = 8000; // about one weave: long enough for a choice to show, short enough to still be about it
+  const mean = a => a.reduce((x, y) => x + y, 0) / a.length, varc = (a, m) => a.reduce((x, y) => x + (y - m) ** 2, 0) / Math.max(a.length - 1, 1);
+  // Two groups' averages and how far apart they are. sure: more than twice what luck alone would do.
+  const apart = (a, b, wide = 1) => { if (a.length < 6 || b.length < 6) return null; const x = mean(a), y = mean(b), se = wide * Math.sqrt(varc(a, x) / a.length + varc(b, y) / b.length); return { diff: x - y, se, sure: Math.abs(x - y) > 2 * se }; };
+  // fights: [{ track, p }]. Everything is compared within its own fight and with the same number of targets, in DPS.
+  function judge(fights) {
+    const all = [];
+    for (const { track, p } of fights) {
+      const w = worth(p), S = steps(track).filter(s => s.t >= 0 && s.t < p.dur - 3000), casts = p.casts.filter(c => !c.pet && !c.auto).map(c => c.begin ?? c.t);
+      for (const s of S) { const to = Math.min(s.t + SPAN, p.dur); let v = 0; for (const x of w) if (x.t >= s.t - 50 && x.t < to) v += x.v; s.rate = v / ((to - s.t) / 1000);
+        const inside = [s.t, ...casts.filter(c => c > s.t && c < to), to]; s.idle = Math.max(...inside.slice(1).map((c, i) => c - inside[i])) > 4000; s.p = p; s.track = track; s.many = s.targets > 1; }
+      for (const many of [false, true]) { const g = S.filter(s => s.many === many && !s.idle); if (g.length < 5) { S.filter(s => s.many === many).forEach(s => { s.skip = true; }); continue; } const m = mean(g.map(s => s.rate)); S.forEach(s => { if (s.many === many) { s.base = m; s.gain = s.rate / m - 1; } }); }
+      all.push(...S.filter(s => !s.skip));
+    }
+    // A fight full of adds would drown out the rest, so every fight counts by share, shown as DPS at your usual level.
+    const usual = all.length ? mean(all.map(s => s.base)) : 0; for (const s of all) s.gain *= usual;
+    const busy = all.filter(s => !s.idle), by = {};
+    for (const s of all) (by[s.step] ||= []).push(s);
+    const list = Object.entries(by).map(([step, a]) => { const live = a.filter(s => !s.idle), hit = live.filter(s => s.hit), other = live.filter(s => !s.hit && s.did !== '-'), none = live.filter(s => s.did === '-'), inst = {}; for (const s of a) if (!s.hit) inst[s.did] = (inst[s.did] || 0) + 1;
+      return { step, n: a.length, hit: a.filter(s => s.hit).length, late: a.some(s => s.hit) ? mean(a.filter(s => s.hit).map(s => s.late)) : null, instead: Object.entries(inst).sort((x, y) => y[1] - x[1])[0], choice: apart(hit.map(s => s.gain), other.map(s => s.gain)), any: apart(hit.map(s => s.gain), [...other, ...none].map(s => s.gain)) }; }).sort((a, b) => b.n - b.hit - (a.n - a.hit));
+    const spots = busy.filter(s => !s.hit).map(s => { const ref = busy.filter(x => x.hit && x.step === s.step && x.many === s.many); return ref.length < 4 ? null : { ...s, beat: s.gain - mean(ref.map(x => x.gain)) }; }).filter(Boolean).sort((a, b) => b.beat - a.beat);
+    // The clearest moments: at most two from a fight, and never twice from the same few seconds.
+    const pick = list => list.reduce((o, s) => o.length < 5 && o.filter(x => x.p === s.p).length < 2 && !o.some(x => x.p === s.p && Math.abs(x.t - s.t) < SPAN) ? [...o, s] : o, []);
+    return { n: all.length, hit: all.filter(s => s.hit).length, idle: all.length - busy.length, total: apart(busy.filter(s => s.hit).map(s => s.gain), busy.filter(s => !s.hit).map(s => s.gain), 2), list, better: pick(spots.filter(s => s.did !== '-' && s.beat > 0)), worse: pick(spots.filter(s => s.beat < 0).reverse()), all };
+  }
+  return { isFile, parse, read, steps, same, pair, worth, judge, SPAN };
+})();
+if (typeof module !== 'undefined') module.exports = Coach;
+
 /* demo.js: a made-up raid night. It answers the same questions as Warcraft Logs, so the sample runs through the real code. */
 const Demo = (() => {
   const A = { // id: name, icon, cooldown ms, base damage, weapon
@@ -2205,7 +2273,7 @@ const VIEWS = {
     if (!x) return `<h2>${esc(m.tab)}</h2><p>${esc(m.only)}</p>${todo}`;
     const l = m.log(x), cell = c => typeof c === 'object' ? `<td class="${c.bad ? 'neg' : ''}">${esc(c.t)}</td>` : `<td>${esc(c)}</td>`;
     return `<h2>${esc(m.tab)}</h2><p class="soft">${esc(m.intro)}</p>${playTable(m, [m.add([x]), m.add([y])], Q.name)}${todo}
-    <h2>${esc(l.title)}</h2>${l.note ? `<p class="soft">${esc(l.note)}</p>` : ''}<div class="scroll"><table><thead><tr>${l.head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${l.rows.map(r => `<tr>${r.map(cell).join('')}</tr>`).join('')}</tbody></table></div>`;
+    <h2>${esc(l.title)}</h2>${l.note ? `<p class="soft">${esc(l.note)}</p>` : ''}<div class="scroll"><table><thead><tr>${l.head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${l.rows.map(r => `<tr>${r.map(cell).join('')}</tr>`).join('')}</tbody></table></div>${P.cls === 'Hunter' ? coachPart([P], 'coach-one') : ''}`;
   },
   spells() {
     const { P, Q } = S, m = mod(), x = m.sheet(P), y = m.sheet(Q), t = [m.talents(P.tree), m.talents(Q.tree)], n = v => v == null ? '–' : f0(v), d = v => v == null ? '–' : f1(v);
@@ -2310,10 +2378,32 @@ async function sample() {
   try { const raw = await Promise.all([Demo.YOURS, Demo.THEIRS].map(async c => { const r = await Api.report(c), f = r.fights[1], p = (await Api.roster(c, f, r)).find(x => x.cls === 'Hunter'); return Api.player(c, r, f, p); })); say(''); show(raw); } catch (e) { say(e.message); }
 }
 $('b-open').onclick = () => $('f-open').click();
-$('f-open').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const j = JSON.parse(await f.text()); if (j.app === 'logduel-baselines' && Array.isArray(j.items)) return await takeBaselines(j.items); if (j.app === 'logduel-whole' && Array.isArray(j.items)) { W.items = j.items; W.names = j.names; W.saved = true; W.note = ''; say(''); return drawWhole(); } if (j.app === 'logduel-study') return say('That file is for Claude to study. Attach it in your chat with Claude.'); if (j.app !== 'logduel' || !Array.isArray(j.raw)) throw 0; say(''); show(j.raw); } catch (x) { say(x?.message?.startsWith('LogDuel downloaded') ? x.message : 'That file isn\'t a saved LogDuel comparison.'); } };
+$('f-open').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { const text = await f.text(); if (Coach.isFile(text)) return takeCoach(text); const j = JSON.parse(text); if (j.app === 'logduel-baselines' && Array.isArray(j.items)) return await takeBaselines(j.items); if (j.app === 'logduel-whole' && Array.isArray(j.items)) { W.items = j.items; W.names = j.names; W.saved = true; W.note = ''; say(''); return drawWhole(); } if (j.app === 'logduel-study') return say('That file is for Claude to study. Attach it in your chat with Claude.'); if (j.app !== 'logduel' || !Array.isArray(j.raw)) throw 0; say(''); show(j.raw); } catch (x) { say(/^LogDuel downloaded|^This file isn't|^That's the character|^The file stops/.test(x?.message) ? x.message : 'That file isn\'t a saved LogDuel comparison.'); } };
 $('b-save').onclick = () => { const u = URL.createObjectURL(new Blob([JSON.stringify({ app: 'logduel', v: 1, raw: S.raw })], { type: 'application/json' })), l = document.createElement('a'); l.href = u; l.download = (S.P && S.Q ? `LogDuel ${S.P.boss} ${S.P.name} and ${S.Q.name}` : 'LogDuel unread logs').replace(/[^\p{L}\d ._-]/gu, '') + '.json'; l.click(); setTimeout(() => URL.revokeObjectURL(u), 5000); };
 addEventListener('hashchange', () => { route(); if (S.raw && !$('out').hidden) draw(); });
 let size = innerWidth; addEventListener('resize', () => { if (innerWidth !== size) { size = innerWidth; hide(); if (S.raw && S.tab === 'summary') chart(); } });
+
+/* ---------- was the WeaveCoach addon right? ---------- */
+function takeCoach(text) {
+  S.coach = Coach.read(text); const n = S.coach.length;
+  if (!n) return say('No fights in that file yet. The addon writes them when you type /reload or log out.');
+  if (!$('whole').hidden) { say(''); drawWhole(); $('coach-all')?.scrollIntoView(); } else if (S.raw && !/^SAMPLE/.test(S.raw[0].report.code) && !$('out').hidden && S.P?.cls === 'Hunter' && mod()) { say(''); go('play'); $('coach-one')?.scrollIntoView(); } else say(`${plus(n, 'fight')} from WeaveCoach added. Now open the same raid: its link, or your saved whole report. The check appears there.`);
+}
+const SAID = { in: 'Walk in', out: 'Walk out', auto: 'Wait', swing: 'Wait for the swing', aimed: 'Aimed Shot', multi: 'Multi-Shot', arcane: 'Arcane Shot', sting: 'Serpent Sting', raptor: 'Raptor Strike', mongoose: 'Mongoose Bite', immolation: 'Immolation Trap', explosive: 'Explosive Trap', clip: 'Wing Clip', volley: 'Volley', bomb: 'Bomb', sapper: 'Sapper Charge', autoshot: 'Auto Shot', '-': 'Nothing' };
+const said = k => SAID[k] || k;
+function coachPart(players, id) {
+  const head = `<h2 id="${id}">Was the coach right?</h2>`, add = t => `<p class="soft">${t}</p><button class="btn plain" data-coach>Open WeaveCoach.lua</button>`;
+  if (!S.coach) return head + add('If you use the WeaveCoach addon, LogDuel can set its instructions against your real damage. After the raid type /reload, then open the WeaveCoach.lua in World of Warcraft\\_forever_\\WTF\\Account\\your account\\SavedVariables.');
+  const pairs = Coach.pair(S.coach, players);
+  if (!pairs.length) return head + add(`None of the ${plus(S.coach.length, 'fight')} in your WeaveCoach file match these pulls. The file is written when you type /reload or log out, so open it again after that.`);
+  const r = Coach.judge(pairs), T = r.total, row = s => { const c = s.choice || s.any, v = !c ? '' : !c.sure ? 'Can\'t tell yet' : c.diff > 0 ? '<b class="pos">Coach was right</b>' : '<b class="neg">You did better</b>'; return `<tr><td><b>${esc(said(s.step))}</b></td><td>${s.hit} of ${s.n}</td><td>${s.instead ? `${esc(said(s.instead[0]))} (${s.instead[1]})` : ''}</td><td class="${c ? sgn(c.diff) : ''}">${c ? `${signed(c.diff)} ±${f0(c.se)}` : ''}</td><td>${v}</td></tr>`; };
+  const spot = s => `<li><b>${esc(s.p.boss)}, ${clock(s.t)}</b><em class="${sgn(s.beat)}">${signed(s.beat)} DPS</em><span>It said ${esc(said(s.step))}. You ${s.did === '-' ? 'did nothing' : s.did === 'in' ? 'walked in' : s.did === 'out' ? 'walked out' : 'pressed ' + esc(said(s.did))}.</span></li>`;
+  return `${head}<p>You followed ${r.hit} of ${r.n} instructions (${pct(r.hit / r.n)}) over ${plus(pairs.length, 'pull')}.${T ? ` The ${Coach.SPAN / 1000} seconds after following one were worth ${f0(Math.abs(T.diff))} DPS ${T.diff >= 0 ? 'more' : 'less'} than after not following, ${T.sure ? 'which is more than luck.' : 'which could still be luck.'}` : ''}</p>
+    <p class="soft">Damage is counted before armor and crits, and each fight is compared with itself. ${r.idle ? `Left out: ${plus(r.idle, 'moment')} when you were kept from acting for 4 seconds or more.` : ''} DPS shows how much better the next ${Coach.SPAN / 1000} seconds went when you followed it. A minus means you did better your own way.</p>
+    <div class="scroll"><table><thead><tr><th>It said</th><th>Followed</th><th>Most often instead</th><th>Following was worth</th><th></th></tr></thead><tbody>${r.list.map(row).join('')}</tbody></table></div>
+    ${r.better.length || r.worse.length ? `<div class="cols"><div><h3>Where your way did better</h3><ul class="todo">${r.better.map(spot).join('')}</ul></div><div><h3>Where the coach\'s way would have</h3><ul class="todo">${r.worse.map(spot).join('')}</ul></div></div><p class="soft">Single moments are noisy. Look for the same thing turning up more than once.</p>` : ''}<button class="btn plain" data-coach>Open a newer WeaveCoach.lua</button>`;
+}
+document.addEventListener('click', e => { if (e.target.closest('[data-coach]')) $('f-open').click(); });
 
 /* ---------- every boss in one report ---------- */
 async function readAll(carryOn) {
@@ -2345,6 +2435,7 @@ function drawWhole() {
     <p class="soft">${s.luck ? 'Over this many hits, the crit difference is still small enough to be luck.' : 'The crit difference is bigger than luck usually gives.'} You had ${f0(s.crit[0].critN)} direct hits and ${esc(them)} had ${f0(s.crit[1].critN)}.</p>
     <h2>Habits that cost you most</h2><ul class="todo">${s.habits[0].slice(0, 8).map(h => { const o = theirs.get(h.id), [t, d] = slip(h, true); return `<li><b>${esc(t)}</b><em>~${f0(h.dps)} DPS</em><span>${esc(d)} In ${h.fights} of ${plus(s.rows.length, 'pull')}. <span class="t">~${f0(o?.dps || 0)} DPS</span></span></li>`; }).join('')}</ul>
     ${s.cls && s.play[0] ? `<h2>${esc(Classes.ALL[s.cls].tab)}</h2>${playTable(Classes.ALL[s.cls], s.play, them)}` : ''}${s.tips.length ? `<h2>${esc(s.cls)} checks</h2>${tipList(s.tips.map(t => ({ ...t, text: `On ${t.n} of ${plus(s.rows.length, 'pull')}.` })))}` : ''}
+    ${s.cls === 'Hunter' ? coachPart(W.items.flatMap(it => { try { return [Core.normalize(Whole.unpack(it)[0])]; } catch { return []; } }), 'coach-all') : ''}
     <h2>By ability</h2><p class="soft">DPS you gain or lose from each cause.</p><div class="scroll"><table><thead><tr><th>Ability</th><th>DPS</th><th>Gap</th><th>Attacks</th><th>Hit size</th><th>Crit</th><th>Misses</th></tr></thead><tbody>${s.abilities.filter(x => Math.max(x.you, x.them) >= 1).map(x => `<tr><td><b>${esc(x.key)}</b></td><td>${two(f0(x.you), f0(x.them))}</td>${['gap', 'use', 'size', 'crit', 'land'].map(k => `<td class="${sgn(x[k])}">${signed(x[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
     <h2>Pull by pull</h2><div class="scroll"><table><thead><tr><th>Boss</th><th>Length</th><th>DPS</th><th>Gap</th><th>Crit</th></tr></thead><tbody>${s.rows.map(r => `<tr><td><b>${esc(r.boss)}</b><br><small class="soft">${r.kill ? 'Kill' : 'Wipe'}${r.died[0] != null ? `, you died at ${clock(r.died[0])}` : ''}${r.died[1] != null ? `, ${esc(them)} died at ${clock(r.died[1])}` : ''}</small></td><td>${clock(r.dur)}</td><td>${two(f0(r.you), f0(r.them))}</td><td class="${sgn(r.you - r.them)}">${signed(r.you - r.them)}</td><td>${two(r.crit[0] == null ? '–' : pct(r.crit[0]), r.crit[1] == null ? '–' : pct(r.crit[1]))}</td></tr>`).join('')}</tbody></table></div>${s.failed.length ? `<p class="soft">Couldn't make sense of ${esc(names(s.failed))}. The saved file still includes ${s.failed.length > 1 ? 'them' : 'it'}.</p>` : ''}`;
 }
