@@ -39,3 +39,7 @@ test('luck alone is never called sure', () => {
   for (let k = 0; k < 40; k++) { const p = player(0); p.dmg = p.casts.filter(c => c.key !== 'Wing Clip').map(c => ({ key: c.key, t: c.t + 200, amt: 1, raw: 500 + rnd() * 600 })); const r = Coach.judge([{ track: Coach.read(file)[0], p }]); for (const s of r.list) if (s.choice) { asked++; if (s.choice.sure) sure++; } }
   assert.ok(asked >= 60 && sure / asked < 0.12, `${sure} of ${asked}`);
 });
+test('a Volley that runs its 6 seconds isn\'t standing idle', () => {
+  const t = Coach.read(file)[0], base = player(900), cast = key => ({ ...base, casts: [{ key, t: 2000, begin: 2000, target: 'Boss' }, ...base.casts.filter(c => c.t > 8200)] });
+  const idle = key => Coach.judge([{ track: t, p: cast(key) }]).idle; assert.ok(idle('Arcane Shot') > idle('Volley'), 'only the Volley fills the time');
+});

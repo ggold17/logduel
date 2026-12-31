@@ -113,7 +113,7 @@ table{border-collapse:collapse;width:100%}th{font-weight:600;color:var(--soft);f
   <p class="soft small" id="f-help"></p><div id="fr" aria-live="polite"></div>
 </div>
 </section>
-<p class="small soft wrap" id="ver">Version bb33c41</p>
+<p class="small soft wrap" id="ver">Version 8f582ec</p>
 </main>
 <div id="pop" hidden></div>
 <script>
@@ -2213,7 +2213,7 @@ const Coach = (() => {
   function judge(fights) {
     const all = [];
     for (const { track, p } of fights) {
-      const w = worth(p), S = steps(track).filter(s => s.t >= 0 && s.t < p.dur - 3000), casts = p.casts.filter(c => !c.pet && !c.auto).map(c => c.begin ?? c.t);
+      const w = worth(p), S = steps(track).filter(s => s.t >= 0 && s.t < p.dur - 3000), casts = p.casts.filter(c => !c.pet && !c.auto).flatMap(c => c.key === 'Volley' ? [0, 2000, 4000, 6000].map(x => c.t + x) : [c.begin ?? c.t]).sort((a, b) => a - b); // firing a Volley isn't standing idle
       for (const s of S) { const to = Math.min(s.t + SPAN, p.dur); let v = 0; for (const x of w) if (x.t >= s.t - 50 && x.t < to) v += x.v; s.rate = v / ((to - s.t) / 1000);
         const inside = [s.t, ...casts.filter(c => c > s.t && c < to), to]; s.idle = Math.max(...inside.slice(1).map((c, i) => c - inside[i])) > 4000; s.p = p; s.track = track; s.many = s.targets > 1; }
       for (const many of [false, true]) { const g = S.filter(s => s.many === many && !s.idle); if (g.length < 5) { S.filter(s => s.many === many).forEach(s => { s.skip = true; }); continue; } const m = mean(g.map(s => s.rate)); S.forEach(s => { if (s.many === many) { s.base = m; s.gain = s.rate / m - 1; } }); }
@@ -3045,7 +3045,7 @@ function takeCoach(text) {
   if (!n) return say('No fights in that file yet. The addon writes them when you type /reload or log out.');
   if (!$('whole').hidden) { say(''); drawWhole(); $('coach-all')?.scrollIntoView(); } else if (S.raw && !/^SAMPLE/.test(S.raw[0].report.code) && !$('out').hidden && mod() === Classes.ALL.Hunter) { say(''); go('play'); $('coach-one')?.scrollIntoView(); } else say(`${plus(n, 'fight')} from WeaveCoach added. Now open the same raid: its link, or your saved whole report. The check appears there.`);
 }
-const SAID = { in: 'Walk in', out: 'Walk out', auto: 'Wait', swing: 'Wait for the swing', aimed: 'Aimed Shot', multi: 'Multi-Shot', arcane: 'Arcane Shot', sting: 'Serpent Sting', raptor: 'Raptor Strike', mongoose: 'Mongoose Bite', immolation: 'Immolation Trap', explosive: 'Explosive Trap', clip: 'Wing Clip', volley: 'Volley', bomb: 'Bomb', sapper: 'Sapper Charge', autoshot: 'Auto Shot', '-': 'Nothing' };
+const SAID = { in: 'Walk in', out: 'Walk out', auto: 'Wait', swing: 'Wait for the swing', aimed: 'Aimed Shot', multi: 'Multi-Shot', arcane: 'Arcane Shot', sting: 'Serpent Sting', raptor: 'Raptor Strike', mongoose: 'Mongoose Bite', immolation: 'Immolation Trap', explosive: 'Explosive Trap', clip: 'Wing Clip', volley: 'Volley', channel: 'Keep Volley going', bomb: 'Bomb', sapper: 'Sapper Charge', autoshot: 'Auto Shot', '-': 'Nothing' };
 const said = k => SAID[k] || k;
 function coachPart(players, id) {
   const head = `<h2 id="${id}">Was the coach right?</h2>`, add = t => `<p class="soft">${t}</p><button class="btn plain" data-coach>Open WeaveCoach.lua</button>`;

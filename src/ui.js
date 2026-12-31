@@ -387,7 +387,7 @@ function takeCoach(text) {
   if (!n) return say('No fights in that file yet. The addon writes them when you type /reload or log out.');
   if (!$('whole').hidden) { say(''); drawWhole(); $('coach-all')?.scrollIntoView(); } else if (S.raw && !/^SAMPLE/.test(S.raw[0].report.code) && !$('out').hidden && mod() === Classes.ALL.Hunter) { say(''); go('play'); $('coach-one')?.scrollIntoView(); } else say(`${plus(n, 'fight')} from WeaveCoach added. Now open the same raid: its link, or your saved whole report. The check appears there.`);
 }
-const SAID = { in: 'Walk in', out: 'Walk out', auto: 'Wait', swing: 'Wait for the swing', aimed: 'Aimed Shot', multi: 'Multi-Shot', arcane: 'Arcane Shot', sting: 'Serpent Sting', raptor: 'Raptor Strike', mongoose: 'Mongoose Bite', immolation: 'Immolation Trap', explosive: 'Explosive Trap', clip: 'Wing Clip', volley: 'Volley', bomb: 'Bomb', sapper: 'Sapper Charge', autoshot: 'Auto Shot', '-': 'Nothing' };
+const SAID = { in: 'Walk in', out: 'Walk out', auto: 'Wait', swing: 'Wait for the swing', aimed: 'Aimed Shot', multi: 'Multi-Shot', arcane: 'Arcane Shot', sting: 'Serpent Sting', raptor: 'Raptor Strike', mongoose: 'Mongoose Bite', immolation: 'Immolation Trap', explosive: 'Explosive Trap', clip: 'Wing Clip', volley: 'Volley', channel: 'Keep Volley going', bomb: 'Bomb', sapper: 'Sapper Charge', autoshot: 'Auto Shot', '-': 'Nothing' };
 const said = k => SAID[k] || k;
 function coachPart(players, id) {
   const head = `<h2 id="${id}">Was the coach right?</h2>`, add = t => `<p class="soft">${t}</p><button class="btn plain" data-coach>Open WeaveCoach.lua</button>`;

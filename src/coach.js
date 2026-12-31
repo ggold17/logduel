@@ -45,7 +45,7 @@ const Coach = (() => {
   function judge(fights) {
     const all = [];
     for (const { track, p } of fights) {
-      const w = worth(p), S = steps(track).filter(s => s.t >= 0 && s.t < p.dur - 3000), casts = p.casts.filter(c => !c.pet && !c.auto).map(c => c.begin ?? c.t);
+      const w = worth(p), S = steps(track).filter(s => s.t >= 0 && s.t < p.dur - 3000), casts = p.casts.filter(c => !c.pet && !c.auto).flatMap(c => c.key === 'Volley' ? [0, 2000, 4000, 6000].map(x => c.t + x) : [c.begin ?? c.t]).sort((a, b) => a - b); // firing a Volley isn't standing idle
       for (const s of S) { const to = Math.min(s.t + SPAN, p.dur); let v = 0; for (const x of w) if (x.t >= s.t - 50 && x.t < to) v += x.v; s.rate = v / ((to - s.t) / 1000);
         const inside = [s.t, ...casts.filter(c => c > s.t && c < to), to]; s.idle = Math.max(...inside.slice(1).map((c, i) => c - inside[i])) > 4000; s.p = p; s.track = track; s.many = s.targets > 1; }
       for (const many of [false, true]) { const g = S.filter(s => s.many === many && !s.idle); if (g.length < 5) { S.filter(s => s.many === many).forEach(s => { s.skip = true; }); continue; } const m = mean(g.map(s => s.rate)); S.forEach(s => { if (s.many === many) { s.base = m; s.gain = s.rate / m - 1; } }); }
